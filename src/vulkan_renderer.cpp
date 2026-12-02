@@ -31,24 +31,28 @@
 #include "shaders_hlsl.h"
 #include "logg.h"
 
+// Embedded SPIR-V (built by tools/build_vk_shaders.bat, linked with ld -b
+// binary). Keep these at global scope: GCC 15 mangles an extern "C" symbol
+// declared inside an anonymous namespace, which broke the MSYS2 CI build.
+extern "C" {
+extern const unsigned char _binary_vs_vert_spv_start[];
+extern const unsigned char _binary_vs_vert_spv_end[];
+extern const unsigned char _binary_final_frag_spv_start[];
+extern const unsigned char _binary_final_frag_spv_end[];
+extern const unsigned char _binary_bright_frag_spv_start[];
+extern const unsigned char _binary_bright_frag_spv_end[];
+extern const unsigned char _binary_blurh_frag_spv_start[];
+extern const unsigned char _binary_blurh_frag_spv_end[];
+extern const unsigned char _binary_blurv_frag_spv_start[];
+extern const unsigned char _binary_blurv_frag_spv_end[];
+extern const unsigned char _binary_composite_frag_spv_start[];
+extern const unsigned char _binary_composite_frag_spv_end[];
+}
+
 namespace cfx {
 namespace render {
 
 namespace {
-
-// Embedded SPIR-V (built by tools/build_vk_shaders.bat, linked with ld -b binary)
-extern "C" const unsigned char _binary_vs_vert_spv_start[];
-extern "C" const unsigned char _binary_vs_vert_spv_end[];
-extern "C" const unsigned char _binary_final_frag_spv_start[];
-extern "C" const unsigned char _binary_final_frag_spv_end[];
-extern "C" const unsigned char _binary_bright_frag_spv_start[];
-extern "C" const unsigned char _binary_bright_frag_spv_end[];
-extern "C" const unsigned char _binary_blurh_frag_spv_start[];
-extern "C" const unsigned char _binary_blurh_frag_spv_end[];
-extern "C" const unsigned char _binary_blurv_frag_spv_start[];
-extern "C" const unsigned char _binary_blurv_frag_spv_end[];
-extern "C" const unsigned char _binary_composite_frag_spv_start[];
-extern "C" const unsigned char _binary_composite_frag_spv_end[];
 
 std::mutex g_mutex;
 
