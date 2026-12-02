@@ -1,0 +1,183 @@
+// CameraFilters - shared filter settings and renderer abstraction.
+//
+// Renderers (D3D11 / D3D12 / Vulkan) all read g_settings and implement the
+// Renderer interface below; the hook layer picks the right one based on the
+// device behind the swapchain and calls ApplyAndDrawMenu() before Present.
+#pragma once
+
+#include <stddef.h>
+#include <vector>
+
+struct IDXGISwapChain;
+
+namespace cfx {
+
+enum class RenderApi {
+    None = 0,
+    D3D11 = 1,
+    D3D12 = 2,
+    Vulkan = 3,
+};
+
+struct Settings {
+    bool enabled = true;
+
+    // Color
+    float exposure = 0.0f;
+    float temperature = 0.0f;
+    float tint = 0.0f;
+    float brightness = 0.0f;
+    float contrast = 1.0f;
+    float saturation = 1.0f;
+    float gamma = 1.0f;
+
+    // Sharpen
+    float sharpenAmount = 0.0f;
+    float sharpenRadius = 1.0f;
+
+    // Vignette
+    float vignetteStrength = 0.0f;
+    float vignetteRadius = 1.0f;
+    float vignetteColor[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+
+    // Film grain
+    float grainAmount = 0.0f;
+
+    // Bloom (multi-pass)
+    bool bloomEnabled = false;
+    float bloomThreshold = 1.0f;  // luminance above which the image blooms
+    float bloomIntensity = 0.5f;  // composite weight
+    float bloomRadius = 1.0f;     // blur radius scale
+
+    // Depth of field (screen-space approximation, no game depth needed)
+    bool dofEnabled = false;
+    float dofStrength = 0.0f;    // 0..1 blur amount
+    float dofFocusX = 0.5f;      // focus circle center (0..1)
+    float dofFocusY = 0.5f;
+    float dofFocusRadius = 0.25f; // focus circle radius (0..1)
+    float dofBlurScale = 1.0f;    // blur radius multiplier
+
+    // HDR10 (PQ) tone mapping. Only active on R10G10B10A2 / A2R10G10B10
+    // swap chains (FLAG_PQ). paperWhite/peakNits are in nits.
+    float hdrPaperWhite = 203.0f;
+    float hdrPeakNits = 0.0f;     // 0 = auto (display peak, fallback 1000)
+    float hdrBlack = 0.0f;        // 0..0.1 paper-white-relative black point
+    float hdrLocal = 0.0f;        // 0..1 local adaptation (0 = neutral)
+    float hdrLocalRadius = 4.0f;  // pixels
+
+    // Advanced color
+    bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels
+    float lggLift[3] = { 0.0f, 0.0f, 0.0f };
+    float lggGamma[3] = { 1.0f, 1.0f, 1.0f };
+    float lggGain[3] = { 1.0f, 1.0f, 1.0f };
+    float levelBlack = 0.0f, levelWhite = 1.0f, levelMid = 1.0f;
+    int toneCurve = 0;            // 0 off, 1 ACES, 2 Reinhard, 3 filmic
+    float curveStrength = 1.0f;
+    float clarity = 0.0f;
+    float clarityRadius = 2.0f;
+    bool debandEnabled = false;
+    float debandThreshold = 0.02f;
+    float debandRadius = 1.0f;
+    bool casEnabled = false;      // sharpen mode: false = unsharp, true = CAS
+    bool vibranceMode = false;    // saturation slider: false = saturation, true = vibrance
+    bool multiScaleBloom = true;
+    // For UNORM swap chains whose content is actually sRGB-encoded. _SRGB
+    // formats are already converted by the hardware, so this stays off there.
+    bool srgbInput = false;
+    // Safety net for frame generation: skip a repeat present of the same back
+    // buffer within 1 ms (pathological double-present, not normal frames).
+    bool fgDedup = true;
+
+    // LUT
+    char lutPath[520] = { 0 };
+};
+
+// Written by the menu thread, read by the present thread. Plain values only;
+// a torn read is at worst one frame of stale values.
+extern Settings g_settings;
+
+namespace filter {
+
+// Loads settings from the INI (called once at startup).
+void LoadSettingsFromIni();
+// Writes current settings to the INI.
+void SaveSettingsToIni();
+// Resets to defaults and persists.
+void ResetToDefaults();
+
+// LUT management (parsed on the UI thread, textures created lazily by the renderer).
+bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);
+void ClearLut();
+bool HasLut();
+
+// Internal snapshot API used by renderers (kept out of the public surface).
+namespace detail {
+bool IsLutDirty();
+void GetLutSnapshot(std::vector<float>& outData, int& outSize, bool& dirty);
+void MarkLutClean();
+} // namespace detail
+
+} // namespace filter
+
+namespace render {
+
+// A graphics-API specific filter pipeline. Created by the hook layer when the
+// swapchain's device type becomes known. All methods are called on the thread
+// that presents (usually the game's render thread).
+struct Renderer {
+    RenderApi api = RenderApi::None;
+
+    // Called from the Present hook before the original Present. Applies the
+    // filter passes and draws the menu when it is open.
+    virtual void OnPresent(IDXGISwapChain* swapChain) = 0;
+
+    // Called from the ResizeBuffers hook.
+    virtual void OnResize(IDXGISwapChain* swapChain) = 0;
+
+    virtual ~Renderer() = default;
+};
+
+// Creates the renderer for the device behind the swapchain (or returns null).
+Renderer* CreateForSwapChain(IDXGISwapChain* swapChain);
+
+} // namespace render
+
+// Menu (ImGui) --------------------------------------------------------------
+namespace menu {
+
+// Initializes ImGui + the Win32 backend once (needs the game window).
+// Called by the hook layer when the game window becomes known.
+void Init(void* window);
+
+// Makes our ImGui context current. OptiScaler also creates an ImGui context on
+// the render thread, so every backend call must switch back to ours first.
+void MakeCurrent();
+
+// Enables/disables the standalone F12 overlay. Disabled when OptiScaler
+// registered our tab in its own menu, so there is only one ImGui context and
+// one window-proc hook in the process.
+void SetStandaloneEnabled(bool enabled);
+bool StandaloneEnabled();
+
+// Polls the F12 hotkey; called from the present hook every frame.
+void PollHotkey();
+
+// True when the menu is open.
+bool IsOpen();
+
+// Selects which render backend NewFrame() drives (set by the active renderer).
+void SetActiveBackend(RenderApi api);
+
+// Starts a frame, draws the menu, and calls ImGui::Render().
+// Must be followed by the active backend's RenderDrawData on the same thread.
+void NewFrame();
+
+// Returns the game window used for input.
+void* Window();
+
+// Shows a status line in the LUT section (e.g. load results, save confirmations).
+void SetStatus(const char* text);
+
+} // namespace menu
+
+} // namespace cfx

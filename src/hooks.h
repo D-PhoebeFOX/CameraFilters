@@ -1,0 +1,57 @@
+// CameraFilters - hook layer public API + API capture structs.
+#pragma once
+
+#include <windows.h>
+#include <d3d12.h>
+#ifndef VK_USE_PLATFORM_WIN32_KHR
+#define VK_USE_PLATFORM_WIN32_KHR
+#endif
+#include <vulkan/vulkan.h>
+
+namespace cfx {
+namespace hooks {
+
+// Installs all hooks (DXGI/D3D11/D3D12/Vulkan capture + swapchain present).
+// Call once at startup. allowLoadModules=false keeps the install passive: DLLs
+// that are not loaded yet are hooked later through LdrRegisterDllNotification
+// or on the first DXGI factory call. Keep it false so the plugin never forces
+// d3d11/d3d12/vulkan into a process that does not use them.
+bool Install(bool allowLoadModules);
+
+// Number of IDXGISwapChain present hooks currently installed.
+long HookedSwapChainCount();
+
+// Display peak luminance in nits (IDXGIOutput6), cached. Returns 1000 when the
+// output cannot be queried (flip-model/hidden windows). Used as the HDR tone
+// mapping target when the user leaves "Peak nits" on Auto.
+float QueryDisplayPeakNits(IDXGISwapChain* swapChain);
+
+// D3D12 context. The device is captured from the factory's CreateSwapChain
+// pDevice parameter; the command queue via the CreateCommandQueue code hook
+// (installed with a WARP probe device at the first factory hit - never inside
+// the game's RHI init chain). Pointers are borrowed.
+struct D3D12Capture {
+    ID3D12Device* device = nullptr;          // AddRef'd, valid for process lifetime
+    ID3D12CommandQueue* queue = nullptr;     // game's queue (used by the renderer)
+};
+const D3D12Capture* D3D12();
+
+// Vulkan context captured from vkCreateDevice / vkGetDeviceQueue /
+// vkCreateWin32SurfaceKHR / vkCreateSwapchainKHR.
+struct VulkanCapture {
+    VkInstance instance = VK_NULL_HANDLE;
+    VkPhysicalDevice physicalDevice = VK_NULL_HANDLE;
+    VkDevice device = VK_NULL_HANDLE;
+    uint32_t graphicsQueueFamily = UINT32_MAX;
+    VkQueue graphicsQueue = VK_NULL_HANDLE;
+    HWND window = nullptr;
+    // Swapchain (created with SAMPLED|TRANSFER_SRC usage added by our hook so
+    // the renderer can read the presented frame).
+    VkSwapchainKHR swapchain = VK_NULL_HANDLE;
+    VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
+    VkExtent2D swapchainExtent = {};
+};
+const VulkanCapture* Vulkan();
+
+} // namespace hooks
+} // namespace cfx

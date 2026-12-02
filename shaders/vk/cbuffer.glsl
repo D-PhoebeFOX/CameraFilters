@@ -1,0 +1,266 @@
+// Shared uniform block + samplers for the Vulkan filter shaders.
+// std140 layout mirrors shaders_hlsl.h CB exactly (16 rows = 256 bytes).
+layout(binding = 0, std140) uniform CBFilters
+{
+    int   flags;
+    float frame;
+    float exposure;
+    float temperature;
+    float tint;
+    float brightness;
+    float contrast;
+    float saturation;
+    float gamma;
+    float sharpenAmount;
+    float sharpenRadius;
+    float vignetteStrength;
+    float vignetteRadius;
+    vec4  vignetteColor;
+    float grainAmount;
+    float lutSize;
+    vec2  texelSize;
+    float bloomThreshold;
+    float bloomIntensity;
+    float bloomRadius;
+    float dofStrength;
+    float dofFocusX;
+    float dofFocusY;
+    float dofFocusRadius;
+    float dofBlurScale;
+    float hdrPaperWhite;
+    float hdrPeakNits;
+    float hdrBlack;
+    float hdrLocal;
+    float hdrLocalRadius;
+    float hdrPad0;
+    float hdrPad1;
+    float hdrPad2;
+    float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
+    float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
+    float lggGainR; float lggGainG; float lggGainB; float lggPad2;
+    float levelBlack; float levelWhite; float levelMid; float curveStrength;
+    float toneCurve; float clarityStrength; float clarityRadius; float debandThreshold;
+    float debandRadius; float multiScaleBloom; float advancedPad0; float advancedPad1;
+} ubo;
+
+layout(binding = 1) uniform sampler2D tColor;
+layout(binding = 2) uniform sampler3D tLut;
+layout(binding = 3) uniform sampler2D tBloom;
+
+#define FLAG_SHARPEN   1
+#define FLAG_VIGNETTE  2
+#define FLAG_GRAIN     4
+#define FLAG_LUT       8
+#define FLAG_HDR       16
+#define FLAG_BLOOM     32
+#define FLAG_DOF       64
+#define FLAG_PQ        128
+#define FLAG_CAS       256
+#define FLAG_DEBAND    512
+#define FLAG_CLARITY   1024
+#define FLAG_VIBRANCE  2048
+#define FLAG_LGG       4096
+#define FLAG_LEVELS    8192
+#define FLAG_SRGB      16384
+#define FLAG_SCRGB     32768
+
+// SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
+vec3 PQToLinear(vec3 p)
+{
+    const float m1 = 2610.0 / 16384.0;
+    const float m2 = 2523.0 / 4096.0 * 128.0;
+    const float c1 = 3424.0 / 4096.0;
+    const float c2 = 2413.0 / 4096.0 * 32.0;
+    const float c3 = 2392.0 / 4096.0 * 32.0;
+    vec3 p2 = pow(max(p, vec3(0.0)), vec3(1.0 / m2));
+    vec3 num = max(p2 - c1, vec3(0.0));
+    vec3 den = max(vec3(c2) - vec3(c3) * p2, vec3(1e-6));
+    return pow(num / den, vec3(1.0 / m1));
+}
+
+vec3 LinearToPQ(vec3 L)
+{
+    const float m1 = 2610.0 / 16384.0;
+    const float m2 = 2523.0 / 4096.0 * 128.0;
+    const float c1 = 3424.0 / 4096.0;
+    const float c2 = 2413.0 / 4096.0 * 32.0;
+    const float c3 = 2392.0 / 4096.0 * 32.0;
+    vec3 Lm = pow(max(L, vec3(0.0)), vec3(m1));
+    vec3 num = vec3(c1) + vec3(c2) * Lm;
+    vec3 den = vec3(1.0) + vec3(c3) * Lm;
+    return pow(max(num / den, vec3(0.0)), vec3(m2));
+}
+
+vec3 ToDisplayLinear(vec3 pq)
+{
+    return PQToLinear(pq) * (10000.0 / max(ubo.hdrPaperWhite, 1.0));
+}
+vec3 FromDisplayLinear(vec3 lin)
+{
+    return LinearToPQ(max(lin, vec3(0.0)) * (max(ubo.hdrPaperWhite, 1.0) / 10000.0));
+}
+vec3 ToDisplayLinearSCRGB(vec3 c)
+{
+    return c * (80.0 / max(ubo.hdrPaperWhite, 1.0));
+}
+vec3 FromDisplayLinearSCRGB(vec3 c)
+{
+    return c * (max(ubo.hdrPaperWhite, 1.0) / 80.0);
+}
+
+vec3 SRGBToLinear(vec3 c)
+{
+    vec3 lo = c / 12.92;
+    vec3 hi = pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
+    return mix(hi, lo, step(c, vec3(0.04045)));
+}
+vec3 LinearToSRGB(vec3 c)
+{
+    vec3 lo = c * 12.92;
+    vec3 hi = vec3(1.055) * pow(max(c, vec3(0.0)), vec3(1.0 / 2.4)) - vec3(0.055);
+    return mix(hi, lo, step(c, vec3(0.0031308)));
+}
+
+vec3 ApplyVibrance(vec3 c, float amount)
+{
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float sat = max(max(c.r, c.g), c.b) - min(min(c.r, c.g), c.b);
+    float k = 1.0 + (amount - 1.0) * (1.0 - clamp(sat, 0.0, 1.0));
+    return mix(vec3(l), c, k);
+}
+
+vec3 ApplyLGG(vec3 c)
+{
+    vec3 lift = vec3(ubo.lggLiftR, ubo.lggLiftG, ubo.lggLiftB);
+    vec3 gammaRgb = max(vec3(ubo.lggGammaR, ubo.lggGammaG, ubo.lggGammaB), vec3(1e-3));
+    vec3 gain = vec3(ubo.lggGainR, ubo.lggGainG, ubo.lggGainB);
+    c = c * gain + lift * (vec3(1.0) - c);
+    return pow(max(c, vec3(0.0)), vec3(1.0) / gammaRgb);
+}
+
+vec3 ApplyLevels(vec3 c)
+{
+    float b = ubo.levelBlack;
+    float w = max(ubo.levelWhite, b + 1e-3);
+    c = (c - b) / (w - b);
+    return pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.levelMid, 1e-3)));
+}
+
+vec3 ApplyToneCurve(vec3 c)
+{
+    vec3 t = c;
+    if (ubo.toneCurve > 2.5)
+        t = c * c * (vec3(3.0) - 2.0 * c);
+    else if (ubo.toneCurve > 1.5)
+        t = c / (vec3(1.0) + c);
+    else if (ubo.toneCurve > 0.5)
+    {
+        const float a = 2.51, b = 0.03, cc = 2.43, d = 0.59, e = 0.14;
+        t = clamp((c * (a * c + b)) / (c * (cc * c + d) + e), 0.0, 1.0);
+    }
+    return mix(c, t, clamp(ubo.curveStrength, 0.0, 1.0));
+}
+
+vec3 ApplyColorGradingLinear(vec3 c)
+{
+    c *= exp2(ubo.exposure);
+    c *= vec3(exp2(ubo.temperature * 0.15), exp2(ubo.tint * 0.10), exp2(-ubo.temperature * 0.15));
+    c *= (1.0 + ubo.brightness);
+    c = (c - 0.5) * ubo.contrast + 0.5;
+    if ((ubo.flags & FLAG_VIBRANCE) != 0)
+        c = ApplyVibrance(c, ubo.saturation);
+    else
+    {
+        float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(l), c, ubo.saturation);
+    }
+    c = pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.gamma, 1e-4)));
+    return max(c, vec3(0.0));
+}
+
+vec3 ToneMapDisplayLinear(vec3 L, float knee)
+{
+    float peakRel = max(max(ubo.hdrPeakNits, ubo.hdrPaperWhite), ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
+    peakRel = max(peakRel, 1.0);
+    float black = clamp(ubo.hdrBlack, 0.0, 1.0);
+    L = max(L - vec3(black), vec3(0.0)) / max(1.0 - black, 1e-3);
+    vec3 over = max(L - vec3(knee), vec3(0.0));
+    float range = max(peakRel - knee, 1e-3);
+    vec3 soft = vec3(knee) + vec3(range) * (vec3(1.0) - exp(-over / range));
+    return mix(L, soft, step(vec3(1e-6), over));
+}
+
+vec3 ApplyColorGrading(vec3 c)
+{
+    c *= exp2(ubo.exposure);
+    c.r += ubo.temperature * 0.08;
+    c.b -= ubo.temperature * 0.08;
+    c.g += ubo.tint * 0.08;
+    c += ubo.brightness;
+    c = (c - 0.5) * ubo.contrast + 0.5;
+    if ((ubo.flags & FLAG_VIBRANCE) != 0)
+        c = ApplyVibrance(c, ubo.saturation);
+    else
+    {
+        float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+        c = mix(vec3(luma), c, ubo.saturation);
+    }
+    c = pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.gamma, 1e-4)));
+    return c;
+}
+
+vec3 ApplyDeband(vec2 uv, vec3 c)
+{
+    vec3 sum = vec3(0.0);
+    float wsum = 0.0;
+    for (int y = -1; y <= 1; ++y)
+    {
+        for (int x = -1; x <= 1; ++x)
+        {
+            if (x == 0 && y == 0)
+                continue;
+            vec3 s = textureLod(tColor, uv + vec2(x, y) * ubo.texelSize * max(ubo.debandRadius, 1.0), 0.0).rgb;
+            float d = dot(abs(s - c), vec3(0.3333333));
+            float w = d < ubo.debandThreshold ? 1.0 : 0.0;
+            sum += s * w;
+            wsum += w;
+        }
+    }
+    return wsum > 0.0 ? mix(c, sum / wsum, 0.5) : c;
+}
+
+vec3 ApplyCAS(vec2 uv, vec3 c)
+{
+    vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 1.0);
+    vec3 n = textureLod(tColor, uv + vec2(0.0, -1.0) * o, 0.0).rgb;
+    vec3 s = textureLod(tColor, uv + vec2(0.0, 1.0) * o, 0.0).rgb;
+    vec3 w = textureLod(tColor, uv + vec2(-1.0, 0.0) * o, 0.0).rgb;
+    vec3 e = textureLod(tColor, uv + vec2(1.0, 0.0) * o, 0.0).rgb;
+    vec3 avg = (n + s + w + e) * 0.25;
+    vec3 mn = min(min(n, s), min(w, e));
+    vec3 mx = max(max(n, s), max(w, e));
+    vec3 amp = clamp(min(mn, vec3(1.0) - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+    vec3 peak = -0.15 * amp + 0.30;
+    return clamp(c + (c - avg) * peak * ubo.sharpenAmount, 0.0, 1.0);
+}
+
+vec3 ApplyClarity(vec2 uv, vec3 c)
+{
+    vec2 o = ubo.texelSize * max(ubo.clarityRadius, 1.0);
+    vec3 avg = (textureLod(tColor, uv + vec2(o.x, 0.0), 0.0).rgb +
+                textureLod(tColor, uv - vec2(o.x, 0.0), 0.0).rgb +
+                textureLod(tColor, uv + vec2(0.0, o.y), 0.0).rgb +
+                textureLod(tColor, uv - vec2(0.0, o.y), 0.0).rgb) * 0.25;
+    float lc = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float la = dot(avg, vec3(0.2126, 0.7152, 0.0722));
+    return c + (lc - la) * ubo.clarityStrength * 2.0;
+}
+
+vec3 FinishOutput(vec3 c)
+{
+    if ((ubo.flags & FLAG_HDR) != 0)
+        c = max(c, vec3(0.0));
+    else
+        c = clamp(c, 0.0, 1.0);
+    return c;
+}

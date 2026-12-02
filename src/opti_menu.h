@@ -1,0 +1,28 @@
+// CameraFilters - OptiScaler in-game menu integration.
+//
+// When OptiScaler loads this ASI from its plugins folder it calls
+// OptiPluginInit. We then register a "Camera Filters" tab under the PLUGINS
+// group of OptiScaler's own menu (Insert key by default) instead of creating a
+// second ImGui context and a second window-proc hook.
+//
+// The filter itself still needs the Present/swapchain hooks, but the UI and
+// input handling are fully owned by OptiScaler, which is what avoids the
+// crashes and the "F12 does nothing" behaviour seen with the standalone
+// overlay running next to OptiScaler.
+#pragma once
+
+#include "optiscaler_plugin.h"
+
+namespace cfx {
+namespace opti_menu {
+
+// Registers the tab. Returns false when the running OptiScaler is too old to
+// expose the widget API (the caller then keeps the standalone F12 overlay).
+bool Register(const OptiPluginApi* api, OptiPlugin* plugin);
+
+// True after Register succeeded. The standalone ImGui menu is disabled in that
+// case so only one UI/input owner exists in the process.
+bool Active();
+
+} // namespace opti_menu
+} // namespace cfx

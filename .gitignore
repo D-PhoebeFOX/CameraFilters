@@ -1,0 +1,24 @@
+# Build outputs / local artifacts
+build/
+build_tmp/
+dist/
+CameraFilters.asi
+CameraFilters.lib
+CameraFilters.exp
+*.obj
+*.pdb
+*.ilk
+*.log
+*.dmp
+
+# Local settings / generated config
+CameraFilters.ini
+
+# Downloaded build tools (glslang etc.), not part of the source
+3rdparty/downloads/
+
+# IDE
+.vs/
+.vscode/
+*.user
+*.suo

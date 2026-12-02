@@ -1,0 +1,339 @@
+// D3D12 pixel readback test.
+//
+// Verifies that the filter actually reaches the back buffer with the right
+// shader bindings, not just that the pipeline was created. It clears the frame
+// to a saturated orange, forces Saturation=0 through CameraFilters.ini, and
+// checks that the presented frame came back grey.
+//
+// If the D3D12 root signature bound the wrong CBV register (the old b0 vs b10
+// bug) or the t10 colour source pointed at the wrong descriptor, this test
+// fails even though a "pipeline ready" log line appears.
+#include <windows.h>
+
+#include <d3d12.h>
+#include <dxgi1_4.h>
+#include <d3dx12.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+
+const UINT kW = 64;
+const UINT kH = 64;
+const float kClear[4] = { 0.8f, 0.2f, 0.1f, 1.0f };
+const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
+const float kWhite[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+// PQ(100 nits) on an HDR10 swap chain (0.5092 in 0..1 PQ code space).
+const float kPq100[4] = { 0.5092f, 0.5092f, 0.5092f, 1.0f };
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HWND CreateHiddenWindow()
+{
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = &WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"CameraFiltersPixelTest";
+    RegisterClassExW(&wc);
+    return CreateWindowExW(0, wc.lpszClassName, L"CameraFilters pixel test", WS_OVERLAPPEDWINDOW, 0, 0, kW, kH,
+                           nullptr, nullptr, wc.hInstance, nullptr);
+}
+
+void WriteTestIni(const char* mode)
+{
+    // Settings are read once by LoadSettingsOnce, so this must run before the
+    // ASI is loaded.
+    FILE* f = nullptr;
+    if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
+        return;
+    if (strcmp(mode, "bloom") == 0) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=1\nBloomThreshold=0.2\nBloomIntensity=1\nBloomRadius=2\n"
+                "DofEnable=0\nLutPath=\n");
+    } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0) {
+        // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
+        // one slider unit of exposure (0.5 stop after TuneExposure).
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=%d\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HdrPaperWhite=203\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\nHdrLocalRadius=4\n"
+                "LutPath=\n",
+                strcmp(mode, "hdr-exp") == 0 ? 1 : 0);
+    } else if (strcmp(mode, "advanced") == 0) {
+        // All new color paths enabled but neutral: a uniform image must pass
+        // through unchanged (verifies deband/CAS/clarity/vibrance/LGG wiring).
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=1\nSharpenRadius=1\n"
+                "CasEnable=1\nDebandEnable=1\nDebandThreshold=0.02\nDebandRadius=1\n"
+                "Clarity=1\nClarityRadius=2\nVibranceMode=1\nAdvancedColor=1\n"
+                "ToneCurve=1\nCurveStrength=0\n"
+                "BloomEnable=0\nDofEnable=0\nLutPath=\n");
+    } else {
+        // Effective transform: exposure 0, contrast 1, gamma 1, saturation 0
+        // -> plain Rec.709 luma.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\nLutPath=\n");
+    }
+    fclose(f);
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    const char* mode = argc > 1 ? argv[1] : "gray";
+    const bool bloom = strcmp(mode, "bloom") == 0;
+    const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
+    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp;
+    const bool advanced = strcmp(mode, "advanced") == 0;
+    WriteTestIni(mode);
+    printf("mode = %s\n", hdrExp ? "hdr-exp" : (hdr ? "hdr" : (bloom ? "bloom" : (advanced ? "advanced" : "gray"))));
+
+    HMODULE module = LoadLibraryW(L"CameraFilters.asi");
+    printf("LoadLibraryW -> %p\n", module);
+    if (!module)
+        return 1;
+    auto initialize = reinterpret_cast<void (*)()>(GetProcAddress(module, "InitializeASI"));
+    if (initialize)
+        initialize();
+
+    HWND hwnd = CreateHiddenWindow();
+    if (!hwnd)
+        return 2;
+
+    HMODULE dxgi = LoadLibraryW(L"dxgi.dll");
+    auto createFactory2 = reinterpret_cast<HRESULT(WINAPI*)(UINT, REFIID, void**)>(
+        dxgi ? GetProcAddress(dxgi, "CreateDXGIFactory2") : nullptr);
+    IDXGIFactory2* factory = nullptr;
+    HRESULT hr = createFactory2 ? createFactory2(0, __uuidof(IDXGIFactory2), reinterpret_cast<void**>(&factory))
+                                : E_FAIL;
+    if (FAILED(hr))
+        return 3;
+
+    HMODULE d3d12 = LoadLibraryW(L"d3d12.dll");
+    auto createDevice = reinterpret_cast<HRESULT(WINAPI*)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**)>(
+        d3d12 ? GetProcAddress(d3d12, "D3D12CreateDevice") : nullptr);
+    ID3D12Device* device = nullptr;
+    hr = createDevice ? createDevice(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device),
+                                     reinterpret_cast<void**>(&device))
+                      : E_FAIL;
+    if (FAILED(hr))
+        return 4;
+
+    ID3D12CommandQueue* queue = nullptr;
+    D3D12_COMMAND_QUEUE_DESC qd = {};
+    qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (FAILED(device->CreateCommandQueue(&qd, __uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&queue))))
+        return 5;
+
+    DXGI_SWAP_CHAIN_DESC1 scd = {};
+    scd.Width = kW;
+    scd.Height = kH;
+    scd.Format = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+    scd.SampleDesc.Count = 1;
+    scd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    scd.BufferCount = 2;
+    scd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL; // preserves front buffer contents
+    IDXGISwapChain1* swapchain = nullptr;
+    if (FAILED(factory->CreateSwapChainForHwnd(queue, hwnd, &scd, nullptr, nullptr, &swapchain)))
+        return 6;
+
+    IDXGISwapChain3* sc3 = nullptr;
+    swapchain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3));
+    const UINT bbIndex = sc3 ? sc3->GetCurrentBackBufferIndex() : 0;
+    if (sc3)
+        sc3->Release();
+
+    ID3D12Resource* backbuffer = nullptr;
+    if (FAILED(swapchain->GetBuffer(bbIndex, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&backbuffer))))
+        return 7;
+
+    D3D12_DESCRIPTOR_HEAP_DESC rtvHeapDesc = {};
+    rtvHeapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+    rtvHeapDesc.NumDescriptors = 1;
+    ID3D12DescriptorHeap* rtvHeap = nullptr;
+    if (FAILED(device->CreateDescriptorHeap(&rtvHeapDesc, IID_PPV_ARGS(&rtvHeap))))
+        return 8;
+    D3D12_CPU_DESCRIPTOR_HANDLE rtv = {};
+    rtvHeap->GetCPUDescriptorHandleForHeapStart(&rtv);
+    device->CreateRenderTargetView(backbuffer, nullptr, rtv);
+
+    ID3D12CommandAllocator* allocator = nullptr;
+    if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))))
+        return 9;
+    ID3D12GraphicsCommandList* list = nullptr;
+    if (FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr,
+                                         IID_PPV_ARGS(&list))))
+        return 10;
+    list->Close();
+
+    ID3D12Fence* fence = nullptr;
+    if (FAILED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))))
+        return 11;
+    HANDLE fenceEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+
+    // Frame 1: draw the test pattern and present. The filter runs inside
+    // Present. Gray mode clears a solid orange; bloom mode puts a small white
+    // square on black so the glow can be sampled outside it.
+    allocator->Reset();
+    list->Reset(allocator, nullptr);
+    auto toRt = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
+                                                    D3D12_RESOURCE_STATE_RENDER_TARGET);
+    list->ResourceBarrier(1, &toRt);
+    if (bloom) {
+        list->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
+        D3D12_RECT square = { static_cast<LONG>(kW / 2 - 8), static_cast<LONG>(kH / 2 - 8),
+                              static_cast<LONG>(kW / 2 + 8), static_cast<LONG>(kH / 2 + 8) };
+        list->ClearRenderTargetView(rtv, kWhite, 1, &square);
+    } else if (hdr) {
+        list->ClearRenderTargetView(rtv, kPq100, 0, nullptr);
+    } else {
+        list->ClearRenderTargetView(rtv, kClear, 0, nullptr);
+    }
+    auto toPresent = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                          D3D12_RESOURCE_STATE_PRESENT);
+    list->ResourceBarrier(1, &toPresent);
+    list->Close();
+    ID3D12CommandList* lists[] = { list };
+    queue->ExecuteCommandLists(1, lists);
+
+    hr = swapchain->Present(1, 0);
+    printf("Present -> 0x%X (bbIndex=%u)\n", (unsigned)hr, bbIndex);
+    if (FAILED(hr))
+        return 12;
+
+    // Read the buffer that was just presented (now the front buffer).
+    const UINT rowPitch = kW * 4;
+    D3D12_RESOURCE_DESC rbDesc = CD3DX12_RESOURCE_DESC::Buffer(rowPitch * kH);
+    D3D12_HEAP_PROPERTIES rbHeap = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+    ID3D12Resource* readback = nullptr;
+    if (FAILED(device->CreateCommittedResource(&rbHeap, D3D12_HEAP_FLAG_NONE, &rbDesc,
+                                               D3D12_RESOURCE_STATE_COPY_DEST, nullptr, IID_PPV_ARGS(&readback))))
+        return 13;
+
+    allocator->Reset();
+    list->Reset(allocator, nullptr);
+    auto toCopy = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
+                                                       D3D12_RESOURCE_STATE_COPY_SOURCE);
+    list->ResourceBarrier(1, &toCopy);
+    D3D12_TEXTURE_COPY_LOCATION dst = {};
+    dst.pResource = readback;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    dst.PlacedFootprint.Footprint.Format = hdr ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM;
+    dst.PlacedFootprint.Footprint.Width = kW;
+    dst.PlacedFootprint.Footprint.Height = kH;
+    dst.PlacedFootprint.Footprint.Depth = 1;
+    dst.PlacedFootprint.Footprint.RowPitch = rowPitch;
+    D3D12_TEXTURE_COPY_LOCATION src = {};
+    src.pResource = backbuffer;
+    src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    src.SubresourceIndex = 0;
+    list->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    auto backOut = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                       D3D12_RESOURCE_STATE_PRESENT);
+    list->ResourceBarrier(1, &backOut);
+    list->Close();
+    ID3D12CommandList* lists2[] = { list };
+    queue->ExecuteCommandLists(1, lists2);
+    queue->Signal(fence, 1);
+    if (fence->GetCompletedValue() < 1) {
+        fence->SetEventOnCompletion(1, fenceEvent);
+        WaitForSingleObject(fenceEvent, 5000);
+    }
+
+    const BYTE* data = nullptr;
+    D3D12_RANGE range = { 0, rowPitch * kH };
+    if (FAILED(readback->Map(0, &range, reinterpret_cast<void**>(const_cast<BYTE**>(&data)))))
+        return 14;
+
+    auto at = [&](UINT x, UINT y) {
+        const BYTE* p = data + (static_cast<size_t>(y) * rowPitch) + static_cast<size_t>(x) * 4;
+        return p;
+    };
+
+    if (hdr) {
+        const BYTE* p = at(kW / 2, kH / 2);
+        const unsigned int v = *reinterpret_cast<const unsigned int*>(p);
+        const float r = (v & 0x3FF) / 1023.0f;
+        const float g = ((v >> 10) & 0x3FF) / 1023.0f;
+        const float b = ((v >> 20) & 0x3FF) / 1023.0f;
+        readback->Unmap(0, nullptr);
+        const float expected = hdrExp ? 0.5380f : 0.5092f;
+        printf("HDR PQ centre = (%.4f, %.4f, %.4f), expected ~%.4f\n", r, g, b, expected);
+        // Neutral grade + 100-nit input below the tone-map knee must survive
+        // the PQ decode/encode round trip; hdr-exp checks the 0.5-stop mapping.
+        const bool ok = fabsf(r - expected) < 0.02f && fabsf(g - expected) < 0.02f &&
+                        fabsf(b - expected) < 0.02f;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 17;
+    }
+
+    if (advanced) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        printf("advanced uniform = (%d,%d,%d), expected (204,51,26)\n", r, g, b);
+        const bool ok = std::abs(r - 204) <= 2 && std::abs(g - 51) <= 2 && std::abs(b - 26) <= 2;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 18;
+    }
+
+    if (bloom) {
+        const BYTE* glow = at(kW / 2 + 12, kH / 2); // 4 px outside the white square
+        const BYTE* corner = at(2, 2);
+        const int gr = glow[0], gg = glow[1], gb = glow[2];
+        const int fr = corner[0], fg = corner[1], fb = corner[2];
+        const int centre = at(kW / 2, kH / 2)[0];
+        readback->Unmap(0, nullptr);
+        printf("square centre = %d, glow(4px out) = (%d,%d,%d), far = (%d,%d,%d)\n", centre, gr, gg, gb, fr, fg,
+               fb);
+        // The brightpass/blur/composite chain must light up pixels outside the
+        // square while leaving distant pixels untouched.
+        const bool ok = centre > 240 && gr > 10 && fr < 8 && fg < 8 && fb < 8;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 16;
+    }
+
+    const BYTE* px = at(kW / 2, kH / 2);
+    const int r = px[0], g = px[1], b = px[2];
+    readback->Unmap(0, nullptr);
+    printf("centre pixel = (%d, %d, %d)\n", r, g, b);
+
+    const int maxc = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const int minc = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const bool grey = (maxc - minc) <= 4;
+    const bool notOriginal = std::abs(r - 204) > 10 || std::abs(g - 51) > 10 || std::abs(b - 26) > 10;
+    printf("saturation=0 expected ~82 grey, got (%d,%d,%d) grey=%d changed=%d\n", r, g, b, grey ? 1 : 0,
+           notOriginal ? 1 : 0);
+
+    if (grey && notOriginal && r > 60 && r < 105) {
+        printf("RESULT: PASS\n");
+        return 0;
+    }
+    printf("RESULT: FAIL\n");
+    return 15;
+}

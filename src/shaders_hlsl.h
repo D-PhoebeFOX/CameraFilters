@@ -1,0 +1,105 @@
+// CameraFilters - shared HLSL sources and the constant buffer layout used by
+// the D3D11 and D3D12 renderers (identical layout in both APIs).
+#pragma once
+
+#include <stdint.h>
+
+namespace cfx {
+namespace shaders {
+
+extern const char* kVsSrc;     // fullscreen triangle
+extern const char* kPsFinal;   // color grade + sharpen + DoF + LUT + vignette + grain
+extern const char* kPsBright;  // bloom brightpass (writes half-res)
+extern const char* kPsBlurH;   // separable gaussian, horizontal
+extern const char* kPsBlurV;   // separable gaussian, vertical
+extern const char* kPsComposite; // final composite (graded + bloom)
+
+enum {
+    FLAG_SHARPEN = 1,
+    FLAG_VIGNETTE = 2,
+    FLAG_GRAIN = 4,
+    FLAG_LUT = 8,
+    FLAG_HDR = 16,
+    FLAG_BLOOM = 32,
+    FLAG_DOF = 64,
+    FLAG_PQ = 128,
+    FLAG_CAS = 256,
+    FLAG_DEBAND = 512,
+    FLAG_CLARITY = 1024,
+    FLAG_VIBRANCE = 2048,
+    FLAG_LGG = 4096,
+    FLAG_LEVELS = 8192,
+    FLAG_SRGB = 16384,
+    FLAG_SCRGB = 32768,
+};
+
+// Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.
+struct CB {
+    int flags;
+    float frame;
+    float exposure;
+    float temperature;
+    float tint;
+    float brightness;
+    float contrast;
+    float saturation;
+    float gamma;
+    float sharpenAmount;
+    float sharpenRadius;
+    float vignetteStrength;
+    float vignetteRadius;
+    float padRow3a;
+    float padRow3b;
+    float padRow3c;
+    float vcR;
+    float vcG;
+    float vcB;
+    float vcPad;
+    float grainAmount;
+    float lutSize;
+    float tsX;
+    float tsY;
+    float bloomThreshold;
+    float bloomIntensity;
+    float bloomRadius;
+    float dofStrength;
+    float dofFocusX;
+    float dofFocusY;
+    float dofFocusRadius;
+    float dofBlurScale;
+    // HDR10 (PQ) / scRGB tone mapping. paperWhite/peakNits are in nits;
+    // black/local are 0..1 paper-white-relative.
+    float hdrPaperWhite;
+    float hdrPeakNits;
+    float hdrBlack;
+    float hdrLocal;
+    float hdrLocalRadius;
+    float hdrPad0;
+    float hdrPad1;
+    float hdrPad2;
+    // Advanced color: lift/gamma/gain (RGB), levels, tone curve, clarity,
+    // deband and multi-scale bloom.
+    float lggLiftR, lggLiftG, lggLiftB, lggPad0;
+    float lggGammaR, lggGammaG, lggGammaB, lggPad1;
+    float lggGainR, lggGainG, lggGainB, lggPad2;
+    float levelBlack, levelWhite, levelMid, curveStrength;
+    float toneCurve, clarityStrength, clarityRadius, debandThreshold;
+    float debandRadius, multiScaleBloom, advancedPad0, advancedPad1;
+};
+static_assert(sizeof(CB) == 256, "CB layout must match the HLSL cbuffer");
+
+// Perceptual smoothing applied on the CPU before values reach the shader.
+// The UI keeps a readable range, but exposure/brightness are scaled down so a
+// small slider move no longer turns the image into a flashbang (worst case on
+// an HDR/PQ swap chain, where old values added in PQ space were huge).
+inline float TuneExposure(float v)
+{
+    return v * 0.5f; // slider +-3 -> +-1.5 stops
+}
+inline float TuneBrightness(float v)
+{
+    return v * 0.15f; // slider +-1 -> +-0.15 in shader space
+}
+
+} // namespace shaders
+} // namespace cfx

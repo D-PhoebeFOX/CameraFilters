@@ -1,0 +1,753 @@
+// CameraFilters - standalone ImGui menu (F12 toggle), bilingual.
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+
+#include <cstdio>
+#include <cstring>
+#include <mutex>
+
+#include "imgui.h"
+#include "backends/imgui_impl_win32.h"
+#include "backends/imgui_impl_dx11.h"
+#include "backends/imgui_impl_dx12.h"
+#include "backends/imgui_impl_vulkan.h"
+
+#include "filter.h"
+#include "i18n.h"
+#include "settings.h"
+#include "hooks.h"
+#include "logg.h"
+
+// ImGui 1.9x intentionally comments this declaration out (it drags <windows.h>
+// into the header), so forward declare it here.
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+
+namespace cfx {
+
+// The one shared settings instance (declared extern in filter.h).
+Settings g_settings;
+
+namespace menu {
+
+namespace {
+
+HWND g_hwnd = nullptr;
+bool g_initialized = false;
+bool g_open = false;
+bool g_standaloneEnabled = true;
+ImGuiContext* g_ctx = nullptr;
+RenderApi g_activeBackend = RenderApi::None;
+WNDPROC g_origWndProc = nullptr;
+char g_lutStatus[512] = { 0 };
+
+// ---------------------------------------------------------------------------
+// Presets
+// ---------------------------------------------------------------------------
+struct Preset {
+    i18n::Key name;
+    float exposure, temperature, tint, brightness, contrast, saturation, gamma;
+    float sharpen, vignette, grain;
+};
+
+const Preset kPresets[] = {
+    { i18n::Key::PresetWarm, 0.15f, 0.18f, 0.00f, 0.00f, 1.05f, 1.10f, 1.00f, 0.30f, 0.40f, 0.00f },
+    { i18n::Key::PresetCool, 0.00f, -0.18f, -0.05f, 0.00f, 1.08f, 1.15f, 1.00f, 0.20f, 0.30f, 0.00f },
+    { i18n::Key::PresetCinematic, 0.00f, 0.05f, 0.00f, -0.02f, 1.18f, 0.85f, 1.02f, 0.40f, 0.70f, 0.08f },
+    { i18n::Key::PresetVintage, -0.05f, 0.12f, 0.00f, -0.05f, 1.10f, 0.75f, 1.05f, 0.10f, 0.80f, 0.15f },
+    { i18n::Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.00f, 1.00f, 0.50f, 0.50f, 0.10f },
+};
+
+void ApplyPreset(const Preset& p)
+{
+    g_settings.exposure = p.exposure;
+    g_settings.temperature = p.temperature;
+    g_settings.tint = p.tint;
+    g_settings.brightness = p.brightness;
+    g_settings.contrast = p.contrast;
+    g_settings.saturation = p.saturation;
+    g_settings.gamma = p.gamma;
+    g_settings.sharpenAmount = p.sharpen;
+    g_settings.vignetteStrength = p.vignette;
+    g_settings.grainAmount = p.grain;
+
+    settings::SetFloat("Exposure", p.exposure);
+    settings::SetFloat("Temperature", p.temperature);
+    settings::SetFloat("Tint", p.tint);
+    settings::SetFloat("Brightness", p.brightness);
+    settings::SetFloat("Contrast", p.contrast);
+    settings::SetFloat("Saturation", p.saturation);
+    settings::SetFloat("Gamma", p.gamma);
+    settings::SetFloat("SharpenAmount", p.sharpen);
+    settings::SetFloat("VignetteStrength", p.vignette);
+    settings::SetFloat("GrainAmount", p.grain);
+}
+
+// ---------------------------------------------------------------------------
+// LUT
+// ---------------------------------------------------------------------------
+void ReloadLut()
+{
+    if (!g_settings.lutPath[0]) {
+        filter::ClearLut();
+        snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(i18n::Key::LutCleared));
+        settings::SetString("LutPath", g_settings.lutPath);
+        return;
+    }
+    char err[512] = { 0 };
+    if (filter::LoadLutFromFile(g_settings.lutPath, err, sizeof(err))) {
+        snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(i18n::Key::LutLoaded));
+    } else {
+        snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s", i18n::Tr(i18n::Key::LutLoadFailed), err);
+    }
+    settings::SetString("LutPath", g_settings.lutPath);
+}
+
+// ---------------------------------------------------------------------------
+// Fonts
+// ---------------------------------------------------------------------------
+void SetupFonts()
+{
+    // The UI is English-only; ImGui's built-in bitmap font is enough and keeps
+    // the standalone builder completely self-contained.
+    ImGui::GetIO().Fonts->AddFontDefault();
+}
+
+// ---------------------------------------------------------------------------
+// Window proc hook: feed ImGui, swallow input while the menu wants it
+// ---------------------------------------------------------------------------
+LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
+{
+    ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+    if (g_initialized) {
+        // OptiScaler also owns an ImGui context on this thread; make ours
+        // current before touching it.
+        if (g_ctx)
+            ImGui::SetCurrentContext(g_ctx);
+        ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
+    }
+    if (g_initialized && g_open) {
+        ImGuiIO& io = ImGui::GetIO();
+        const bool isMouse = msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
+        const bool isKey = msg >= WM_KEYFIRST && msg <= WM_KEYLAST;
+        if ((isMouse && io.WantCaptureMouse) || (isKey && io.WantCaptureKeyboard)) {
+            if (g_ctx)
+                ImGui::SetCurrentContext(prevCtx);
+            return 0;
+        }
+    }
+    if (g_ctx)
+        ImGui::SetCurrentContext(prevCtx);
+    return g_origWndProc ? CallWindowProcW(g_origWndProc, hWnd, msg, wParam, lParam)
+                         : DefWindowProcW(hWnd, msg, wParam, lParam);
+}
+
+// ---------------------------------------------------------------------------
+// Menu drawing
+// ---------------------------------------------------------------------------
+void DrawMenu()
+{
+    using i18n::Key;
+    ImGui::SetNextWindowSize(ImVec2(460, 560), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowPos(ImVec2(60, 60), ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin(i18n::Tr(Key::Title), &g_open, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::End();
+        return;
+    }
+
+    bool enabled = g_settings.enabled;
+    if (ImGui::Checkbox(i18n::Tr(Key::EnableFilters), &enabled)) {
+        g_settings.enabled = enabled;
+        settings::SetBool("Enable", enabled);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::Tr(Key::EnableTooltip));
+
+    // Presets --------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        static int presetSel = 0;
+        const char* presetNames[] = {
+            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
+            i18n::Tr(Key::PresetCinematic), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
+        };
+        if (ImGui::Combo("##preset", &presetSel, presetNames, 6)) {
+            if (presetSel >= 1 && presetSel <= 5)
+                ApplyPreset(kPresets[presetSel - 1]);
+            presetSel = 0;
+        }
+        ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
+    }
+
+    // Color ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::ColorSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f"))
+            settings::SetFloat("Exposure", g_settings.exposure);
+        if (ImGui::SliderFloat(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f"))
+            settings::SetFloat("Temperature", g_settings.temperature);
+        if (ImGui::SliderFloat(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f"))
+            settings::SetFloat("Tint", g_settings.tint);
+        if (ImGui::SliderFloat(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f"))
+            settings::SetFloat("Brightness", g_settings.brightness);
+        if (ImGui::SliderFloat(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f"))
+            settings::SetFloat("Contrast", g_settings.contrast);
+        if (ImGui::SliderFloat(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f"))
+            settings::SetFloat("Saturation", g_settings.saturation);
+        if (ImGui::SliderFloat(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f"))
+            settings::SetFloat("Gamma", g_settings.gamma);
+    }
+
+    // Sharpen ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::SharpenSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f"))
+            settings::SetFloat("SharpenAmount", g_settings.sharpenAmount);
+        if (ImGui::SliderFloat(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f"))
+            settings::SetFloat("SharpenRadius", g_settings.sharpenRadius);
+        ImGui::TextDisabled("%s", i18n::Tr(Key::SharpenTooltip));
+    }
+
+    // Vignette ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::VignetteSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f"))
+            settings::SetFloat("VignetteStrength", g_settings.vignetteStrength);
+        if (ImGui::SliderFloat(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f"))
+            settings::SetFloat("VignetteRadius", g_settings.vignetteRadius);
+        if (ImGui::ColorEdit3(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor)) {
+            settings::SetFloat("VignetteR", g_settings.vignetteColor[0]);
+            settings::SetFloat("VignetteG", g_settings.vignetteColor[1]);
+            settings::SetFloat("VignetteB", g_settings.vignetteColor[2]);
+        }
+    }
+
+    // Grain --------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::GrainSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f"))
+            settings::SetFloat("GrainAmount", g_settings.grainAmount);
+        ImGui::TextDisabled("%s", i18n::Tr(Key::GrainTooltip));
+    }
+
+    // Bloom ---------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::BloomSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool b = g_settings.bloomEnabled;
+        if (ImGui::Checkbox(i18n::Tr(Key::BloomEnable), &b)) {
+            g_settings.bloomEnabled = b;
+            settings::SetBool("BloomEnable", b);
+        }
+        if (ImGui::SliderFloat(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f"))
+            settings::SetFloat("BloomThreshold", g_settings.bloomThreshold);
+        if (ImGui::SliderFloat(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f"))
+            settings::SetFloat("BloomIntensity", g_settings.bloomIntensity);
+        if (ImGui::SliderFloat(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f"))
+            settings::SetFloat("BloomRadius", g_settings.bloomRadius);
+    }
+
+    // Depth of field -------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::DofSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool b = g_settings.dofEnabled;
+        if (ImGui::Checkbox(i18n::Tr(Key::DofEnable), &b)) {
+            g_settings.dofEnabled = b;
+            settings::SetBool("DofEnable", b);
+        }
+        if (ImGui::SliderFloat(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f"))
+            settings::SetFloat("DofStrength", g_settings.dofStrength);
+        if (ImGui::SliderFloat(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f"))
+            settings::SetFloat("DofFocusX", g_settings.dofFocusX);
+        if (ImGui::SliderFloat(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f"))
+            settings::SetFloat("DofFocusY", g_settings.dofFocusY);
+        if (ImGui::SliderFloat(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f"))
+            settings::SetFloat("DofFocusRadius", g_settings.dofFocusRadius);
+        if (ImGui::SliderFloat(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f"))
+            settings::SetFloat("DofBlurScale", g_settings.dofBlurScale);
+        ImGui::TextDisabled("%s", i18n::Tr(Key::DofTooltip));
+    }
+
+    // HDR10 (PQ) tone mapping -------------------------------------------------
+    if (ImGui::CollapsingHeader("HDR (PQ)", ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat("Paper white (nits)", &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f"))
+            settings::SetFloat("HdrPaperWhite", g_settings.hdrPaperWhite);
+        if (ImGui::SliderFloat("Peak nits (0 = auto)", &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f"))
+            settings::SetFloat("HdrPeakNits", g_settings.hdrPeakNits);
+        if (ImGui::SliderFloat("Black point", &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f"))
+            settings::SetFloat("HdrBlack", g_settings.hdrBlack);
+        if (ImGui::SliderFloat("Local tone map", &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f"))
+            settings::SetFloat("HdrLocal", g_settings.hdrLocal);
+        if (ImGui::SliderFloat("Local radius (px)", &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f"))
+            settings::SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
+        ImGui::TextDisabled("Only active on HDR10 (PQ) swap chains.");
+    }
+
+    // LUT -------------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        bool edited = ImGui::InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr(Key::LutTooltip));
+        if (edited && ImGui::IsItemDeactivatedAfterEdit())
+            ReloadLut();
+        if (ImGui::Button(i18n::Tr(Key::LutReload)))
+            ReloadLut();
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr(Key::LutClear))) {
+            g_settings.lutPath[0] = '\0';
+            ReloadLut();
+        }
+        ImGui::TextDisabled("%s", g_lutStatus);
+    }
+
+    // Other --------------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::OtherSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Button(i18n::Tr(Key::SaveSettings))) {
+            filter::SaveSettingsToIni();
+            snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(Key::SaveDone));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr(Key::ResetDefaults))) {
+            filter::ResetToDefaults();
+            snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(Key::ResetDone));
+        }
+
+        // Status
+        long hooked = hooks::HookedSwapChainCount();
+        if (hooked > 0) {
+            char buf[128];
+            snprintf(buf, sizeof(buf), i18n::Tr(Key::StatusHooked), (int)hooked);
+            ImGui::TextDisabled("%s", buf);
+        } else {
+            ImGui::TextDisabled("%s", i18n::Tr(Key::StatusNoSwapchain));
+        }
+        const char* apiName = "None";
+        switch (g_activeBackend) {
+        case RenderApi::D3D11:
+            apiName = "D3D11";
+            break;
+        case RenderApi::D3D12:
+            apiName = "D3D12";
+            break;
+        case RenderApi::Vulkan:
+            apiName = "Vulkan";
+            break;
+        default:
+            break;
+        }
+        ImGui::TextDisabled("%s: %s", i18n::Tr(Key::ApiLabel), apiName);
+        ImGui::TextDisabled("%s: %s", "INI", settings::IniPath());
+    }
+
+    ImGui::TextDisabled("%s", i18n::Tr(Key::MenuHint));
+    ImGui::End();
+}
+
+} // namespace
+
+// ---------------------------------------------------------------------------
+// Public API
+// ---------------------------------------------------------------------------
+namespace {
+
+// Fallback: find a visible window of this process (for games that bypassed
+// the create hooks and never gave us an HWND).
+DWORD g_enumPid = 0;
+
+BOOL CALLBACK EnumWindowsProc(HWND h, LPARAM l)
+{
+    DWORD p = 0;
+    GetWindowThreadProcessId(h, &p);
+    if (p == g_enumPid && IsWindowVisible(h)) {
+        *reinterpret_cast<HWND*>(l) = h;
+        return FALSE;
+    }
+    return TRUE;
+}
+
+HWND FindGameWindow()
+{
+    HWND found = nullptr;
+    g_enumPid = GetCurrentProcessId();
+    EnumWindows(&EnumWindowsProc, reinterpret_cast<LPARAM>(&found));
+    return found;
+}
+
+} // namespace
+
+void Init(void* window)
+{
+    if (!g_standaloneEnabled) {
+        logg::Write("menu::Init skipped (standalone overlay disabled, OptiScaler owns the menu)");
+        return;
+    }
+    if (g_initialized || !window) {
+        logg::Write("menu::Init skipped (initialized=%d, hwnd=%p)", g_initialized ? 1 : 0, window);
+        return;
+    }
+    g_hwnd = static_cast<HWND>(window);
+
+    // OptiScaler may already own an ImGui context on this thread. Create ours,
+    // set everything up, then hand the thread-local current context back.
+    ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+
+    IMGUI_CHECKVERSION();
+    g_ctx = ImGui::CreateContext();
+    ImGui::StyleColorsDark();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr; // no imgui.ini clutter in the game folder
+    io.LogFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    SetupFonts();
+    logg::Write("menu: fonts ready");
+
+    if (!ImGui_ImplWin32_Init(g_hwnd)) {
+        logg::Write("menu: ImGui_ImplWin32_Init FAILED (hwnd=%p)", g_hwnd);
+        ImGui::SetCurrentContext(prevCtx);
+        return;
+    }
+
+    g_origWndProc = reinterpret_cast<WNDPROC>(
+        SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MenuWndProc)));
+    g_initialized = true;
+    logg::Write("menu: initialized (hwnd=%p, wndproc hook installed)", g_hwnd);
+
+    // Load persisted settings before the first frame.
+    filter::LoadSettingsFromIni();
+
+    ImGui::SetCurrentContext(prevCtx);
+}
+
+void PollHotkey()
+{
+    if (!g_standaloneEnabled)
+        return;
+
+    static bool down = false;
+    const bool now = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
+    if (now && !down) {
+        g_open = !g_open;
+        ::ShowCursor(g_open ? TRUE : FALSE);
+        logg::Write("hotkey: menu %s", g_open ? "OPENED" : "closed");
+    }
+    down = now;
+
+    // If we never captured a window (games that bypassed the create hooks),
+    // retry discovery once a second so the menu can still come up.
+    if (!g_initialized) {
+        static ULONGLONG lastTry = 0;
+        const ULONGLONG t = GetTickCount64();
+        if (t - lastTry > 1000) {
+            lastTry = t;
+            HWND h = FindGameWindow();
+            if (h) {
+                logg::Write("menu: fallback window discovery found hwnd=%p", h);
+                Init(h);
+            }
+        }
+    }
+}
+
+bool IsOpen()
+{
+    // Never report "open" before ImGui/our context exists: the renderers use
+    // this to decide whether to create their ImGui backend, and doing that on
+    // OptiScaler's context would be fatal.
+    return g_standaloneEnabled && g_open && g_initialized;
+}
+
+void SetStandaloneEnabled(bool enabled)
+{
+    if (g_standaloneEnabled == enabled)
+        return;
+    g_standaloneEnabled = enabled;
+    if (enabled) {
+        // If the menu had been initialized before being disabled, re-install
+        // its window proc. If Init never ran (the usual OptiScaler case), the
+        // PollHotkey fallback initializes it on the next frame.
+        if (g_initialized && g_hwnd && !g_origWndProc) {
+            g_origWndProc = reinterpret_cast<WNDPROC>(
+                SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MenuWndProc)));
+        }
+        logg::Write("menu: standalone overlay enabled");
+        return;
+    }
+
+    g_open = false;
+    // Give the window proc back to the game/OptiScaler. The ImGui context is
+    // left allocated but never touched again because IsOpen() stays false and
+    // the renderers only create their ImGui backend when the menu is open.
+    if (g_initialized && g_hwnd && g_origWndProc) {
+        SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
+        g_origWndProc = nullptr;
+    }
+    logg::Write("menu: standalone overlay disabled (OptiScaler owns the menu)");
+}
+
+bool StandaloneEnabled()
+{
+    return g_standaloneEnabled;
+}
+
+void SetActiveBackend(RenderApi api)
+{
+    g_activeBackend = api;
+}
+
+void MakeCurrent()
+{
+    if (g_ctx)
+        ImGui::SetCurrentContext(g_ctx);
+}
+
+void NewFrame()
+{
+    if (!g_initialized || !g_standaloneEnabled)
+        return;
+
+    MakeCurrent();
+
+    switch (g_activeBackend) {
+    case RenderApi::D3D11:
+        ImGui_ImplDX11_NewFrame();
+        break;
+#ifdef CFX_HAVE_DX12_BACKEND
+    case RenderApi::D3D12:
+        ImGui_ImplDX12_NewFrame();
+        break;
+#endif
+#ifdef CFX_HAVE_VULKAN_BACKEND
+    case RenderApi::Vulkan:
+        ImGui_ImplVulkan_NewFrame();
+        break;
+#endif
+    default:
+        break;
+    }
+    ImGui_ImplWin32_NewFrame();
+    ImGui::NewFrame();
+
+    if (g_open)
+        DrawMenu();
+
+    ImGui::Render();
+}
+
+void* Window()
+{
+    return g_hwnd;
+}
+
+void SetStatus(const char* text)
+{
+    if (text)
+        snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", text);
+}
+
+} // namespace menu
+
+// ---------------------------------------------------------------------------
+// Settings <-> INI bridge (declared in filter.h under cfx::filter)
+// ---------------------------------------------------------------------------
+namespace filter {
+
+void LoadSettingsFromIni()
+{
+    using namespace cfx::settings;
+    g_settings.enabled = GetBool("Enable", true);
+
+    // Crash-loop guard. The renderer arms FilterGuard=1 just before its first
+    // filtered frame and clears it after a few hundred successful frames. If a
+    // previous session ended while it was still armed, the filter is started
+    // disabled for one launch so the game always boots; the tab can re-enable
+    // it (which re-arms the guard).
+    if (GetInt("FilterGuard", 0) != 0) {
+        g_settings.enabled = false;
+        SetInt("FilterGuard", 0);
+        logg::Write("CameraFilters: previous session ended while the filter was active; starting with filters "
+                    "OFF (enable them in the tab to try again)");
+    }
+
+    g_settings.exposure = GetFloat("Exposure", 0.0f);
+    g_settings.temperature = GetFloat("Temperature", 0.0f);
+    g_settings.tint = GetFloat("Tint", 0.0f);
+    g_settings.brightness = GetFloat("Brightness", 0.0f);
+    g_settings.contrast = GetFloat("Contrast", 1.0f);
+    g_settings.saturation = GetFloat("Saturation", 1.0f);
+    g_settings.gamma = GetFloat("Gamma", 1.0f);
+    g_settings.sharpenAmount = GetFloat("SharpenAmount", 0.0f);
+    g_settings.sharpenRadius = GetFloat("SharpenRadius", 1.0f);
+    g_settings.vignetteStrength = GetFloat("VignetteStrength", 0.0f);
+    g_settings.vignetteRadius = GetFloat("VignetteRadius", 1.0f);
+    g_settings.vignetteColor[0] = GetFloat("VignetteR", 0.0f);
+    g_settings.vignetteColor[1] = GetFloat("VignetteG", 0.0f);
+    g_settings.vignetteColor[2] = GetFloat("VignetteB", 0.0f);
+    g_settings.vignetteColor[3] = 1.0f;
+    g_settings.grainAmount = GetFloat("GrainAmount", 0.0f);
+    g_settings.bloomEnabled = GetBool("BloomEnable", false);
+    g_settings.bloomThreshold = GetFloat("BloomThreshold", 1.0f);
+    g_settings.bloomIntensity = GetFloat("BloomIntensity", 0.5f);
+    g_settings.bloomRadius = GetFloat("BloomRadius", 1.0f);
+    g_settings.dofEnabled = GetBool("DofEnable", false);
+    g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
+    g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);
+    g_settings.dofFocusY = GetFloat("DofFocusY", 0.5f);
+    g_settings.dofFocusRadius = GetFloat("DofFocusRadius", 0.25f);
+    g_settings.dofBlurScale = GetFloat("DofBlurScale", 1.0f);
+    g_settings.hdrPaperWhite = GetFloat("HdrPaperWhite", 203.0f);
+    g_settings.hdrPeakNits = GetFloat("HdrPeakNits", 0.0f);
+    g_settings.hdrBlack = GetFloat("HdrBlack", 0.0f);
+    g_settings.hdrLocal = GetFloat("HdrLocal", 0.0f);
+    g_settings.hdrLocalRadius = GetFloat("HdrLocalRadius", 4.0f);
+    g_settings.advancedColor = GetBool("AdvancedColor", false);
+    g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
+    g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
+    g_settings.lggLift[2] = GetFloat("LggLiftB", 0.0f);
+    g_settings.lggGamma[0] = GetFloat("LggGammaR", 1.0f);
+    g_settings.lggGamma[1] = GetFloat("LggGammaG", 1.0f);
+    g_settings.lggGamma[2] = GetFloat("LggGammaB", 1.0f);
+    g_settings.lggGain[0] = GetFloat("LggGainR", 1.0f);
+    g_settings.lggGain[1] = GetFloat("LggGainG", 1.0f);
+    g_settings.lggGain[2] = GetFloat("LggGainB", 1.0f);
+    g_settings.levelBlack = GetFloat("LevelBlack", 0.0f);
+    g_settings.levelWhite = GetFloat("LevelWhite", 1.0f);
+    g_settings.levelMid = GetFloat("LevelMid", 1.0f);
+    g_settings.toneCurve = GetInt("ToneCurve", 0);
+    g_settings.curveStrength = GetFloat("CurveStrength", 1.0f);
+    g_settings.clarity = GetFloat("Clarity", 0.0f);
+    g_settings.clarityRadius = GetFloat("ClarityRadius", 2.0f);
+    g_settings.debandEnabled = GetBool("DebandEnable", false);
+    g_settings.debandThreshold = GetFloat("DebandThreshold", 0.02f);
+    g_settings.debandRadius = GetFloat("DebandRadius", 1.0f);
+    g_settings.casEnabled = GetBool("CasEnable", false);
+    g_settings.vibranceMode = GetBool("VibranceMode", false);
+    g_settings.multiScaleBloom = GetBool("MultiScaleBloom", true);
+    g_settings.srgbInput = GetBool("SrgbInput", false);
+    g_settings.fgDedup = GetBool("FgDedup", true);
+    GetString("LutPath", g_settings.lutPath, sizeof(g_settings.lutPath), "");
+
+    // Clamp to the current (gentle) slider ranges. Older ini files may contain
+    // values from the much wider ranges (e.g. Exposure=5), which would look
+    // like a flashbang on the first frame otherwise.
+    auto clamp = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
+    g_settings.exposure = clamp(g_settings.exposure, -3.0f, 3.0f);
+    g_settings.temperature = clamp(g_settings.temperature, -1.0f, 1.0f);
+    g_settings.tint = clamp(g_settings.tint, -1.0f, 1.0f);
+    g_settings.brightness = clamp(g_settings.brightness, -1.0f, 1.0f);
+    g_settings.contrast = clamp(g_settings.contrast, 0.5f, 1.5f);
+    g_settings.saturation = clamp(g_settings.saturation, 0.0f, 2.0f);
+    g_settings.gamma = clamp(g_settings.gamma, 0.5f, 2.0f);
+    g_settings.sharpenAmount = clamp(g_settings.sharpenAmount, 0.0f, 1.5f);
+    g_settings.sharpenRadius = clamp(g_settings.sharpenRadius, 1.0f, 3.0f);
+    g_settings.vignetteStrength = clamp(g_settings.vignetteStrength, 0.0f, 1.0f);
+    g_settings.vignetteRadius = clamp(g_settings.vignetteRadius, 0.2f, 1.5f);
+    g_settings.grainAmount = clamp(g_settings.grainAmount, 0.0f, 0.5f);
+    g_settings.bloomThreshold = clamp(g_settings.bloomThreshold, 0.5f, 3.0f);
+    g_settings.bloomIntensity = clamp(g_settings.bloomIntensity, 0.0f, 1.5f);
+    g_settings.bloomRadius = clamp(g_settings.bloomRadius, 0.5f, 3.0f);
+    g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
+    g_settings.dofBlurScale = clamp(g_settings.dofBlurScale, 0.2f, 4.0f);
+    g_settings.hdrPaperWhite = clamp(g_settings.hdrPaperWhite, 100.0f, 500.0f);
+    g_settings.hdrPeakNits = clamp(g_settings.hdrPeakNits, 0.0f, 4000.0f);
+    g_settings.hdrBlack = clamp(g_settings.hdrBlack, 0.0f, 0.1f);
+    g_settings.hdrLocal = clamp(g_settings.hdrLocal, 0.0f, 1.0f);
+    g_settings.hdrLocalRadius = clamp(g_settings.hdrLocalRadius, 1.0f, 16.0f);
+    for (int i = 0; i < 3; ++i) {
+        g_settings.lggLift[i] = clamp(g_settings.lggLift[i], -0.5f, 0.5f);
+        g_settings.lggGamma[i] = clamp(g_settings.lggGamma[i], 0.2f, 3.0f);
+        g_settings.lggGain[i] = clamp(g_settings.lggGain[i], 0.0f, 2.0f);
+    }
+    g_settings.levelBlack = clamp(g_settings.levelBlack, 0.0f, 0.5f);
+    g_settings.levelWhite = clamp(g_settings.levelWhite, 0.5f, 2.0f);
+    g_settings.levelMid = clamp(g_settings.levelMid, 0.2f, 3.0f);
+    if (g_settings.toneCurve < 0 || g_settings.toneCurve > 3)
+        g_settings.toneCurve = 0;
+    g_settings.curveStrength = clamp(g_settings.curveStrength, 0.0f, 1.0f);
+    g_settings.clarity = clamp(g_settings.clarity, 0.0f, 1.0f);
+    g_settings.clarityRadius = clamp(g_settings.clarityRadius, 1.0f, 8.0f);
+    g_settings.debandThreshold = clamp(g_settings.debandThreshold, 0.0f, 0.2f);
+    g_settings.debandRadius = clamp(g_settings.debandRadius, 1.0f, 4.0f);
+
+    // Auto-load a configured LUT (data only; textures are created by the renderer).
+    if (g_settings.lutPath[0]) {
+        char err[512] = { 0 };
+        if (filter::LoadLutFromFile(g_settings.lutPath, err, sizeof(err)))
+            menu::SetStatus(i18n::Tr(i18n::Key::LutLoaded));
+        else {
+            char buf[640];
+            snprintf(buf, sizeof(buf), "%s%s", i18n::Tr(i18n::Key::LutLoadFailed), err);
+            menu::SetStatus(buf);
+        }
+    }
+}
+
+void SaveSettingsToIni()
+{
+    using namespace cfx::settings;
+    SetBool("Enable", g_settings.enabled);
+    SetFloat("Exposure", g_settings.exposure);
+    SetFloat("Temperature", g_settings.temperature);
+    SetFloat("Tint", g_settings.tint);
+    SetFloat("Brightness", g_settings.brightness);
+    SetFloat("Contrast", g_settings.contrast);
+    SetFloat("Saturation", g_settings.saturation);
+    SetFloat("Gamma", g_settings.gamma);
+    SetFloat("SharpenAmount", g_settings.sharpenAmount);
+    SetFloat("SharpenRadius", g_settings.sharpenRadius);
+    SetFloat("VignetteStrength", g_settings.vignetteStrength);
+    SetFloat("VignetteRadius", g_settings.vignetteRadius);
+    SetFloat("VignetteR", g_settings.vignetteColor[0]);
+    SetFloat("VignetteG", g_settings.vignetteColor[1]);
+    SetFloat("VignetteB", g_settings.vignetteColor[2]);
+    SetFloat("GrainAmount", g_settings.grainAmount);
+    SetBool("BloomEnable", g_settings.bloomEnabled);
+    SetFloat("BloomThreshold", g_settings.bloomThreshold);
+    SetFloat("BloomIntensity", g_settings.bloomIntensity);
+    SetFloat("BloomRadius", g_settings.bloomRadius);
+    SetBool("DofEnable", g_settings.dofEnabled);
+    SetFloat("DofStrength", g_settings.dofStrength);
+    SetFloat("DofFocusX", g_settings.dofFocusX);
+    SetFloat("DofFocusY", g_settings.dofFocusY);
+    SetFloat("DofFocusRadius", g_settings.dofFocusRadius);
+    SetFloat("DofBlurScale", g_settings.dofBlurScale);
+    SetFloat("HdrPaperWhite", g_settings.hdrPaperWhite);
+    SetFloat("HdrPeakNits", g_settings.hdrPeakNits);
+    SetFloat("HdrBlack", g_settings.hdrBlack);
+    SetFloat("HdrLocal", g_settings.hdrLocal);
+    SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
+    SetBool("AdvancedColor", g_settings.advancedColor);
+    SetFloat("LggLiftR", g_settings.lggLift[0]);
+    SetFloat("LggLiftG", g_settings.lggLift[1]);
+    SetFloat("LggLiftB", g_settings.lggLift[2]);
+    SetFloat("LggGammaR", g_settings.lggGamma[0]);
+    SetFloat("LggGammaG", g_settings.lggGamma[1]);
+    SetFloat("LggGammaB", g_settings.lggGamma[2]);
+    SetFloat("LggGainR", g_settings.lggGain[0]);
+    SetFloat("LggGainG", g_settings.lggGain[1]);
+    SetFloat("LggGainB", g_settings.lggGain[2]);
+    SetFloat("LevelBlack", g_settings.levelBlack);
+    SetFloat("LevelWhite", g_settings.levelWhite);
+    SetFloat("LevelMid", g_settings.levelMid);
+    SetInt("ToneCurve", g_settings.toneCurve);
+    SetFloat("CurveStrength", g_settings.curveStrength);
+    SetFloat("Clarity", g_settings.clarity);
+    SetFloat("ClarityRadius", g_settings.clarityRadius);
+    SetBool("DebandEnable", g_settings.debandEnabled);
+    SetFloat("DebandThreshold", g_settings.debandThreshold);
+    SetFloat("DebandRadius", g_settings.debandRadius);
+    SetBool("CasEnable", g_settings.casEnabled);
+    SetBool("VibranceMode", g_settings.vibranceMode);
+    SetBool("MultiScaleBloom", g_settings.multiScaleBloom);
+    SetBool("SrgbInput", g_settings.srgbInput);
+    SetBool("FgDedup", g_settings.fgDedup);
+    SetString("LutPath", g_settings.lutPath);
+    settings::Save();
+}
+
+void ResetToDefaults()
+{
+    g_settings = Settings();
+    SaveSettingsToIni();
+    filter::ClearLut();
+    g_settings.lutPath[0] = '\0';
+    settings::SetString("LutPath", g_settings.lutPath);
+}
+
+} // namespace filter
+} // namespace cfx
