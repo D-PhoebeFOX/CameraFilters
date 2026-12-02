@@ -1,10 +1,17 @@
-// CameraFilters - UI strings (English).
+// CameraFilters - UI strings (English / Chinese / Japanese).
 #pragma once
 
 namespace cfx {
 namespace i18n {
 
-// All menu strings as enum keys. The table lives in i18n.cpp.
+enum class Lang {
+    Auto = 0,
+    English = 1,
+    Chinese = 2,
+    Japanese = 3,
+};
+
+// All menu strings as enum keys. The tables live in i18n.cpp.
 enum class Key {
     Title,
     EnableFilters,
@@ -71,8 +78,21 @@ enum class Key {
     KeyCount,
 };
 
-// Returns the string for the given key.
+// String for a key in the selected language (English if no CJK font is active).
 const char* Tr(Key key);
+
+// Inline localization for labels added after the original table.
+const char* Tr3(const char* en, const char* zh, const char* ja);
+
+Lang Language();
+void SetLanguage(Lang lang);
+
+// Set by the menu/tab: false keeps everything English so missing-glyph boxes
+// never appear (e.g. OptiScaler's font is still Latin-only).
+void SetCjkAvailable(bool available);
+bool CjkAvailable();
+
+Lang DetectSystemLanguage();
 
 } // namespace i18n
 } // namespace cfx

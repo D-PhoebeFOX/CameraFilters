@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -44,6 +45,9 @@ ImGuiContext* g_ctx = nullptr;
 RenderApi g_activeBackend = RenderApi::None;
 WNDPROC g_origWndProc = nullptr;
 char g_lutStatus[512] = { 0 };
+// True when SetupFonts merged a CJK font into the standalone atlas. The
+// OptiScaler tab has its own readiness flag (its font belongs to OptiScaler).
+bool g_standaloneCjk = false;
 
 // ---------------------------------------------------------------------------
 // Presets
@@ -110,11 +114,63 @@ void ReloadLut()
 // ---------------------------------------------------------------------------
 // Fonts
 // ---------------------------------------------------------------------------
+bool FileExistsW(const wchar_t* path)
+{
+    return path && *path && GetFileAttributesW(path) != INVALID_FILE_ATTRIBUTES;
+}
+
+// Pick a system CJK font matching the selected language.
+std::wstring PickCjkFontW(int language)
+{
+    wchar_t winDir[MAX_PATH] = {};
+    GetWindowsDirectoryW(winDir, MAX_PATH);
+    const std::wstring dir = std::wstring(winDir) + L"\\Fonts\\";
+
+    static const wchar_t* kChinese[] = { L"msyh.ttc", L"msyhbd.ttc", L"simhei.ttf", L"simsun.ttc" };
+    static const wchar_t* kJapanese[] = { L"YuGothR.ttc", L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc", L"msmincho.ttc" };
+    static const wchar_t* kAny[] = { L"msyh.ttc", L"simhei.ttf", L"msgothic.ttc", L"malgun.ttf", L"simsun.ttc" };
+
+    const wchar_t** lists[3] = {
+        language == 3 ? kJapanese : kChinese,
+        language == 3 ? kChinese : kJapanese,
+        kAny,
+    };
+    for (const wchar_t** list : lists) {
+        for (int i = 0; list[i]; ++i) {
+            const std::wstring path = dir + list[i];
+            if (FileExistsW(path.c_str()))
+                return path;
+        }
+    }
+    return {};
+}
+
 void SetupFonts()
 {
-    // The UI is English-only; ImGui's built-in bitmap font is enough and keeps
-    // the standalone builder completely self-contained.
-    ImGui::GetIO().Fonts->AddFontDefault();
+    // The standalone overlay owns its ImGui context, so it can merge a real
+    // CJK font into the built-in bitmap font. The OptiScaler tab cannot do
+    // this and relies on [Menu] TTFFontPath instead (see opti_menu.cpp).
+    ImGuiIO& io = ImGui::GetIO();
+    io.Fonts->AddFontDefault();
+
+    bool cjk = false;
+    if (g_settings.language >= 2) {
+        const std::wstring wide = PickCjkFontW(g_settings.language);
+        if (!wide.empty()) {
+            char path[1024] = {};
+            WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, path, sizeof(path), nullptr, nullptr);
+            ImFontConfig cfg;
+            cfg.MergeMode = true;
+            cfg.GlyphRanges = g_settings.language == 3
+                                  ? io.Fonts->GetGlyphRangesJapanese()
+                                  : io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
+            if (io.Fonts->AddFontFromFileTTF(path, 17.0f, &cfg)) {
+                cjk = true;
+                logg::Write("menu: merged CJK font %s", path);
+            }
+        }
+    }
+    g_standaloneCjk = cjk;
 }
 
 // ---------------------------------------------------------------------------
@@ -152,6 +208,9 @@ LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 void DrawMenu()
 {
     using i18n::Key;
+    // The standalone atlas and OptiScaler's atlas are independent; make sure
+    // Tr() reflects this overlay's glyph coverage while we draw.
+    i18n::SetCjkAvailable(g_standaloneCjk);
     ImGui::SetNextWindowSize(ImVec2(460, 560), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 60), ImGuiCond_FirstUseEver);
     if (!ImGui::Begin(i18n::Tr(Key::Title), &g_open, ImGuiWindowFlags_AlwaysAutoResize)) {
@@ -265,18 +324,25 @@ void DrawMenu()
     }
 
     // HDR10 (PQ) tone mapping -------------------------------------------------
-    if (ImGui::CollapsingHeader("HDR (PQ)", ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat("Paper white (nits)", &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f"))
+    if (ImGui::CollapsingHeader(i18n::Tr3("HDR (PQ)", "HDR (PQ)", "HDR (PQ)"), ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::SliderFloat(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
+                               &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f"))
             settings::SetFloat("HdrPaperWhite", g_settings.hdrPaperWhite);
-        if (ImGui::SliderFloat("Peak nits (0 = auto)", &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f"))
+        if (ImGui::SliderFloat(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"),
+                               &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f"))
             settings::SetFloat("HdrPeakNits", g_settings.hdrPeakNits);
-        if (ImGui::SliderFloat("Black point", &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f"))
+        if (ImGui::SliderFloat(i18n::Tr3("Black point", "黑场", "黒レベル"),
+                               &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f"))
             settings::SetFloat("HdrBlack", g_settings.hdrBlack);
-        if (ImGui::SliderFloat("Local tone map", &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f"))
+        if (ImGui::SliderFloat(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"),
+                               &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f"))
             settings::SetFloat("HdrLocal", g_settings.hdrLocal);
-        if (ImGui::SliderFloat("Local radius (px)", &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f"))
+        if (ImGui::SliderFloat(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"),
+                               &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f"))
             settings::SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
-        ImGui::TextDisabled("Only active on HDR10 (PQ) swap chains.");
+        ImGui::TextDisabled("%s", i18n::Tr3("Only active on HDR10 (PQ) swap chains.",
+                                            "仅在 HDR10 (PQ) 交换链上生效。",
+                                            "HDR10 (PQ) スワップチェーンでのみ有効です。"));
     }
 
     // LUT -------------------------------------------------------------------------
@@ -332,7 +398,7 @@ void DrawMenu()
             break;
         }
         ImGui::TextDisabled("%s: %s", i18n::Tr(Key::ApiLabel), apiName);
-        ImGui::TextDisabled("%s: %s", "INI", settings::IniPath());
+        ImGui::TextDisabled("INI: %s", settings::IniPath());
     }
 
     ImGui::TextDisabled("%s", i18n::Tr(Key::MenuHint));
@@ -395,7 +461,7 @@ void Init(void* window)
     io.LogFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     SetupFonts();
-    logg::Write("menu: fonts ready");
+    logg::Write("menu: fonts ready (CJK %s)", g_standaloneCjk ? "on" : "off");
 
     if (!ImGui_ImplWin32_Init(g_hwnd)) {
         logg::Write("menu: ImGui_ImplWin32_Init FAILED (hwnd=%p)", g_hwnd);
@@ -621,6 +687,11 @@ void LoadSettingsFromIni()
     g_settings.srgbInput = GetBool("SrgbInput", false);
     g_settings.fgDedup = GetBool("FgDedup", true);
     GetString("LutPath", g_settings.lutPath, sizeof(g_settings.lutPath), "");
+    g_settings.language = GetInt("Language", 0);
+    if (g_settings.language < 0 || g_settings.language > 3)
+        g_settings.language = 0;
+    GetString("CjkFontPath", g_settings.cjkFontPath, sizeof(g_settings.cjkFontPath), "");
+    i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
 
     // Clamp to the current (gentle) slider ranges. Older ini files may contain
     // values from the much wider ranges (e.g. Exposure=5), which would look
@@ -737,6 +808,8 @@ void SaveSettingsToIni()
     SetBool("SrgbInput", g_settings.srgbInput);
     SetBool("FgDedup", g_settings.fgDedup);
     SetString("LutPath", g_settings.lutPath);
+    SetInt("Language", g_settings.language);
+    SetString("CjkFontPath", g_settings.cjkFontPath);
     settings::Save();
 }
 

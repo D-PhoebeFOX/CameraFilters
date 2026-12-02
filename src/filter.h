@@ -90,6 +90,11 @@ struct Settings {
 
     // LUT
     char lutPath[520] = { 0 };
+
+    // Localization. 0 = Auto, 1 = English, 2 = Chinese, 3 = Japanese.
+    int language = 0;
+    // Font written to OptiScaler.ini [Menu] TTFFontPath (empty = not set).
+    char cjkFontPath[520] = { 0 };
 };
 
 // Written by the menu thread, read by the present thread. Plain values only;

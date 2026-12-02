@@ -8,9 +8,12 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
-> **界面语言：仅英文。** OptiScaler 的菜单字体图集用 `GetGlyphRangesDefault()`
-> 构建（只有拉丁字形），插件 API 也没有字体接口，所以标签页无法显示中文/日文。
-> 这是宿主限制，不是设置问题。
+> **界面语言：英文 / 简体中文 / 日本語。** 标签页默认跟随 Windows 显示语言，
+> 也可在 *其他 → 语言* 里手动选择。OptiScaler 只有在菜单加载了包含 CJK 字形的
+> 字体时才能显示中文/日文，所以第一次选择中文/日文后，请点
+> **在 OptiScaler.ini 中配置 CJK 字体** 并重启游戏。插件会自动写入
+> `[Menu] UseHQFont=true` 和 `TTFFontPath=<系统字体>`；重启前会回退到英文，
+> 避免出现方框乱码。
 
 ## 功能
 
@@ -27,6 +30,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | LUT | 3D `.cube` |
 | HDR | HDR10 (PQ) 解码→线性调色→软肩 tone map→编码；scRGB；可选 sRGB 输入 |
 | 预设 | 暖阳 / 冷调 / 电影感 / 复古 / 黑白 |
+| 界面语言 | 英文 / 简体中文 / 日本語（自动跟随 Windows；CJK 需要 `OptiScaler.ini` 字体） |
 | 安全 | 有界安装等待、重复副本检测、崩溃保护、FG 去重 |
 
 ## 要求

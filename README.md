@@ -10,9 +10,13 @@ to the final frame.
 
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
-> **UI language:** English only. OptiScaler's menu font atlas is built with
-> `GetGlyphRangesDefault()` (Latin only) and its plugin API has no font hook, so a
-> tab cannot render Chinese/Japanese. This is a host limitation, not a setting.
+> **UI language:** English, 简体中文 and 日本語. The tab follows the Windows UI
+> language by default; you can also pin one under *Other → Language*. OptiScaler
+> only renders CJK when its menu loads a font that contains those glyphs, so the
+> first time you select Chinese/Japanese press **Configure CJK Font in
+> OptiScaler.ini** and restart the game. The plugin writes
+> `[Menu] UseHQFont=true` and `TTFFontPath=<system font>` for you and falls back
+> to English (instead of drawing empty boxes) until the restart.
 
 ## Features
 
@@ -29,6 +33,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | LUT | 3D `.cube` files (ReShade-compatible) |
 | HDR | HDR10 (PQ) decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
 | Presets | Warm, Cool, Cinematic, Vintage, Black & White |
+| UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |
 
 All effect groups are toggles or zero-default sliders: disabled groups cost nothing.
@@ -192,7 +197,7 @@ Log: `<game>\CameraFilters.log`.
 Normal OptiScaler session:
 
 ```
-CameraFilters 1.0.0 loaded (init source: InitializeASI)
+CameraFilters 1.1.0 loaded (init source: InitializeASI)
 opti_menu: registered tab in the OptiScaler menu (API v3, ...)
 D3D12 command queue captured (..., same device)
 D3D12 pipeline ready (fmt=24 2560x1440, 4 command slots)
@@ -226,7 +231,7 @@ src/opti_menu.{h,cpp}     OptiScaler tab
 src/menu.cpp              Standalone F12 overlay (no-OptiScaler mode)
 src/filter.h              Settings, Renderer interface
 src/settings.{h,cpp}      CameraFilters.ini
-src/i18n.{h,cpp}          English UI strings
+src/i18n.{h,cpp}          English / Chinese / Japanese UI strings
 src/lut.cpp               .cube parser
 src/version.h             Version string
 include/optiscaler_plugin.h  OptiScaler Plugin SDK (v3)

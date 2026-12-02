@@ -27,18 +27,22 @@ const wchar_t* kSection = L"CameraFilters";
 std::wstring ToWide(const char* utf8)
 {
     int len = MultiByteToWideChar(CP_UTF8, 0, utf8, -1, nullptr, 0);
-    std::wstring w(len > 0 ? static_cast<size_t>(len - 1) : 0, L'\0');
-    if (len > 0)
-        MultiByteToWideChar(CP_UTF8, 0, utf8, -1, &w[0], len);
+    if (len <= 0)
+        return {};
+    std::wstring w(static_cast<size_t>(len), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, utf8, -1, w.data(), len);
+    w.resize(static_cast<size_t>(len - 1));
     return w;
 }
 
 std::string ToUtf8(const wchar_t* wide)
 {
     int len = WideCharToMultiByte(CP_UTF8, 0, wide, -1, nullptr, 0, nullptr, nullptr);
-    std::string s(len > 0 ? static_cast<size_t>(len - 1) : 0, '\0');
-    if (len > 0)
-        WideCharToMultiByte(CP_UTF8, 0, wide, -1, &s[0], len, nullptr, nullptr);
+    if (len <= 0)
+        return {};
+    std::string s(static_cast<size_t>(len), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide, -1, s.data(), len, nullptr, nullptr);
+    s.resize(static_cast<size_t>(len - 1));
     return s;
 }
 

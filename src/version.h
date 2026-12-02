@@ -1,5 +1,5 @@
 // CameraFilters version, shown in the log and the OptiScaler tab.
 #pragma once
 
-#define CFX_VERSION "1.0.0"
-#define CFX_VERSION_TAG "v1.0.0"
+#define CFX_VERSION "1.1.0"
+#define CFX_VERSION_TAG "v1.1.0"
