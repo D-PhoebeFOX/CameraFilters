@@ -306,37 +306,14 @@ float3 ApplySharpen(float2 uv, float3 c)
     return c + (c - blur) * sharpenAmount;
 }
 
-// Screen-space DoF approximation: blur outside the focus circle.
-float3 ApplyDoF(float2 uv, float3 c)
-{
-    float d = distance(uv, float2(dofFocusX, dofFocusY));
-    float f = smoothstep(dofFocusRadius, dofFocusRadius * 2.0, d) * dofStrength;
-    if (f <= 0.001)
-        return c;
-    float3 acc = c;
-    float r = f * dofBlurScale * 0.012;
-    [unroll]
-    for (int i = 0; i < 12; ++i)
-    {
-        float a = i * 0.5235987756; // golden angle
-        float w = 1.0 + 0.5 * float(i & 1);
-        float2 off = float2(cos(a), sin(a)) * r * w;
-        acc += ApplyColorGrading(tColor.SampleLevel(sLinear, uv + off, 0.0).rgb);
-        acc += ApplyColorGrading(tColor.SampleLevel(sLinear, uv - off * 0.7, 0.0).rgb);
-    }
-    return acc / 25.0;
-}
-
-float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+// Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
+// use the same function, so both take exactly the same colour path.
+float3 GradeRaw(float3 raw)
 {
     const bool pq = (flags & FLAG_PQ) != 0;
     const bool srgb = (flags & FLAG_SRGB) != 0;
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
     const bool linearSpace = pq || srgb || scrgb;
-
-    float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
-    if (flags & FLAG_DEBAND)
-        raw = ApplyDeband(uv, raw);
 
     float3 c = raw;
     if (pq)
@@ -361,12 +338,45 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         c = LinearToSRGB(max(c, 0.0));
     else if (scrgb)
         c = FromDisplayLinearSCRGB(c);
+    return c;
+}
+
+// Screen-space DoF: average the 24 raw taps first and run the colour pipeline
+// once. Grading every tap separately was ~24x the ALU for the same look.
+float3 ApplyDoF(float2 uv, float3 rawCenter, float3 gradedCenter)
+{
+    float d = distance(uv, float2(dofFocusX, dofFocusY));
+    float f = smoothstep(dofFocusRadius, dofFocusRadius * 2.0, d) * dofStrength;
+    if (f <= 0.001)
+        return gradedCenter;
+
+    float3 acc = rawCenter;
+    float r = f * dofBlurScale * 0.012;
+    [unroll]
+    for (int i = 0; i < 12; ++i)
+    {
+        float a = i * 0.5235987756; // golden angle
+        float w = 1.0 + 0.5 * float(i & 1);
+        float2 off = float2(cos(a), sin(a)) * r * w;
+        acc += tColor.SampleLevel(sLinear, uv + off, 0.0).rgb;
+        acc += tColor.SampleLevel(sLinear, uv - off * 0.7, 0.0).rgb;
+    }
+    return GradeRaw(acc / 25.0);
+}
+
+float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
+    if (flags & FLAG_DEBAND)
+        raw = ApplyDeband(uv, raw);
+
+    float3 c = GradeRaw(raw);
 
     if (!(flags & FLAG_CAS) && (flags & FLAG_SHARPEN))
         c = ApplySharpen(uv, c);
 
     if (flags & FLAG_DOF)
-        c = ApplyDoF(uv, c);
+        c = ApplyDoF(uv, raw, c);
 
     if (flags & FLAG_LUT)
     {
@@ -401,15 +411,16 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     const bool pq = (flags & FLAG_PQ) != 0;
     const bool srgb = (flags & FLAG_SRGB) != 0;
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
+    // rt1 is already graded (and output-encoded by the final pass). Decode it to
+    // paper-white linear, threshold, and re-encode. Grading it a second time
+    // here used to double-apply exposure/saturation to the bloom source.
     float3 c = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
     if (pq)
-        c = ApplyColorGradingLinear(ToDisplayLinear(c));
+        c = ToDisplayLinear(c);
     else if (srgb)
-        c = ApplyColorGradingLinear(SRGBToLinear(c));
+        c = SRGBToLinear(c);
     else if (scrgb)
-        c = ApplyColorGradingLinear(ToDisplayLinearSCRGB(c));
-    else
-        c = ApplyColorGrading(c);
+        c = ToDisplayLinearSCRGB(c);
 
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
     float w = saturate((luma - bloomThreshold) / max(bloomThreshold, 1e-4));

@@ -154,19 +154,23 @@ void SetupFonts()
     io.Fonts->AddFontDefault();
 
     bool cjk = false;
-    if (g_settings.language >= 2) {
-        const std::wstring wide = PickCjkFontW(g_settings.language);
+    const int lang = static_cast<int>(i18n::Language());
+    if (lang >= 2) {
+        const std::wstring wide = PickCjkFontW(lang);
         if (!wide.empty()) {
             char path[1024] = {};
             WideCharToMultiByte(CP_UTF8, 0, wide.c_str(), -1, path, sizeof(path), nullptr, nullptr);
-            ImFontConfig cfg;
-            cfg.MergeMode = true;
-            cfg.GlyphRanges = g_settings.language == 3
-                                  ? io.Fonts->GetGlyphRangesJapanese()
-                                  : io.Fonts->GetGlyphRangesChineseSimplifiedCommon();
-            if (io.Fonts->AddFontFromFileTTF(path, 17.0f, &cfg)) {
+            // Use the CJK font as a complete replacement (these fonts also carry
+            // Latin glyphs). MergeMode is not allowed on top of AddFontDefault
+            // with an explicit size in current ImGui and asserts in debug.
+            ImFont* font = io.Fonts->AddFontFromFileTTF(
+                path, 17.0f, nullptr,
+                lang == 3 ? io.Fonts->GetGlyphRangesJapanese()
+                          : io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+            if (font) {
+                io.FontDefault = font;
                 cjk = true;
-                logg::Write("menu: merged CJK font %s", path);
+                logg::Write("menu: using CJK font %s", path);
             }
         }
     }

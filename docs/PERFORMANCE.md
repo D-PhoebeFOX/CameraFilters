@@ -1,0 +1,127 @@
+# Performance notes
+
+CameraFilters is designed as a low-overhead final-frame pass: everything is
+compiled into one ASI, all pipelines and textures are created on init/resize,
+and the menu only writes `CameraFilters.ini` when a control is released.
+
+These numbers are **structural** (passes, taps, bytes, shader sizes) plus the
+reference ms estimates from the README. They are not a substitute for a GPU
+capture on your hardware.
+
+## Pipeline cost
+
+| Case | Full-res passes | Half-res passes | Full-res copies |
+| --- | ---: | ---: | ---: |
+| Color only (no bloom) | 2 (final + composite) | 0 | 1 on D3D11, 0 on D3D12/Vulkan |
+| Bloom on | 2 | 3 (bright + blurH + blurV) | same |
+| HDR10 / scRGB | 2 | 0–3 | same |
+
+The final pass fuses decode, deband, LGG/Levels, grading, tone curve, encode,
+sharpen, DoF, LUT, vignette and grain. The composite pass fuses CAS, clarity,
+HDR local tone mapping, bloom and the final tone map. There is no per-effect
+render target and no per-effect draw call.
+
+## Texture taps per pixel
+
+| Effect | Taps | Notes |
+| --- | ---: | --- |
+| Base color | 1 | always |
+| Deband | 8 | 3×3 minus centre; only when enabled |
+| Unsharp mask | 4 | cross |
+| CAS | 4 | cross; runs in composite |
+| Clarity | 4 | cross; runs in composite |
+| DoF | 24 | 12 golden-angle pairs + centre; graded once |
+| LUT | 1 | 3D texture |
+| Bloom brightpass | 1 | half-res |
+| Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
+| Bloom composite | 3 | multi-scale mode |
+| HDR local tone | 4 | only on PQ + `HdrLocal > 0` |
+
+Worst case (every optional effect on): roughly 55 texture reads per output
+pixel, spread over the final and composite passes. Most users run a much
+smaller subset.
+
+## VRAM
+
+The filter allocates one full-resolution intermediate (`rt1`) and two
+half-resolution bloom ping-pong targets. D3D11 also keeps a full-resolution
+source copy. The calculation below uses the swap-chain format size (4 bytes for
+`R10G10B10A2_UNORM`, 8 bytes for `R16G16B16A16_FLOAT`).
+
+| Resolution | D3D12 / Vulkan, 4 B | D3D12 / Vulkan, 8 B | D3D11, 4 B | D3D11, 8 B |
+| --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | 12.4 MB | 24.9 MB | 16.6 MB | 33.2 MB |
+| 2560×1440 | 22.1 MB | 44.2 MB | 36.9 MB | 73.7 MB |
+| 3840×2160 | 49.8 MB | 99.5 MB | 82.9 MB | 132.7 MB |
+
+`rt1` and the bloom targets are the same format as the swap chain. No extra
+depth buffer, history buffer or temporal accumulation is allocated.
+
+## Distribution size
+
+The v1.1.1 `CameraFilters.asi` is **1,917,420 bytes** (~1.83 MiB). It statically
+links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
+extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
+
+## Shader footprint (Vulkan SPIR-V)
+
+| Shader | Bytes |
+| --- | ---: |
+| `final.frag.spv` | 28,104 |
+| `bright.frag.spv` | 10,160 |
+| `composite.frag.spv` | 20,920 |
+| `blurh.frag.spv` | 5,344 |
+| `blurv.frag.spv` | 5,344 |
+| `vs.vert.spv` | 1,296 |
+| **Total** | **71,168** |
+
+## v1.1.1 optimizations
+
+1. **DoF grades once, not 24 times.** The old shader called the full color
+   grade on every one of the 24 taps, then averaged. The new shader averages the
+   raw taps and calls the shared `GradeRaw()` once. That removes 23 full grade
+   evaluations per pixel when DoF is active (each grade includes `exp2`,
+   contrast, saturation and a per-channel `pow`).
+2. **Bloom brightpass no longer double-grades.** `rt1` is already graded, so the
+   brightpass now decodes → thresholds → re-encodes. The Vulkan `bright.frag`
+   SPIR-V shrank from 14,928 to 10,160 bytes (−31.9%).
+3. **Release builds use `NDEBUG`.** ImGui assertions can no longer abort a game
+   session in the shipped ASI; debug builds can still be made without it.
+4. **Standalone CJK font is a replacement, not a merge.** This avoids the
+   ImGui "MergeMode with an implicit reference size" assertion and keeps the
+   standalone overlay stable.
+5. **No per-frame allocation or pipeline creation.** The renderers reuse command
+   lists, descriptor heaps, CBs and textures; only the resize path recreates
+   targets.
+
+## Test matrix (2026-12-03, v1.1.1)
+
+`tools\run_tests.bat` builds the hosts and runs all ten checks:
+
+| Test | What it proves | Result |
+| --- | --- | --- |
+| `opti_host_english` | OptiPluginInit registers one tab, 3 draws, no crash | PASS |
+| `opti_host_chinese` | CJK config path + localized draw callbacks | PASS |
+| `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
+| `pixels_dof` | DoF tap loop + single-grade path | PASS |
+| `pixels_bloom` | Brightpass/blur/composite chain | PASS |
+| `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` | PASS |
+| `pixels_hdr-exp` | 0.5-stop exposure mapping | PASS |
+| `pixels_advanced` | Deband + CAS + clarity + vibrance + LGG + tone curve wiring | PASS |
+| `d3d12_host` | Queue capture + 6 Present calls | PASS |
+| `dup_host` | Duplicate-copy guard: only one tab | PASS |
+
+## Reference ms estimates
+
+From the README, on an RX 9070-class GPU (measure on your own system):
+
+| Feature | 1440p | 4K |
+| --- | --- | --- |
+| Deband / CAS (merged) | +0.02–0.1 ms | +0.04–0.2 ms |
+| LGG, Levels, ACES, Vibrance | <0.02 ms | <0.02 ms |
+| Clarity | +0.03–0.1 ms | +0.06–0.2 ms |
+| Multi-scale bloom | +0.05–0.15 ms | +0.1–0.3 ms |
+| Everything enabled | ~+0.2–0.5 ms | ~+0.4–1.0 ms |
+
+Shader compilation happens once at pipeline creation (~0.4–0.5 s), never per
+frame.

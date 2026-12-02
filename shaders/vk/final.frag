@@ -16,44 +16,22 @@ vec3 ApplySharpen(vec2 uv, vec3 c)
     return c + (c - blur) * ubo.sharpenAmount;
 }
 
-// Screen-space DoF approximation: blur outside the focus circle.
-vec3 ApplyDoF(vec2 uv, vec3 c)
-{
-    float d = distance(uv, vec2(ubo.dofFocusX, ubo.dofFocusY));
-    float f = smoothstep(ubo.dofFocusRadius, ubo.dofFocusRadius * 2.0, d) * ubo.dofStrength;
-    if (f <= 0.001)
-        return c;
-    vec3 acc = c;
-    float r = f * ubo.dofBlurScale * 0.012;
-    for (int i = 0; i < 12; ++i)
-    {
-        float a = float(i) * 0.5235987756; // golden angle
-        float w = 1.0 + 0.5 * float(i & 1);
-        vec2 off = vec2(cos(a), sin(a)) * r * w;
-        acc += ApplyColorGrading(textureLod(tColor, uv + off, 0.0).rgb);
-        acc += ApplyColorGrading(textureLod(tColor, uv - off * 0.7, 0.0).rgb);
-    }
-    return acc / 25.0;
-}
-
-void main()
+// Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
+// use the same function, so both take exactly the same colour path.
+vec3 GradeRaw(vec3 rawCol)
 {
     bool pq = (ubo.flags & FLAG_PQ) != 0;
     bool srgb = (ubo.flags & FLAG_SRGB) != 0;
     bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;
     bool linearSpace = pq || srgb || scrgb;
 
-    vec3 raw = textureLod(tColor, vUv, 0.0).rgb;
-    if ((ubo.flags & FLAG_DEBAND) != 0)
-        raw = ApplyDeband(vUv, raw);
-
-    vec3 c = raw;
+    vec3 c = rawCol;
     if (pq)
-        c = ToDisplayLinear(raw);
+        c = ToDisplayLinear(rawCol);
     else if (srgb)
-        c = SRGBToLinear(raw);
+        c = SRGBToLinear(rawCol);
     else if (scrgb)
-        c = ToDisplayLinearSCRGB(raw);
+        c = ToDisplayLinearSCRGB(rawCol);
 
     if ((ubo.flags & FLAG_LGG) != 0)
         c = ApplyLGG(c);
@@ -70,12 +48,44 @@ void main()
         c = LinearToSRGB(max(c, vec3(0.0)));
     else if (scrgb)
         c = FromDisplayLinearSCRGB(c);
+    return c;
+}
+
+// Screen-space DoF: average the 24 raw taps first and run the colour pipeline
+// once. Grading every tap separately was ~24x the ALU for the same look.
+vec3 ApplyDoF(vec2 uv, vec3 rawCenter, vec3 gradedCenter)
+{
+    float d = distance(uv, vec2(ubo.dofFocusX, ubo.dofFocusY));
+    float f = smoothstep(ubo.dofFocusRadius, ubo.dofFocusRadius * 2.0, d) * ubo.dofStrength;
+    if (f <= 0.001)
+        return gradedCenter;
+
+    vec3 acc = rawCenter;
+    float r = f * ubo.dofBlurScale * 0.012;
+    for (int i = 0; i < 12; ++i)
+    {
+        float a = float(i) * 0.5235987756; // golden angle
+        float w = 1.0 + 0.5 * float(i & 1);
+        vec2 off = vec2(cos(a), sin(a)) * r * w;
+        acc += textureLod(tColor, uv + off, 0.0).rgb;
+        acc += textureLod(tColor, uv - off * 0.7, 0.0).rgb;
+    }
+    return GradeRaw(acc / 25.0);
+}
+
+void main()
+{
+    vec3 raw = textureLod(tColor, vUv, 0.0).rgb;
+    if ((ubo.flags & FLAG_DEBAND) != 0)
+        raw = ApplyDeband(vUv, raw);
+
+    vec3 c = GradeRaw(raw);
 
     if ((ubo.flags & FLAG_CAS) == 0 && (ubo.flags & FLAG_SHARPEN) != 0)
         c = ApplySharpen(vUv, c);
 
     if ((ubo.flags & FLAG_DOF) != 0)
-        c = ApplyDoF(vUv, c);
+        c = ApplyDoF(vUv, raw, c);
 
     if ((ubo.flags & FLAG_LUT) != 0)
     {

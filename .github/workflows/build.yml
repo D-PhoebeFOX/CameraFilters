@@ -1,0 +1,41 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: cmd
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up MinGW-w64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: true
+          install: mingw-w64-x86_64-gcc
+
+      - name: Build CameraFilters.asi
+        run: |
+          set "PATH=C:\msys64\mingw64\bin;%PATH%"
+          build_mingw.bat
+
+      - name: Run offline tests
+        run: |
+          set "PATH=C:\msys64\mingw64\bin;%PATH%"
+          tools\run_tests.bat
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CameraFilters-asi
+          path: CameraFilters.asi
+          if-no-files-found: error

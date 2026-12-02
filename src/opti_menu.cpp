@@ -174,7 +174,7 @@ void ConfigureCjkFont(int language, std::string& error)
 // Only runs for CJK languages with a stored path; never overrides a custom font.
 void TickFontGuard()
 {
-    if (g_settings.language < 2 || !g_settings.cjkFontPath[0])
+    if (static_cast<int>(i18n::Language()) < 2 || !g_settings.cjkFontPath[0])
         return;
     const ULONGLONG now = GetTickCount64();
     if (now - g_lastFontGuard < 2000)
@@ -546,7 +546,10 @@ void DrawLanguageSection()
                                                      "在 OptiScaler.ini 中配置 CJK 字体",
                                                      "OptiScaler.ini にCJKフォントを設定"))) {
             g_fontError.clear();
-            ConfigureCjkFont(g_settings.language >= 2 ? g_settings.language : 2, g_fontError);
+            // Resolve Auto to the actual system language so a Japanese Windows
+            // gets Yu Gothic rather than a Chinese-only font.
+            const int target = static_cast<int>(i18n::Language());
+            ConfigureCjkFont(target >= 2 ? target : 2, g_fontError);
             if (g_fontError.empty())
                 g_fontConfiguredPendingRestart = true;
         }

@@ -87,6 +87,18 @@ void WriteTestIni(const char* mode)
                 "Clarity=1\nClarityRadius=2\nVibranceMode=1\nAdvancedColor=1\n"
                 "ToneCurve=1\nCurveStrength=0\n"
                 "BloomEnable=0\nDofEnable=0\nLutPath=\n");
+    } else if (strcmp(mode, "dof") == 0) {
+        // Uniform image + saturation 0 + DoF: blurring a flat field must keep
+        // the same grey, which exercises the DoF tap loop and GradeRaw().
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\n"
+                "DofEnable=1\nDofStrength=1\nDofFocusX=0.5\nDofFocusY=0.5\n"
+                "DofFocusRadius=0.1\nDofBlurScale=2\nLutPath=\n");
     } else {
         // Effective transform: exposure 0, contrast 1, gamma 1, saturation 0
         // -> plain Rec.709 luma.
@@ -110,8 +122,11 @@ int main(int argc, char** argv)
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp;
     const bool advanced = strcmp(mode, "advanced") == 0;
+    const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
-    printf("mode = %s\n", hdrExp ? "hdr-exp" : (hdr ? "hdr" : (bloom ? "bloom" : (advanced ? "advanced" : "gray"))));
+    printf("mode = %s\n", hdrExp ? "hdr-exp"
+                          : (hdr ? "hdr"
+                                 : (bloom ? "bloom" : (advanced ? "advanced" : (dof ? "dof" : "gray")))));
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     printf("LoadLibraryW -> %p\n", module);

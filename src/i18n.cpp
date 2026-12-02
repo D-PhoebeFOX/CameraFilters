@@ -256,11 +256,10 @@ const char* Tr3(const char* en, const char* zh, const char* ja)
 
 Lang Language()
 {
-    if (g_lang != Lang::Auto)
-        return g_lang;
-    if (!g_cjkAvailable)
-        return Lang::English;
-    return DetectSystemLanguage();
+    // Resolve Auto even when CJK glyphs are unavailable: callers use this to
+    // choose which system font to configure. Tr() still falls back to English
+    // whenever g_cjkAvailable is false.
+    return g_lang != Lang::Auto ? g_lang : DetectSystemLanguage();
 }
 
 void SetLanguage(Lang lang)

@@ -16,7 +16,7 @@ if not exist "%~dp0build_tmp" mkdir "%~dp0build_tmp"
 set "TMP=%~dp0build_tmp"
 set "TEMP=%~dp0build_tmp"
 
-g++ -O2 -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE -D_M_X64 ^
+g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE -D_M_X64 ^
     -DVK_USE_PLATFORM_WIN32_KHR -DCFX_HAVE_DX12_BACKEND -DCFX_HAVE_VULKAN_BACKEND ^
     -DIMGUI_IMPL_VULKAN_NO_PROTOTYPES ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h ^

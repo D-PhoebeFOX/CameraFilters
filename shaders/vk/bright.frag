@@ -10,15 +10,16 @@ void main()
     bool pq = (ubo.flags & FLAG_PQ) != 0;
     bool srgb = (ubo.flags & FLAG_SRGB) != 0;
     bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;
+    // rt1 is already graded (and output-encoded by the final pass). Decode it
+    // to paper-white linear, threshold, and re-encode. Grading it a second time
+    // here used to double-apply exposure/saturation to the bloom source.
     vec3 c = textureLod(tColor, vUv, 0.0).rgb;
     if (pq)
-        c = ApplyColorGradingLinear(ToDisplayLinear(c));
+        c = ToDisplayLinear(c);
     else if (srgb)
-        c = ApplyColorGradingLinear(SRGBToLinear(c));
+        c = SRGBToLinear(c);
     else if (scrgb)
-        c = ApplyColorGradingLinear(ToDisplayLinearSCRGB(c));
-    else
-        c = ApplyColorGrading(c);
+        c = ToDisplayLinearSCRGB(c);
 
     float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
     float w = clamp((luma - ubo.bloomThreshold) / max(ubo.bloomThreshold, 1e-4), 0.0, 1.0);

@@ -8,6 +8,22 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
+## 一眼数据
+
+| 指标 | 数值 |
+| --- | --- |
+| 渲染后端 | **D3D11 / D3D12 / Vulkan** |
+| 可调项 | **50+** 个滑块 / 开关 / 取色器 |
+| 预设 | **5** 个（暖阳、冷调、电影感、复古、黑白） |
+| 界面语言 | **3** 种（English、简体中文、日本語） |
+| 着色器 pass | **2 个全分辨率** + **3 个半分辨率**（仅泛光） |
+| 泛光 | 半分辨率 brightpass + 9-tap 可分离高斯 + 3-tap 合成 |
+| 最坏纹理采样 | 约 55 次/像素，只计算已启用的效果 |
+| 分发 | **单个 ASI，约 1.9 MB，无额外 DLL** |
+| 每帧分配 | **0** —— 管线、堆、纹理只在初始化和改分辨率时创建 |
+| 离线测试 | **10/10 PASS**（`tools\run_tests.bat`） |
+| 宿主集成 | OptiScaler **Plugin API v3** + 经典 ASI 回退 |
+
 > **界面语言：英文 / 简体中文 / 日本語。** 标签页默认跟随 Windows 显示语言，
 > 也可在 *其他 → 语言* 里手动选择。OptiScaler 只有在菜单加载了包含 CJK 字形的
 > 字体时才能显示中文/日文，所以第一次选择中文/日文后，请点
@@ -82,7 +98,22 @@ HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
 - **崩溃保护**：首次绘制前 `FilterGuard=1`，稳定 300 帧后清除；上次崩溃则下次启动先关滤镜；
 - OptiScaler 路径只用标签页，不会启用 F12 菜单。
 
-## 性能（RX 9070 级，估算）
+## 性能
+
+整个滤镜是一条融合的最终帧 pass，加一条半分辨率泛光链；中间纹理只有 `rt1` 和
+两张泛光 ping-pong，不存在“每个效果一张 RT / 一次 draw”。完整 pass、采样和显存
+表见 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md)。
+
+| 指标 | 数值 |
+| --- | --- |
+| 全分辨率 pass | 2（final + composite） |
+| 半分辨率 pass | 3（bright + blurH + blurV，仅泛光） |
+| 最坏纹理采样 | 约 55 次/像素（只计算启用项） |
+| 1440p、8 字节 HDR 格式显存 | 约 44 MB（D3D12/Vulkan），约 74 MB（D3D11 含源拷贝） |
+| Vulkan SPIR-V 总计 | 71,168 字节 |
+| 着色器编译 | 管线创建时约 0.4–0.5 秒，仅一次，不逐帧 |
+
+RX 9070 级参考开销（估算，实际以你的显卡为准）：
 
 | 功能 | 1440p | 4K |
 | --- | --- | --- |
@@ -93,7 +124,13 @@ HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
 | sRGB / scRGB | <0.02 ms | <0.02 ms |
 | 全开 | ~+0.2–0.5 ms | ~+0.4–1.0 ms |
 
-每个效果都可独立关闭；着色器编译（管线创建）约 0.4–0.5 秒，仅启动/分辨率变化时一次。
+### v1.1.1 着色器优化
+
+- **景深只调色一次，而不是 24 次**：24 个采样先平均，再统一走 `GradeRaw()`；
+  DoF 开启时每像素少做 23 次完整调色（`exp2`、对比度、饱和度、逐通道 `pow`）。
+- **泛光 brightpass 不再二次调色**：`rt1` 已经调过色，现在只做解码 → 阈值 → 编码；
+  Vulkan `bright.frag.spv` 从 14,928 字节降到 10,160 字节（−31.9%）。
+- **Release 构建定义 `NDEBUG`**：ImGui 断言不会在正式版里弹框或终止游戏。
 
 ## 构建
 
@@ -103,14 +140,26 @@ build_msvc.bat    rem x64 Native Tools
 cmake -B build && cmake --build build --config Release
 ```
 
+Release 构建使用 `-O2 -DNDEBUG`（MinGW）或 `/O2 /DNDEBUG`（MSVC），避免 ImGui
+断言在正式版里弹框。CI（`.github/workflows/build.yml`）会在每次 push 时用
+MinGW-w64 构建并跑完整离线测试。
+
 Vulkan 着色器已预编译（`shaders/vk/*.o`）；修改 `.glsl` 后运行
 `tools/build_vk_shaders.bat`（需要 glslang + MinGW ld）。
 
 ## 离线测试
 
-见 `README.md` 的 Offline tests 一节（`test_opti_host`、`test_dup_host`、
-`test_d3d12_host`、`test_d3d12_pixels gray/bloom/hdr/hdr-exp/advanced`），全部输出
-`RESULT: PASS` 即通过。
+```bat
+tools\run_tests.bat
+```
+
+脚本会自动编译测试宿主、复制 ASI，并运行 **10 项检查**：OptiScaler 标签页（英文 /
+中文）、D3D12 像素读回（gray / dof / bloom / hdr / hdr-exp / advanced）、D3D12 队列
+捕获、重复副本保护。期望结尾：
+
+```
+PASS: 10   FAIL: 0
+```
 
 ## 排查
 
@@ -122,6 +171,22 @@ Vulkan 着色器已预编译（`shaders/vk/*.o`）；修改 `.glsl` 后运行
 - **启动后滤镜是关的** → 上次崩溃触发了保护，在标签页重新开启；
 - **`captured queue ... different device`** → 插件已跳过而不是移除设备，把日志发出来；
 - **`D3D12 pipeline FAILED`** → 着色器编译失败，日志会写阶段和 HRESULT。
+
+## 致谢
+
+- **[OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) — TheAutomatic**：
+  通过 `OptiScaler.ini` 的 `UseHQFont` / `TTFFontPath` 实现 CJK 字体的思路。
+  本项目只借鉴做法，没有包含 OpenRR-ASI 代码（其许可证为 PolyForm Noncommercial）。
+- **[ReShade](https://github.com/crosire/reshade)**：效果顺序、`.cube` LUT 约定、
+  预设交互（BSD-3-Clause）。
+- **[OptiScaler](https://github.com/optiscaler/OptiScaler)**：宿主、插件 API 和
+  MIT 授权的 Plugin SDK 头文件。
+- **[AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS)**：
+  对比度自适应锐化思路（MIT）。
+- **Krzysztof Narkowicz**：ACES filmic tone curve 拟合。
+- **Dear ImGui**、**MinHook**、**DirectX-Headers**、**Vulkan-Headers**。
+
+完整致谢见 [`CREDITS.md`](CREDITS.md)，第三方许可证见 `THIRD_PARTY_NOTICES.md`。
 
 ## 许可
 

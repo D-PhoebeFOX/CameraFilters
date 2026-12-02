@@ -1,5 +1,38 @@
 # Changelog
 
+## v1.1.1 — 2026-12-03
+
+Performance and stability pass on top of the multilingual v1.1.0 release.
+
+### Performance
+- **DoF: 24 tap-grades → 1 grade per pixel.** The 24 golden-angle taps are
+  averaged in raw space and sent through the shared `GradeRaw()` once. This
+  removes 23 full color-grade evaluations per pixel when DoF is active.
+- **Bloom brightpass no longer double-grades `rt1`.** The source is already
+  graded, so the pass now only decodes → thresholds → re-encodes. Vulkan
+  `bright.frag` SPIR-V shrank from 14,928 to 10,160 bytes (−31.9%).
+- Release builds define `NDEBUG`; ImGui assertions can no longer abort a game
+  session in the shipped ASI.
+- The standalone overlay uses the system CJK font as a replacement instead of
+  `MergeMode`, avoiding the ImGui implicit-reference-size assertion.
+
+### Localization fixes
+- `Auto` language now resolves to the real Windows language before picking a
+  font, so a Japanese Windows gets Yu Gothic/Meiryo instead of a Chinese-only
+  font.
+- The standalone overlay merges/loads the CJK font for `Auto` as well, not only
+  when `Language` is explicitly 2 or 3.
+
+### Project
+- `CREDITS.md`: OpenRR-ASI (CJK approach), ReShade, OptiScaler, FidelityFX CAS,
+  Narkowicz ACES, ImGui, MinHook and headers.
+- `docs/ARCHITECTURE.md` and `docs/PERFORMANCE.md`: pass tables, texture taps,
+  VRAM tables, shader sizes and test matrix.
+- `tools/run_tests.bat`: builds and runs all 10 offline checks.
+- GitHub Actions CI: MinGW-w64 build + full offline suite on every push.
+- New `pixels_dof` regression test.
+- README: badges, at-a-glance metrics and detailed performance data.
+
 ## v1.1.0 — 2026-12-03
 
 Chinese and Japanese UI, borrowing the font approach used by OpenRR-ASI.

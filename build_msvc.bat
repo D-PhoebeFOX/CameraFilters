@@ -13,7 +13,7 @@ if not exist "%~dp0build_tmp" mkdir "%~dp0build_tmp"
 set "TMP=%~dp0build_tmp"
 set "TEMP=%~dp0build_tmp"
 
-cl /nologo /O2 /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /D_M_X64 ^
+cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /D_M_X64 ^
    /DVK_USE_PLATFORM_WIN32_KHR /DCFX_HAVE_DX12_BACKEND /DCFX_HAVE_VULKAN_BACKEND ^
    /DIMGUI_IMPL_VULKAN_NO_PROTOTYPES ^
    /Iinclude /I3rdparty /I3rdparty\imgui /I3rdparty\directx /I3rdparty\minhook\include ^

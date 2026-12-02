@@ -1,5 +1,11 @@
 # CameraFilters
 
+[![Release](https://img.shields.io/github/v/release/D-PhoebeFOX/CameraFilters?sort=semver)](https://github.com/D-PhoebeFOX/CameraFilters/releases)
+[![Build](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml/badge.svg)](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)](#requirements)
+[![Backends](https://img.shields.io/badge/backends-D3D11%20%7C%20D3D12%20%7C%20Vulkan-green)](#compatibility)
+
 **English** | [简体中文](README.zh-CN.md)
 
 A ReShade-style camera filter plugin for Windows games, built as an **OptiScaler ASI plugin**.
@@ -17,6 +23,22 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 > OptiScaler.ini** and restart the game. The plugin writes
 > `[Menu] UseHQFont=true` and `TTFFontPath=<system font>` for you and falls back
 > to English (instead of drawing empty boxes) until the restart.
+
+## At a glance
+
+| Metric | Value |
+| --- | --- |
+| Renderers | **D3D11, D3D12, Vulkan** |
+| Controls | **50+** sliders / checkboxes / color pickers |
+| Presets | **5** (Warm, Cool, Cinematic, Vintage, Black & White) |
+| UI languages | **3** (English, 简体中文, 日本語) |
+| Shader passes | **2 full-res** + **3 half-res** (bloom only) |
+| Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 3-tap composite |
+| Shader taps | ~55 worst case; only enabled effects run |
+| Distribution | **one ASI, ~1.9 MB, no extra DLLs** |
+| Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
+| Offline tests | **10/10 PASS** (`tools\run_tests.bat`) |
+| Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
 
@@ -117,6 +139,20 @@ full HDR remaster.
 
 ## Performance
 
+The filter is a single fused final-frame pass plus a half-resolution bloom chain.
+`rt1` and the two bloom targets are the only intermediates; there is no
+per-effect render target and no per-frame pipeline creation. See
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) for the full pass/tap/VRAM tables.
+
+| Metric | Value |
+| --- | --- |
+| Full-resolution passes | 2 (final + composite) |
+| Half-resolution passes | 3 (bright + blurH + blurV), bloom only |
+| Worst-case texture taps | ~55 per pixel, only for enabled effects |
+| VRAM at 1440p, 8-byte HDR format | ~44 MB (D3D12/Vulkan), ~74 MB (D3D11 copy) |
+| Vulkan SPIR-V total | 71,168 bytes |
+| Shader compile | ~0.4–0.5 s once at pipeline creation, never per frame |
+
 Reference cost on an RX 9070-class GPU (estimates; measure on your system):
 
 | Feature | 1440p | 4K |
@@ -128,7 +164,15 @@ Reference cost on an RX 9070-class GPU (estimates; measure on your system):
 | sRGB / scRGB branches | <0.02 ms | <0.02 ms |
 | Everything enabled | ~+0.2–0.5 ms | ~+0.4–1.0 ms |
 
-Shader compilation at pipeline creation takes ~0.4–0.5 s once (not per frame).
+### v1.1.1 shader optimizations
+
+- **DoF grades once instead of 24 times.** The 24 taps are averaged raw and
+  passed through the shared `GradeRaw()` once, removing 23 full grade
+  evaluations per pixel when DoF is active.
+- **Bloom brightpass no longer double-grades** the already-graded `rt1`. The
+  Vulkan `bright.frag.spv` shrank from 14,928 to 10,160 bytes (−31.9%).
+- **Release builds define `NDEBUG`**, so an ImGui assertion cannot abort a game
+  session; debug builds can still opt in.
 
 ## Build
 
@@ -155,40 +199,43 @@ cmake --build build --config Release
 
 Output: `CameraFilters.asi`.
 
+Release builds use `/O2 /DNDEBUG` (MSVC) or `-O2 -DNDEBUG` (MinGW), so ImGui
+assertions cannot abort a game session. The CI workflow
+(`.github/workflows/build.yml`) builds with MinGW-w64 and runs the offline suite
+on every push.
+
 Vulkan shaders are precompiled (`shaders/vk/*.o`). If you change the `.glsl` files,
 run `tools/build_vk_shaders.bat` (requires glslang and MinGW `ld`).
 
 ## Offline tests
 
-No game or OptiScaler needed.
+No game or OptiScaler needed. Build the ASI first, then run:
 
 ```bat
-g++ -O1 -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE -Iinclude ^
-    -o build_tmp\test_opti_host.exe tools\test_opti_host.cpp -luser32
-build_tmp\test_opti_host.exe CameraFilters.asi
-
-g++ -O1 -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE -Iinclude ^
-    -o build_tmp\test_dup_host.exe tools\test_dup_host.cpp -luser32
-build_tmp\test_dup_host.exe CameraFilters.asi build_tmp\CameraFilters_copy.asi
-
-g++ -O1 -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE ^
-    -include 3rdparty\directx\d3d12_mingw_uuid.h -I3rdparty\directx ^
-    -o build_tmp\test_d3d12_host.exe tools\test_d3d12_host.cpp -ld3d12 -ldxgi -luser32
-build_tmp\test_d3d12_host.exe
-
-g++ -O1 -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE ^
-    -include 3rdparty\directx\d3d12_mingw_uuid.h -I3rdparty\directx ^
-    -o build_tmp\test_d3d12_pixels.exe tools\test_d3d12_pixels.cpp -ld3d12 -ldxgi -luser32 -lgdi32
-build_tmp\test_d3d12_pixels.exe gray
-build_tmp\test_d3d12_pixels.exe bloom
-build_tmp\test_d3d12_pixels.exe hdr
-build_tmp\test_d3d12_pixels.exe hdr-exp
-build_tmp\test_d3d12_pixels.exe advanced
+tools\run_tests.bat
 ```
 
-All tests print `RESULT: PASS`. `hdr`/`hdr-exp` verify the PQ round-trip and the
-exposure mapping on a real `R10G10B10A2_UNORM` swap chain; `advanced` enables every
-new color path but keeps it neutral and checks that a uniform image is unchanged.
+The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
+**10 checks**:
+
+| Test | What it proves |
+| --- | --- |
+| `opti_host_english` | OptiPluginInit registers one tab and survives 3 draws |
+| `opti_host_chinese` | CJK config + localized draw callbacks |
+| `pixels_gray` | the D3D12 filter really reaches the back buffer |
+| `pixels_dof` | DoF tap loop + single-grade path |
+| `pixels_bloom` | brightpass / blur / composite chain |
+| `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` |
+| `pixels_hdr-exp` | 0.5-stop exposure mapping |
+| `pixels_advanced` | deband + CAS + clarity + vibrance + LGG + tone curve |
+| `d3d12_host` | queue capture + 6 Present calls |
+| `dup_host` | duplicate-copy guard: exactly one tab |
+
+Expected tail:
+
+```
+PASS: 10   FAIL: 0
+```
 
 ## Troubleshooting
 
@@ -197,7 +244,7 @@ Log: `<game>\CameraFilters.log`.
 Normal OptiScaler session:
 
 ```
-CameraFilters 1.1.0 loaded (init source: InitializeASI)
+CameraFilters 1.1.1 loaded (init source: InitializeASI)
 opti_menu: registered tab in the OptiScaler menu (API v3, ...)
 D3D12 command queue captured (..., same device)
 D3D12 pipeline ready (fmt=24 2560x1440, 4 command slots)
@@ -235,18 +282,32 @@ src/i18n.{h,cpp}          English / Chinese / Japanese UI strings
 src/lut.cpp               .cube parser
 src/version.h             Version string
 include/optiscaler_plugin.h  OptiScaler Plugin SDK (v3)
-tools/                    Offline tests + Vulkan shader builder
+tools/                    Offline tests, test runner, Vulkan shader builder
+docs/                     Architecture and performance notes
+.github/workflows/        CI: MinGW-w64 build + full offline test suite
 3rdparty/                 ImGui, MinHook, DirectX-Headers, Vulkan-Headers
 ```
 
 ## Credits
 
-- [OptiScaler](https://github.com/optiscaler/OptiScaler) — host and plugin SDK.
-- [Dear ImGui](https://github.com/ocornut/imgui) — UI.
-- [MinHook](https://github.com/TsudaKageyu/minhook) — inline hooks.
-- [DirectX-Headers](https://github.com/microsoft/DirectX-Headers), [Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers).
+- **[OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) — TheAutomatic**:
+  the OptiScaler.ini `UseHQFont` / `TTFFontPath` CJK-font workflow that made the
+  Chinese/Japanese UI possible. Only the approach was borrowed; OpenRR-ASI is
+  PolyForm Noncommercial and no code is included.
+- **[ReShade](https://github.com/crosire/reshade) — crosire and contributors**:
+  effect ordering, `.cube` LUT convention and preset UX (BSD-3-Clause).
+- **[OptiScaler](https://github.com/optiscaler/OptiScaler)** — host, plugin API
+  and the MIT-licensed Plugin SDK header.
+- **[AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS)** —
+  contrast-adaptive sharpening concept (MIT).
+- **Krzysztof Narkowicz** — ACES filmic tone-curve fit.
+- **[Dear ImGui](https://github.com/ocornut/imgui)** — standalone overlay.
+- **[MinHook](https://github.com/TsudaKageyu/minhook)** — inline hooks.
+- **[DirectX-Headers](https://github.com/microsoft/DirectX-Headers)**,
+  **[Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers)**.
 
-See `THIRD_PARTY_NOTICES.md` for licenses.
+See [`CREDITS.md`](CREDITS.md) for the full acknowledgements and
+`THIRD_PARTY_NOTICES.md` for licenses.
 
 ## License
 
