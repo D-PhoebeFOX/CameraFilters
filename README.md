@@ -1,5 +1,7 @@
 # CameraFilters
 
+**English** | [简体中文](README.zh-CN.md)
+
 A ReShade-style camera filter plugin for Windows games, built as an **OptiScaler ASI plugin**.
 It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 (**Insert → PLUGINS → Camera Filters**) and applies color grading, sharpening,

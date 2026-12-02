@@ -1,5 +1,7 @@
 # CameraFilters（中文说明）
 
+[English](README.md) | **简体中文**
+
 ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时会在 OptiScaler 菜单里
 注册 **Camera Filters** 标签页（**Insert → PLUGINS → Camera Filters**），对最终画面做
 调色、锐化、去色带、泛光、景深、暗角、颗粒、LUT 和 HDR10 tone mapping。
