@@ -6,6 +6,7 @@
 #pragma once
 
 #include <stddef.h>
+#include <stdint.h>
 #include <vector>
 
 struct IDXGISwapChain;
@@ -117,9 +118,8 @@ bool HasLut();
 
 // Internal snapshot API used by renderers (kept out of the public surface).
 namespace detail {
-bool IsLutDirty();
-void GetLutSnapshot(std::vector<float>& outData, int& outSize, bool& dirty);
-void MarkLutClean();
+uint64_t LutGeneration();
+void GetLutSnapshot(std::vector<float>& outData, int& outSize, uint64_t& outGeneration);
 } // namespace detail
 
 } // namespace filter
@@ -136,7 +136,12 @@ struct Renderer {
     // filter passes and draws the menu when it is open.
     virtual void OnPresent(IDXGISwapChain* swapChain) = 0;
 
-    // Called from the ResizeBuffers hook.
+    // Called from ResizeBuffers / ResizeBuffers1 BEFORE the original call so
+    // renderers can release all outstanding back-buffer references (required
+    // by DXGI before ResizeBuffers succeeds).
+    virtual void OnPreResize(IDXGISwapChain*) {}
+
+    // Called from the ResizeBuffers / ResizeBuffers1 hook AFTER it succeeds.
     virtual void OnResize(IDXGISwapChain* swapChain) = 0;
 
     virtual ~Renderer() = default;

@@ -83,17 +83,40 @@ bool CompileShader(const char* src, const char* entry, const char* profile, ID3D
     return true;
 }
 
+shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fmt)
+{
+    shaders::CBFormatFlags f;
+    if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+        if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
+            f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+                      cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
+        } else {
+            // Fallback when SetColorSpace1 was never observed (e.g. external HDR10 setup / tests).
+            f.isPq = true;
+        }
+    } else if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
+        f.isScRgb = true;
+    } else if (fmt == DXGI_FORMAT_R8G8B8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
+        f.isSrgbUnorm = true;
+    }
+    return f;
+}
+
 class D3D11Renderer final : public Renderer {
 public:
     D3D11Renderer() { api = RenderApi::D3D11; }
+    ~D3D11Renderer() override { DestroyAll(); }
 
     void OnPresent(IDXGISwapChain* swapChain) override;
+    void OnPreResize(IDXGISwapChain* swapChain) override;
     void OnResize(IDXGISwapChain* swapChain) override {}
 
 private:
     bool EnsureStatic(ID3D11Device* dev);
     bool EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd);
-    void DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* bbRtv, const D3D11_TEXTURE2D_DESC& bd);
+    void DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
+                    const D3D11_TEXTURE2D_DESC& bd);
     void EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx);
     void DestroyAll();
 
@@ -133,6 +156,7 @@ private:
     ID3D11Texture3D* whiteTex_ = nullptr;
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
     int lutSize_ = 0;
+    uint64_t lutGen_ = 0;
     float peakNits_ = 1000.0f;
     unsigned long long lastPresentTime_ = 0;
     UINT lastBbIndex_ = ~0u;
@@ -140,6 +164,19 @@ private:
     unsigned frame_ = 0;
     bool imguiInited_ = false;
 };
+
+void D3D11Renderer::OnPreResize(IDXGISwapChain*)
+{
+    std::lock_guard<std::mutex> lk(g_mutex);
+    for (int i = 0; i < kMaxBuffers; ++i) {
+        ReleaseIf(bbRtv_[i]);
+        bbForRtv_[i] = nullptr;
+    }
+    if (ctx_) {
+        ctx_->OMSetRenderTargets(0, nullptr, nullptr);
+        ctx_->Flush();
+    }
+}
 
 void D3D11Renderer::DestroyAll()
 {
@@ -172,10 +209,16 @@ void D3D11Renderer::DestroyAll()
     ReleaseIf(bs_);
     ReleaseIf(lutSrv_);
     ReleaseIf(lutTex_);
+    lutSize_ = 0;
+    lutGen_ = 0;
     ReleaseIf(whiteSrv_);
     ReleaseIf(whiteTex_);
-    if (imguiInited_)
+    if (imguiInited_) {
+        ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+        menu::MakeCurrent();
         ImGui_ImplDX11_Shutdown();
+        ImGui::SetCurrentContext(prevCtx);
+    }
     imguiInited_ = false;
     ReleaseIf(ctx_);
     ReleaseIf(dev_);
@@ -333,17 +376,15 @@ void D3D11Renderer::EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx)
     }
 }
 
-void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView* bbRtv,
+void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
                                const D3D11_TEXTURE2D_DESC& bd)
 {
-    // --- LUT refresh ---------------------------------------------------------
-    ID3D11ShaderResourceView* lutSrv = whiteSrv_;
-    int lutSize = 1;
-    if (filter::detail::IsLutDirty()) {
+    // --- LUT refresh (generation-tracked, multi-swapchain safe) --------------
+    if (filter::detail::LutGeneration() != lutGen_) {
         std::vector<float> data;
         int size = 0;
-        bool dirty = false;
-        filter::detail::GetLutSnapshot(data, size, dirty);
+        uint64_t gen = 0;
+        filter::detail::GetLutSnapshot(data, size, gen);
         ReleaseIf(lutSrv_);
         ReleaseIf(lutTex_);
         lutSize_ = 0;
@@ -369,121 +410,40 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView*
                 SUCCEEDED(dev_->CreateShaderResourceView(lutTex_, nullptr, &lutSrv_)))
                 lutSize_ = size;
         }
-        filter::detail::MarkLutClean();
+        lutGen_ = gen;
     }
-    if (lutSrv_)
-        lutSrv = lutSrv_;
-    if (lutSize_ > 0)
-        lutSize = lutSize_;
+    ID3D11ShaderResourceView* lutSrv = lutSrv_ ? lutSrv_ : whiteSrv_;
 
     // --- constants -----------------------------------------------------------
     shaders::CB cb = {};
-    cb.flags = 0;
-    if (g_settings.sharpenAmount > 0.001f)
-        cb.flags |= shaders::FLAG_SHARPEN;
-    if (g_settings.vignetteStrength > 0.001f)
-        cb.flags |= shaders::FLAG_VIGNETTE;
-    if (g_settings.grainAmount > 0.001f)
-        cb.flags |= shaders::FLAG_GRAIN;
-    if (g_settings.dofEnabled && g_settings.dofStrength > 0.001f)
-        cb.flags |= shaders::FLAG_DOF;
-    if (lutSrv_)
-        cb.flags |= shaders::FLAG_LUT;
-    const bool bloomOn = g_settings.bloomEnabled && g_settings.bloomIntensity > 0.001f;
-    if (bloomOn)
-        cb.flags |= shaders::FLAG_BLOOM;
-    if (bd.Format == DXGI_FORMAT_R10G10B10A2_UNORM) {
-        cb.flags |= shaders::FLAG_HDR | shaders::FLAG_PQ;
-    } else if (bd.Format == DXGI_FORMAT_R16G16B16A16_FLOAT) {
-        cb.flags |= shaders::FLAG_HDR | shaders::FLAG_SCRGB;
-    } else if (g_settings.srgbInput &&
-               (bd.Format == DXGI_FORMAT_R8G8B8A8_UNORM || bd.Format == DXGI_FORMAT_B8G8R8A8_UNORM)) {
-        cb.flags |= shaders::FLAG_SRGB;
-    }
-    if (g_settings.casEnabled && g_settings.sharpenAmount > 0.001f)
-        cb.flags |= shaders::FLAG_CAS;
-    if (g_settings.debandEnabled)
-        cb.flags |= shaders::FLAG_DEBAND;
-    if (g_settings.clarity > 0.001f)
-        cb.flags |= shaders::FLAG_CLARITY;
-    if (g_settings.vibranceMode)
-        cb.flags |= shaders::FLAG_VIBRANCE;
-    if (g_settings.advancedColor)
-        cb.flags |= shaders::FLAG_LGG | shaders::FLAG_LEVELS;
-
-    cb.frame = static_cast<float>(frame_++ & 0xFFFFFF);
-    cb.exposure = shaders::TuneExposure(g_settings.exposure);
-    cb.temperature = g_settings.temperature;
-    cb.tint = g_settings.tint;
-    cb.brightness = shaders::TuneBrightness(g_settings.brightness);
-    cb.contrast = g_settings.contrast;
-    cb.saturation = g_settings.saturation;
-    cb.gamma = g_settings.gamma;
-    cb.sharpenAmount = g_settings.sharpenAmount;
-    cb.sharpenRadius = g_settings.sharpenRadius;
-    cb.vignetteStrength = g_settings.vignetteStrength;
-    cb.vignetteRadius = g_settings.vignetteRadius;
-    cb.vcR = g_settings.vignetteColor[0];
-    cb.vcG = g_settings.vignetteColor[1];
-    cb.vcB = g_settings.vignetteColor[2];
-    cb.grainAmount = g_settings.grainAmount;
-    cb.lutSize = static_cast<float>(lutSize);
-    cb.tsX = bd.Width > 0 ? 1.0f / static_cast<float>(bd.Width) : 0.0f;
-    cb.tsY = bd.Height > 0 ? 1.0f / static_cast<float>(bd.Height) : 0.0f;
-    cb.bloomThreshold = g_settings.bloomThreshold;
-    cb.bloomIntensity = g_settings.bloomIntensity;
-    cb.bloomRadius = g_settings.bloomRadius;
-    cb.dofStrength = g_settings.dofStrength;
-    cb.dofFocusX = g_settings.dofFocusX;
-    cb.dofFocusY = g_settings.dofFocusY;
-    cb.dofFocusRadius = g_settings.dofFocusRadius;
-    cb.dofBlurScale = g_settings.dofBlurScale;
-    cb.hdrPaperWhite = g_settings.hdrPaperWhite;
-    cb.hdrPeakNits = peakNits_;
-    cb.hdrBlack = g_settings.hdrBlack;
-    cb.hdrLocal = g_settings.hdrLocal;
-    cb.hdrLocalRadius = g_settings.hdrLocalRadius;
-    cb.hdrPad0 = cb.hdrPad1 = cb.hdrPad2 = 0.0f;
-    cb.lggLiftR = g_settings.lggLift[0];
-    cb.lggLiftG = g_settings.lggLift[1];
-    cb.lggLiftB = g_settings.lggLift[2];
-    cb.lggGammaR = g_settings.lggGamma[0];
-    cb.lggGammaG = g_settings.lggGamma[1];
-    cb.lggGammaB = g_settings.lggGamma[2];
-    cb.lggGainR = g_settings.lggGain[0];
-    cb.lggGainG = g_settings.lggGain[1];
-    cb.lggGainB = g_settings.lggGain[2];
-    cb.lggPad0 = cb.lggPad1 = cb.lggPad2 = 0.0f;
-    cb.levelBlack = g_settings.levelBlack;
-    cb.levelWhite = g_settings.levelWhite;
-    cb.levelMid = g_settings.levelMid;
-    cb.curveStrength = g_settings.curveStrength;
-    cb.toneCurve = static_cast<float>(g_settings.toneCurve);
-    cb.clarityStrength = g_settings.clarity;
-    cb.clarityRadius = g_settings.clarityRadius;
-    cb.debandThreshold = g_settings.debandThreshold;
-    cb.debandRadius = g_settings.debandRadius;
-    cb.multiScaleBloom = g_settings.multiScaleBloom ? 1.0f : 0.0f;
-    cb.advancedPad0 = cb.advancedPad1 = 0.0f;
+    const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
+    shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, peakNits_, fmtFlags);
+    const bool bloomOn = (cb.flags & shaders::FLAG_BLOOM) != 0;
 
     // --- save state ----------------------------------------------------------
     ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
     ID3D11DepthStencilView* dsv = nullptr;
     ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
-    D3D11_VIEWPORT vp = {};
-    UINT nv = 1;
-    ctx->RSGetViewports(&nv, &vp);
-    D3D11_RECT scissor = {};
-    UINT ns = 1;
-    ctx->RSGetScissorRects(&ns, &scissor);
+    D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+    UINT nv = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    ctx->RSGetViewports(&nv, vps);
+    D3D11_RECT scissors[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
+    UINT ns = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+    ctx->RSGetScissorRects(&ns, scissors);
     D3D11_PRIMITIVE_TOPOLOGY topo = D3D11_PRIMITIVE_TOPOLOGY_UNDEFINED;
     ctx->IAGetPrimitiveTopology(&topo);
     ID3D11InputLayout* il = nullptr;
     ctx->IAGetInputLayout(&il);
     ID3D11VertexShader* vs0 = nullptr;
     ID3D11PixelShader* ps0 = nullptr;
+    ID3D11GeometryShader* gs0 = nullptr;
+    ID3D11HullShader* hs0 = nullptr;
+    ID3D11DomainShader* ds0 = nullptr;
     ctx->VSGetShader(&vs0, nullptr, nullptr);
     ctx->PSGetShader(&ps0, nullptr, nullptr);
+    ctx->GSGetShader(&gs0, nullptr, nullptr);
+    ctx->HSGetShader(&hs0, nullptr, nullptr);
+    ctx->DSGetShader(&ds0, nullptr, nullptr);
     ID3D11Buffer* cb0[2] = {};
     ctx->VSGetConstantBuffers(10, 1, &cb0[0]);
     ctx->PSGetConstantBuffers(10, 1, &cb0[1]);
@@ -497,9 +457,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView*
     FLOAT bf[4] = {};
     UINT bm = 0;
     ctx->OMGetBlendState(&bs0, bf, &bm);
-    ID3D11DepthStencilState* ds0 = nullptr;
+    ID3D11DepthStencilState* ds0State = nullptr;
     UINT stencilRef = 0;
-    ctx->OMGetDepthStencilState(&ds0, &stencilRef);
+    ctx->OMGetDepthStencilState(&ds0State, &stencilRef);
 
     // --- our state -------------------------------------------------------------
     D3D11_VIEWPORT fullVp = {};
@@ -514,6 +474,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView*
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->IASetInputLayout(nullptr);
     ctx->VSSetShader(vs_, nullptr, 0);
+    ctx->GSSetShader(nullptr, nullptr, 0);
+    ctx->HSSetShader(nullptr, nullptr, 0);
+    ctx->DSSetShader(nullptr, nullptr, 0);
     ctx->VSSetConstantBuffers(10, 1, &cb_);
     ctx->PSSetConstantBuffers(10, 1, &cb_);
     ctx->PSSetSamplers(10, 1, &sampler_);
@@ -567,21 +530,28 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView*
     ctx->PSSetShaderResources(12, 1, &bloomSrv_[0]);
     ctx->Draw(3, 0);
 
+    // Clear our SRV bindings before restoring to prevent D3D11 RTV/SRV hazards.
+    ID3D11ShaderResourceView* nullSrvs[3] = {};
+    ctx->PSSetShaderResources(10, 3, nullSrvs);
+
     // --- restore state ------------------------------------------------------------
     ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
-    ctx->RSSetViewports(1, &vp);
-    ctx->RSSetScissorRects(1, &scissor);
+    ctx->RSSetViewports(nv, vps);
+    ctx->RSSetScissorRects(ns, scissors);
     ctx->IASetPrimitiveTopology(topo);
     ctx->IASetInputLayout(il);
     ctx->VSSetShader(vs0, nullptr, 0);
     ctx->PSSetShader(ps0, nullptr, 0);
+    ctx->GSSetShader(gs0, nullptr, 0);
+    ctx->HSSetShader(hs0, nullptr, 0);
+    ctx->DSSetShader(ds0, nullptr, 0);
     ctx->VSSetConstantBuffers(10, 1, &cb0[0]);
     ctx->PSSetConstantBuffers(10, 1, &cb0[1]);
     ctx->PSSetShaderResources(10, 3, srv0);
     ctx->PSSetSamplers(10, 1, &smp0);
     ctx->RSSetState(rs0);
     ctx->OMSetBlendState(bs0, bf, bm);
-    ctx->OMSetDepthStencilState(ds0, stencilRef);
+    ctx->OMSetDepthStencilState(ds0State, stencilRef);
 
     for (auto* p : rtvs)
         ReleaseIf(p);
@@ -589,6 +559,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView*
     ReleaseIf(il);
     ReleaseIf(vs0);
     ReleaseIf(ps0);
+    ReleaseIf(gs0);
+    ReleaseIf(hs0);
+    ReleaseIf(ds0);
     ReleaseIf(cb0[0]);
     ReleaseIf(cb0[1]);
     ReleaseIf(srv0[0]);
@@ -597,13 +570,18 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, ID3D11RenderTargetView*
     ReleaseIf(smp0);
     ReleaseIf(rs0);
     ReleaseIf(bs0);
-    ReleaseIf(ds0);
+    ReleaseIf(ds0State);
 }
 
 void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
 {
     std::lock_guard<std::mutex> lk(g_mutex);
     if (!swapChain)
+        return;
+
+    const bool wantFilter = g_settings.enabled;
+    const bool wantMenu = menu::IsOpen();
+    if (!wantFilter && !wantMenu)
         return;
 
     ID3D11Device* dev = nullptr;
@@ -648,32 +626,39 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             lastBbIndex_ = bbIndex;
         }
 
-        if (bd.SampleDesc.Count == 1 && EnsureStatic(dev) && EnsureTextures(dev, &bd)) {
-            if (bbForRtv_[bbIndex] != bb) {
-                ReleaseIf(bbRtv_[bbIndex]);
-                bbForRtv_[bbIndex] = nullptr;
-                if (SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, &bbRtv_[bbIndex])))
-                    bbForRtv_[bbIndex] = bb;
+        if (bbForRtv_[bbIndex] != bb) {
+            ReleaseIf(bbRtv_[bbIndex]);
+            bbForRtv_[bbIndex] = nullptr;
+            if (SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, &bbRtv_[bbIndex])))
+                bbForRtv_[bbIndex] = bb;
+        }
+
+        if (wantFilter && bd.SampleDesc.Count == 1 && EnsureStatic(dev) && EnsureTextures(dev, &bd) &&
+            bbRtv_[bbIndex]) {
+            if (!g_guardArmed) {
+                settings::SetInt("FilterGuard", 1);
+                g_guardArmed = true;
             }
-            if (bbRtv_[bbIndex] && g_settings.enabled) {
-                if (!g_guardArmed) {
-                    settings::SetInt("FilterGuard", 1);
-                    g_guardArmed = true;
-                }
-                ctx->CopyResource(srcTex_, bb);
-                DrawPasses(ctx, bbRtv_[bbIndex], bd);
-                if (!g_guardStable && ++g_guardFrames >= 300) {
-                    g_guardStable = true;
-                    settings::SetInt("FilterGuard", 0);
-                    logg::Write("D3D11 filter stable after %u frames; crash guard cleared", g_guardFrames);
-                }
+            ctx->CopyResource(srcTex_, bb);
+            DrawPasses(ctx, swapChain, bbRtv_[bbIndex], bd);
+            if (!g_guardStable && ++g_guardFrames >= 300) {
+                g_guardStable = true;
+                settings::SetInt("FilterGuard", 0);
+                logg::Write("D3D11 filter stable after %u frames; crash guard cleared", g_guardFrames);
             }
         }
         bb->Release();
     }
 
     // Menu overlay (drawn above the filtered frame, before the real Present).
-    if (menu::IsOpen()) {
+    if (wantMenu && bbRtv_[bbIndex]) {
+        // Bind the current back buffer explicitly so the menu renders even when
+        // filters are disabled or the game unbound its RTVs before Present.
+        ID3D11RenderTargetView* savedRtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
+        ID3D11DepthStencilView* savedDsv = nullptr;
+        ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, &savedDsv);
+        ctx->OMSetRenderTargets(1, &bbRtv_[bbIndex], nullptr);
+
         // OptiScaler owns its own ImGui context on this thread; switch to ours
         // and restore theirs afterwards.
         ImGuiContext* prevCtx = ImGui::GetCurrentContext();
@@ -684,6 +669,11 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         }
         ImGui::SetCurrentContext(prevCtx);
+
+        ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, savedDsv);
+        for (auto* p : savedRtvs)
+            ReleaseIf(p);
+        ReleaseIf(savedDsv);
     }
 
     ctx->Release();

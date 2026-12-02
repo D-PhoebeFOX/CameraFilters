@@ -299,8 +299,8 @@ void DrawColorSection()
     Section(i18n::Tr(Key::ColorSection));
 
     // Saturation / Vibrance share one amount slider; the mode picks the formula.
-    static const char* kAmountModes[] = { i18n::Tr3("Saturation", "饱和度", "彩度"),
-                                          i18n::Tr3("Vibrance", "鲜艳度", "自然な彩度") };
+    const char* kAmountModes[] = { i18n::Tr3("Saturation", "饱和度", "彩度"),
+                                   i18n::Tr3("Vibrance", "鲜艳度", "自然な彩度") };
     int amountMode = g_settings.vibranceMode ? 1 : 0;
     if (g_api->Combo && g_api->Combo(i18n::Tr3("Amount mode", "强度模式", "強度モード"), &amountMode, kAmountModes, 2, nullptr)) {
         g_settings.vibranceMode = amountMode == 1;
@@ -334,14 +334,18 @@ void DrawAdvancedColorSection()
 
     if (g_settings.advancedColor) {
         if (g_api->ColorEdit && g_api->ColorEdit(i18n::Tr3("Lift", "提升", "リフト"), g_settings.lggLift, false)) {
-            settings::SetFloat("LggLiftR", g_settings.lggLift[0]);
-            settings::SetFloat("LggLiftG", g_settings.lggLift[1]);
-            settings::SetFloat("LggLiftB", g_settings.lggLift[2]);
+            if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
+                settings::SetFloat("LggLiftR", g_settings.lggLift[0]);
+                settings::SetFloat("LggLiftG", g_settings.lggLift[1]);
+                settings::SetFloat("LggLiftB", g_settings.lggLift[2]);
+            }
         }
         if (g_api->ColorEdit && g_api->ColorEdit(i18n::Tr3("Gain", "增益", "ゲイン"), g_settings.lggGain, false)) {
-            settings::SetFloat("LggGainR", g_settings.lggGain[0]);
-            settings::SetFloat("LggGainG", g_settings.lggGain[1]);
-            settings::SetFloat("LggGainB", g_settings.lggGain[2]);
+            if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
+                settings::SetFloat("LggGainR", g_settings.lggGain[0]);
+                settings::SetFloat("LggGainG", g_settings.lggGain[1]);
+                settings::SetFloat("LggGainB", g_settings.lggGain[2]);
+            }
         }
         Slider(i18n::Tr3("Gamma R", "伽马 R", "ガンマ R"), &g_settings.lggGamma[0], 0.2f, 3.0f, "%.2f", "LggGammaR");
         Slider(i18n::Tr3("Gamma G", "伽马 G", "ガンマ G"), &g_settings.lggGamma[1], 0.2f, 3.0f, "%.2f", "LggGammaG");
@@ -351,7 +355,7 @@ void DrawAdvancedColorSection()
         Slider(i18n::Tr3("Levels midtone", "色阶 中间调", "レベル 中間"), &g_settings.levelMid, 0.2f, 3.0f, "%.2f", "LevelMid");
     }
 
-    static const char* kCurves[] = { i18n::Tr3("Off", "关闭", "オフ"), "ACES", "Reinhard", "Filmic" };
+    const char* kCurves[] = { i18n::Tr3("Off", "关闭", "オフ"), "ACES", "Reinhard", "Filmic" };
     int curve = g_settings.toneCurve;
     if (curve < 0 || curve > 3)
         curve = 0;
@@ -366,7 +370,7 @@ void DrawSharpenSection()
 {
     Section(i18n::Tr(Key::SharpenSection));
 
-    static const char* kModes[] = { i18n::Tr3("Unsharp mask", "非锐化掩膜", "アンシャープマスク"), "CAS" };
+    const char* kModes[] = { i18n::Tr3("Unsharp mask", "非锐化掩膜", "アンシャープマスク"), "CAS" };
     int mode = g_settings.casEnabled ? 1 : 0;
     if (g_api->Combo && g_api->Combo(i18n::Tr3("Sharpen mode", "锐化模式", "シャープモード"), &mode, kModes, 2, nullptr)) {
         g_settings.casEnabled = mode == 1;

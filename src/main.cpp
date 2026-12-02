@@ -200,7 +200,7 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
     return true;
 }
 
-BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
+BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved)
 {
     switch (reason) {
     case DLL_PROCESS_ATTACH: {
@@ -222,12 +222,13 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID)
         break;
     }
     case DLL_PROCESS_DETACH:
-        // Only tear down when the init worker has finished; otherwise the
-        // worker may still be writing to the log while we free it.
         InterlockedExchange(&g_detaching, 1);
-        if (InterlockedCompareExchange(&g_initDone, 0, 0) != 0) {
+        // When lpvReserved != nullptr the process is terminating and other
+        // threads may already be frozen/killed holding locks. Only run full
+        // teardown on explicit FreeLibrary (lpvReserved == nullptr).
+        if (!lpvReserved && InterlockedCompareExchange(&g_initDone, 0, 0) != 0) {
+            cfx::hooks::Shutdown();
             cfx::settings::Shutdown();
-            cfx::logg::Write("CameraFilters unloaded");
             cfx::logg::Shutdown();
         }
         if (g_instanceMutex) {

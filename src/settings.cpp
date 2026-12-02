@@ -7,6 +7,8 @@
 #endif
 #include <windows.h>
 
+#include <charconv>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
@@ -46,6 +48,44 @@ std::string ToUtf8(const wchar_t* wide)
     return s;
 }
 
+bool ParseFloatC(const wchar_t* text, float& out)
+{
+    if (!text || !*text)
+        return false;
+    char ascii[64] = {};
+    size_t n = 0;
+    const wchar_t* p = text;
+    while (*p == L' ' || *p == L'\t')
+        ++p;
+    if (*p == L'+')
+        ++p;
+    while (*p && n + 1 < sizeof(ascii)) {
+        if (*p > 0x7F)
+            break;
+        ascii[n++] = static_cast<char>(*p++);
+    }
+    if (n == 0)
+        return false;
+    double v = 0.0;
+    const auto res = std::from_chars(ascii, ascii + n, v);
+    if (res.ec != std::errc{} || !std::isfinite(v))
+        return false;
+    out = static_cast<float>(v);
+    return true;
+}
+
+std::wstring FormatFloatC(float value)
+{
+    if (!std::isfinite(value))
+        value = 0.0f;
+    char buf[64] = {};
+    const auto res = std::to_chars(buf, buf + sizeof(buf) - 1, value);
+    if (res.ec != std::errc{})
+        return L"0";
+    *res.ptr = '\0';
+    return ToWide(buf);
+}
+
 } // namespace
 
 void Load()
@@ -83,7 +123,8 @@ float GetFloat(const char* key, float defaultValue)
     wchar_t buf[64] = {};
     if (!GetPrivateProfileStringW(kSection, k.c_str(), L"", buf, 64, g_iniPathW) || !buf[0])
         return defaultValue;
-    return static_cast<float>(wcstod(buf, nullptr));
+    float parsed = defaultValue;
+    return ParseFloatC(buf, parsed) ? parsed : defaultValue;
 }
 
 int GetInt(const char* key, int defaultValue)
@@ -92,7 +133,9 @@ int GetInt(const char* key, int defaultValue)
     wchar_t buf[64] = {};
     if (!GetPrivateProfileStringW(kSection, k.c_str(), L"", buf, 64, g_iniPathW) || !buf[0])
         return defaultValue;
-    return static_cast<int>(wcstol(buf, nullptr, 10));
+    wchar_t* end = nullptr;
+    long v = wcstol(buf, &end, 10);
+    return end != buf ? static_cast<int>(v) : defaultValue;
 }
 
 bool GetBool(const char* key, bool defaultValue)
@@ -114,9 +157,8 @@ void GetString(const char* key, char* out, size_t outSize, const char* defaultVa
 void SetFloat(const char* key, float value)
 {
     std::wstring k = ToWide(key);
-    wchar_t v[64] = {};
-    swprintf_s(v, L"%.9g", value);
-    WritePrivateProfileStringW(kSection, k.c_str(), v, g_iniPathW);
+    std::wstring v = FormatFloatC(value);
+    WritePrivateProfileStringW(kSection, k.c_str(), v.c_str(), g_iniPathW);
 }
 
 void SetInt(const char* key, int value)

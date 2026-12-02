@@ -2,6 +2,7 @@
 #pragma once
 
 #include <windows.h>
+#include <dxgi1_4.h>
 #include <d3d12.h>
 #ifndef VK_USE_PLATFORM_WIN32_KHR
 #define VK_USE_PLATFORM_WIN32_KHR
@@ -18,6 +19,9 @@ namespace hooks {
 // d3d11/d3d12/vulkan into a process that does not use them.
 bool Install(bool allowLoadModules);
 
+// Unregisters loader notifications on dynamic DLL unload.
+void Shutdown();
+
 // Number of IDXGISwapChain present hooks currently installed.
 long HookedSwapChainCount();
 
@@ -25,6 +29,13 @@ long HookedSwapChainCount();
 // output cannot be queried (flip-model/hidden windows). Used as the HDR tone
 // mapping target when the user leaves "Peak nits" on Auto.
 float QueryDisplayPeakNits(IDXGISwapChain* swapChain);
+
+// Invalidates the cached display peak luminance (called on resize / display change).
+void InvalidateDisplayPeakNits();
+
+// Returns true if IDXGISwapChain3::SetColorSpace1 was explicitly called on
+// `swapChain`, writing the recorded color space to `outColorSpace`.
+bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace);
 
 // D3D12 context. The device is captured from the factory's CreateSwapChain
 // pDevice parameter; the command queue via the CreateCommandQueue code hook
@@ -55,6 +66,7 @@ struct VulkanCapture {
     // the renderer can read the presented frame).
     VkSwapchainKHR swapchain = VK_NULL_HANDLE;
     VkFormat swapchainFormat = VK_FORMAT_UNDEFINED;
+    VkColorSpaceKHR swapchainColorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     VkExtent2D swapchainExtent = {};
 };
 const VulkanCapture* Vulkan();

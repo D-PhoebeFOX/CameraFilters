@@ -2,6 +2,7 @@
 // compiled as vs_4_0/ps_4_0 for D3D11 and vs_5_0/ps_5_0 for D3D12).
 #include <string>
 
+#include "filter.h"
 #include "shaders_hlsl.h"
 
 namespace cfx {
@@ -200,11 +201,22 @@ float3 ApplyColorGradingLinear(float3 c)
     return max(c, 0.0);
 }
 
+float3 DecodeToWorkLinear(float3 c)
+{
+    if (flags & FLAG_PQ)
+        return ToDisplayLinear(c);
+    if (flags & FLAG_SCRGB)
+        return ToDisplayLinearSCRGB(c);
+    if (flags & FLAG_SRGB)
+        return SRGBToLinear(c);
+    return c;
+}
+
 // Soft-shoulder tone mapping: identity below `knee`, exponential roll-off
 // above it, asymptotic to the display peak.
 float3 ToneMapDisplayLinear(float3 L, float knee)
 {
-    float peakRel = max(max(hdrPeakNits, hdrPaperWhite), hdrPaperWhite) / max(hdrPaperWhite, 1.0);
+    float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
     peakRel = max(peakRel, 1.0);
     float black = saturate(hdrBlack);
     L = max(L - black, 0.0) / max(1.0 - black, 1e-3);
@@ -254,7 +266,17 @@ float3 ApplyDeband(float2 uv, float3 c)
     return wsum > 0.0 ? lerp(c, sum / wsum, 0.5) : c;
 }
 
-// Simplified contrast-adaptive sharpening (cross, 5 taps).
+float3 ApplySharpen(float2 uv, float3 c)
+{
+    float2 o = texelSize * max(sharpenRadius, 1.0);
+    float3 blur = (tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb +
+                   tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb +
+                   tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb +
+                   tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb) * 0.25;
+    return c + (c - blur) * sharpenAmount;
+}
+
+// Simplified contrast-adaptive sharpening (cross, 5 taps), HDR-headroom safe.
 float3 ApplyCAS(float2 uv, float3 c)
 {
     float2 o = texelSize * max(sharpenRadius, 1.0);
@@ -265,9 +287,13 @@ float3 ApplyCAS(float2 uv, float3 c)
     float3 avg = (n + s + w + e) * 0.25;
     float3 mn = min(min(n, s), min(w, e));
     float3 mx = max(max(n, s), max(w, e));
-    float3 amp = saturate(min(mn, 1.0 - mx) / max(mx, 1e-4));
+    float scale = (flags & FLAG_SCRGB) ? max(max(max(mx.r, mx.g), mx.b), 1.0) : 1.0;
+    float3 mnN = mn / scale;
+    float3 mxN = mx / scale;
+    float3 amp = saturate(min(mnN, 1.0 - mxN) / max(mxN, 1e-4));
     float3 peak = -0.15 * amp + 0.30;
-    return saturate(c + (c - avg) * peak * sharpenAmount);
+    float3 outC = c + (c - avg) * peak * sharpenAmount;
+    return (flags & FLAG_HDR) ? max(outC, 0.0) : saturate(outC);
 }
 
 // Local contrast from 4 neighbour taps.
@@ -295,17 +321,6 @@ float3 FinishOutput(float3 c)
 
 // Final grade pass (full res) -----------------------------------------------
 static const std::string s_psFinal = std::string(kPsHeader) + R"HLSL(
-float3 ApplySharpen(float2 uv, float3 c)
-{
-    float3 blur = float3(0.0, 0.0, 0.0);
-    blur += tColor.SampleLevel(sLinear, uv + float2( 1.0, 0.0) * texelSize * sharpenRadius, 0.0).rgb;
-    blur += tColor.SampleLevel(sLinear, uv + float2(-1.0, 0.0) * texelSize * sharpenRadius, 0.0).rgb;
-    blur += tColor.SampleLevel(sLinear, uv + float2( 0.0, 1.0) * texelSize * sharpenRadius, 0.0).rgb;
-    blur += tColor.SampleLevel(sLinear, uv + float2( 0.0,-1.0) * texelSize * sharpenRadius, 0.0).rgb;
-    blur *= 0.25;
-    return c + (c - blur) * sharpenAmount;
-}
-
 // Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
 // use the same function, so both take exactly the same colour path.
 float3 GradeRaw(float3 raw)
@@ -342,10 +357,13 @@ float3 GradeRaw(float3 raw)
 }
 
 // Screen-space DoF: average the 24 raw taps first and run the colour pipeline
-// once. Grading every tap separately was ~24x the ALU for the same look.
+// once. Uses true golden-angle spiral and aspect-corrected circular bokeh.
 float3 ApplyDoF(float2 uv, float3 rawCenter, float3 gradedCenter)
 {
-    float d = distance(uv, float2(dofFocusX, dofFocusY));
+    float aspect = texelSize.y > 0.0 ? (texelSize.y / max(texelSize.x, 1e-6)) : 1.0;
+    float2 delta = uv - float2(dofFocusX, dofFocusY);
+    delta.x *= aspect;
+    float d = length(delta);
     float f = smoothstep(dofFocusRadius, dofFocusRadius * 2.0, d) * dofStrength;
     if (f <= 0.001)
         return gradedCenter;
@@ -355,9 +373,9 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float3 gradedCenter)
     [unroll]
     for (int i = 0; i < 12; ++i)
     {
-        float a = i * 0.5235987756; // golden angle
+        float a = float(i) * 2.39996323; // golden angle (~137.5 deg)
         float w = 1.0 + 0.5 * float(i & 1);
-        float2 off = float2(cos(a), sin(a)) * r * w;
+        float2 off = float2(cos(a) / aspect, sin(a)) * r * w;
         acc += tColor.SampleLevel(sLinear, uv + off, 0.0).rgb;
         acc += tColor.SampleLevel(sLinear, uv - off * 0.7, 0.0).rgb;
     }
@@ -371,9 +389,6 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         raw = ApplyDeband(uv, raw);
 
     float3 c = GradeRaw(raw);
-
-    if (!(flags & FLAG_CAS) && (flags & FLAG_SHARPEN))
-        c = ApplySharpen(uv, c);
 
     if (flags & FLAG_DOF)
         c = ApplyDoF(uv, raw, c);
@@ -392,13 +407,6 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         c = lerp(c, vignetteColor.rgb, saturate(f));
     }
 
-    if (flags & FLAG_GRAIN)
-    {
-        float2 p = uv * float2(1920.0, 1080.0) + frame * 1.618;
-        float n = frac(sin(dot(p, float2(12.9898, 78.233))) * 43758.5453);
-        c += (n - 0.5) * grainAmount;
-    }
-
     return float4(FinishOutput(c), 1.0);
 }
 )HLSL";
@@ -414,13 +422,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     // rt1 is already graded (and output-encoded by the final pass). Decode it to
     // paper-white linear, threshold, and re-encode. Grading it a second time
     // here used to double-apply exposure/saturation to the bloom source.
-    float3 c = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
-    if (pq)
-        c = ToDisplayLinear(c);
-    else if (srgb)
-        c = SRGBToLinear(c);
-    else if (scrgb)
-        c = ToDisplayLinearSCRGB(c);
+    float3 c = DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv, 0.0).rgb);
 
     float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
     float w = saturate((luma - bloomThreshold) / max(bloomThreshold, 1e-4));
@@ -471,8 +473,23 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 )HLSL";
 const char* kPsBlurV = s_psBlurV.c_str();
 
-// Final composite (graded full-res + bloom, writes the back buffer) -----------
+// Final composite (graded full-res + bloom + grain, writes the back buffer) ---
 static const std::string s_psComposite = std::string(kPsHeader) + R"HLSL(
+float3 SampleBloomWorkLinear(float2 uv)
+{
+    float3 c0 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv, 0.0).rgb);
+    if (multiScaleBloom > 0.5)
+    {
+        float2 o = texelSize * 6.0;
+        float3 cx1 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb);
+        float3 cx2 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb);
+        float3 cy1 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb);
+        float3 cy2 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb);
+        return c0 * 0.4 + (cx1 + cx2 + cy1 + cy2) * 0.15;
+    }
+    return c0;
+}
+
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
     const bool pq = (flags & FLAG_PQ) != 0;
@@ -482,52 +499,34 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
     if (flags & FLAG_CAS)
         raw = ApplyCAS(uv, raw);
+    else if (flags & FLAG_SHARPEN)
+        raw = ApplySharpen(uv, raw);
     if (flags & FLAG_CLARITY)
         raw = ApplyClarity(uv, raw);
 
-    float3 c = raw;
-    if (pq)
-        c = ToDisplayLinear(raw);
-    else if (srgb)
-        c = SRGBToLinear(raw);
-    else if (scrgb)
-        c = ToDisplayLinearSCRGB(raw);
+    float3 c = DecodeToWorkLinear(raw);
 
     if (pq || scrgb)
     {
-        float peakRel = max(max(hdrPeakNits, hdrPaperWhite), hdrPaperWhite) / max(hdrPaperWhite, 1.0);
+        float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
         float knee = peakRel * 0.85;
-        if (pq && hdrLocal > 0.001)
+        if (hdrLocal > 0.001)
         {
             float2 o = texelSize * max(hdrLocalRadius, 1.0);
-            float l0 = dot(ToDisplayLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb),
+            float l0 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb),
                            float3(0.2126, 0.7152, 0.0722));
-            float l1 = dot(ToDisplayLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb),
+            float l1 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb),
                            float3(0.2126, 0.7152, 0.0722));
-            float l2 = dot(ToDisplayLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb),
+            float l2 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb),
                            float3(0.2126, 0.7152, 0.0722));
-            float l3 = dot(ToDisplayLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb),
+            float l3 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb),
                            float3(0.2126, 0.7152, 0.0722));
             float avg = (l0 + l1 + l2 + l3) * 0.25;
             knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
         }
 
         if (flags & FLAG_BLOOM)
-        {
-            float3 b;
-            if (multiScaleBloom > 0.5)
-            {
-                float2 o = texelSize * 6.0;
-                b = ToDisplayLinear(tBloom.SampleLevel(sLinear, uv, 0.0).rgb) * 0.5 +
-                    ToDisplayLinear(tBloom.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb) * 0.25 +
-                    ToDisplayLinear(tBloom.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb) * 0.25;
-            }
-            else
-            {
-                b = ToDisplayLinear(tBloom.SampleLevel(sLinear, uv, 0.0).rgb);
-            }
-            c += b * bloomIntensity;
-        }
+            c += SampleBloomWorkLinear(uv) * bloomIntensity;
 
         c = ToneMapDisplayLinear(c, knee);
         c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
@@ -535,19 +534,115 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     else if (srgb)
     {
         if (flags & FLAG_BLOOM)
-            c += SRGBToLinear(tBloom.SampleLevel(sLinear, uv, 0.0).rgb) * bloomIntensity;
+            c += SampleBloomWorkLinear(uv) * bloomIntensity;
         c = LinearToSRGB(max(c, 0.0));
     }
     else if (flags & FLAG_BLOOM)
     {
-        float3 b = tBloom.SampleLevel(sLinear, uv, 0.0).rgb;
-        c += b * bloomIntensity;
+        c += SampleBloomWorkLinear(uv) * bloomIntensity;
+    }
+
+    if (flags & FLAG_GRAIN)
+    {
+        float2 p = pos.xy + float2(5.588238, 5.588238) * fmod(frame, 64.0);
+        float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+        c += (n - 0.5) * grainAmount;
     }
 
     return float4(FinishOutput(c), 1.0);
 }
 )HLSL";
 const char* kPsComposite = s_psComposite.c_str();
+
+void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
+            int lutSize, float peakNits, const CBFormatFlags& fmtFlags)
+{
+    cb = {};
+    cb.flags = 0;
+    if (s.sharpenAmount > 0.001f)
+        cb.flags |= FLAG_SHARPEN;
+    if (s.vignetteStrength > 0.001f)
+        cb.flags |= FLAG_VIGNETTE;
+    if (s.grainAmount > 0.001f)
+        cb.flags |= FLAG_GRAIN;
+    if (s.dofEnabled && s.dofStrength > 0.001f)
+        cb.flags |= FLAG_DOF;
+    if (lutSize > 0)
+        cb.flags |= FLAG_LUT;
+    if (s.bloomEnabled && s.bloomIntensity > 0.001f)
+        cb.flags |= FLAG_BLOOM;
+    if (fmtFlags.isPq)
+        cb.flags |= FLAG_HDR | FLAG_PQ;
+    else if (fmtFlags.isScRgb)
+        cb.flags |= FLAG_HDR | FLAG_SCRGB;
+    else if (fmtFlags.isSrgbUnorm && s.srgbInput)
+        cb.flags |= FLAG_SRGB;
+    if (s.casEnabled && s.sharpenAmount > 0.001f)
+        cb.flags |= FLAG_CAS;
+    if (s.debandEnabled)
+        cb.flags |= FLAG_DEBAND;
+    if (s.clarity > 0.001f)
+        cb.flags |= FLAG_CLARITY;
+    if (s.vibranceMode)
+        cb.flags |= FLAG_VIBRANCE;
+    if (s.advancedColor)
+        cb.flags |= FLAG_LGG | FLAG_LEVELS;
+
+    cb.frame = static_cast<float>(frame & 0xFFFFFFu);
+    cb.exposure = TuneExposure(s.exposure);
+    cb.temperature = s.temperature;
+    cb.tint = s.tint;
+    cb.brightness = TuneBrightness(s.brightness);
+    cb.contrast = s.contrast;
+    cb.saturation = s.saturation;
+    cb.gamma = s.gamma;
+    cb.sharpenAmount = s.sharpenAmount;
+    cb.sharpenRadius = s.sharpenRadius;
+    cb.vignetteStrength = s.vignetteStrength;
+    cb.vignetteRadius = s.vignetteRadius;
+    cb.vcR = s.vignetteColor[0];
+    cb.vcG = s.vignetteColor[1];
+    cb.vcB = s.vignetteColor[2];
+    cb.grainAmount = s.grainAmount;
+    cb.lutSize = static_cast<float>(lutSize > 0 ? lutSize : 1);
+    cb.tsX = width > 0 ? 1.0f / static_cast<float>(width) : 0.0f;
+    cb.tsY = height > 0 ? 1.0f / static_cast<float>(height) : 0.0f;
+    cb.bloomThreshold = s.bloomThreshold;
+    cb.bloomIntensity = s.bloomIntensity;
+    cb.bloomRadius = s.bloomRadius;
+    cb.dofStrength = s.dofStrength;
+    cb.dofFocusX = s.dofFocusX;
+    cb.dofFocusY = s.dofFocusY;
+    cb.dofFocusRadius = s.dofFocusRadius;
+    cb.dofBlurScale = s.dofBlurScale;
+    cb.hdrPaperWhite = s.hdrPaperWhite;
+    cb.hdrPeakNits = peakNits;
+    cb.hdrBlack = s.hdrBlack;
+    cb.hdrLocal = s.hdrLocal;
+    cb.hdrLocalRadius = s.hdrLocalRadius;
+    cb.hdrPad0 = cb.hdrPad1 = cb.hdrPad2 = 0.0f;
+    cb.lggLiftR = s.lggLift[0];
+    cb.lggLiftG = s.lggLift[1];
+    cb.lggLiftB = s.lggLift[2];
+    cb.lggGammaR = s.lggGamma[0];
+    cb.lggGammaG = s.lggGamma[1];
+    cb.lggGammaB = s.lggGamma[2];
+    cb.lggGainR = s.lggGain[0];
+    cb.lggGainG = s.lggGain[1];
+    cb.lggGainB = s.lggGain[2];
+    cb.lggPad0 = cb.lggPad1 = cb.lggPad2 = 0.0f;
+    cb.levelBlack = s.levelBlack;
+    cb.levelWhite = s.levelWhite;
+    cb.levelMid = s.levelMid;
+    cb.curveStrength = s.curveStrength;
+    cb.toneCurve = static_cast<float>(s.toneCurve);
+    cb.clarityStrength = s.clarity;
+    cb.clarityRadius = s.clarityRadius;
+    cb.debandThreshold = s.debandThreshold;
+    cb.debandRadius = s.debandRadius;
+    cb.multiScaleBloom = s.multiScaleBloom ? 1.0f : 0.0f;
+    cb.advancedPad0 = cb.advancedPad1 = 0.0f;
+}
 
 } // namespace shaders
 } // namespace cfx

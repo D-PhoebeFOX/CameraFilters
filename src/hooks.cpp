@@ -16,6 +16,7 @@
 #include <d3d12.h>
 #include <vulkan/vulkan.h>
 
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <unordered_map>
@@ -40,9 +41,9 @@ namespace {
 #define IMAGE_ORDINAL_FLAG64 0x8000000000000000ULL
 #endif
 
-std::mutex g_mutex; // guards everything below
+std::mutex g_mutex; // guards maps, captured contexts, and hook registration
 bool g_installed = false;
-long g_hookedCount = 0;
+std::atomic<long> g_hookedCount{ 0 };
 
 // Chain targets. When OptiScaler (or another tool) was already hooked into a
 // slot, we chain into its wrapper instead of the export.
@@ -66,26 +67,30 @@ void* g_origVkCreateSwapchainKHR = nullptr;
 void* g_origPresentFn = nullptr;
 void* g_origPresent1Fn = nullptr; // IDXGISwapChain1::Present1 (vtable idx 22, flip-model)
 void* g_origResizeFn = nullptr;
-void* g_origResize1Fn = nullptr; // IDXGISwapChain3::ResizeBuffers1 (used by UE5/XeFG)
+void* g_origResize1Fn = nullptr;     // IDXGISwapChain3::ResizeBuffers1 (used by UE5/XeFG)
+void* g_origSetColorSpace1Fn = nullptr; // IDXGISwapChain3::SetColorSpace1 (vtable idx 38)
 void* g_origFactoryCreateSC = nullptr;
 void* g_origFactoryCreateSCHwnd = nullptr;
 void* g_origD3D12CreateQueueFn = nullptr;
 void* g_origD3D12ExecuteListsFn = nullptr;
-bool g_presentHooked = false;
-bool g_factoryHooked = false;
-bool g_d3d12QueueHooked = false;
+std::atomic<bool> g_presentHooked{ false };
+std::atomic<bool> g_factoryHooked{ false };
+std::atomic<bool> g_d3d12QueueHooked{ false };
 // True while the plugin creates a throw-away DIRECT queue on the game's
 // device (to hook ExecuteCommandLists). That queue is released right away, so
 // it must never be stored in g_d3d12.queue: a dangling queue pointer there
 // crashes the first Present.
-bool g_probeActive = false;
+std::atomic<bool> g_probeActive{ false };
+std::atomic<bool> g_d3d12QueueCaptured{ false };
+std::atomic<float> g_cachedPeakNits{ 0.0f };
 
 // Captured API contexts
 D3D12Capture g_d3d12;
 VulkanCapture g_vk;
 
-// Cached renderers per swapchain
+// Cached renderers and explicit color spaces per swapchain
 std::unordered_map<IDXGISwapChain*, render::Renderer*> g_renderers;
+std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_swapChainColorSpaces;
 
 // The first presenting swap chain is the game's main one. Frame-generation
 // plugins (OptiScaler FG, XeFG, FSR FG) create a secondary swap chain with
@@ -129,6 +134,13 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkQueuePresentKHR(VkQueue, const VkPresentInfoK
 // ---------------------------------------------------------------------------
 // Renderer dispatch
 // ---------------------------------------------------------------------------
+render::Renderer* FindRendererFor(IDXGISwapChain* sc)
+{
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_renderers.find(sc);
+    return it != g_renderers.end() ? it->second : nullptr;
+}
+
 render::Renderer* GetRendererFor(IDXGISwapChain* sc)
 {
     bool skip = false;
@@ -160,7 +172,11 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
     if (r) {
         logg::Write("renderer created for swapchain=%p api=%d", sc, static_cast<int>(r->api));
         std::lock_guard<std::mutex> lk(g_mutex);
-        g_renderers[sc] = r;
+        auto [it, inserted] = g_renderers.emplace(sc, r);
+        if (!inserted) {
+            delete r;
+            return it->second;
+        }
     }
     return r;
 }
@@ -171,11 +187,9 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
 HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 {
     if ((Flags & DXGI_PRESENT_TEST) == 0) {
-        static bool logged = false;
-        if (!logged) {
-            logged = true;
+        static std::atomic<bool> logged{ false };
+        if (!logged.exchange(true))
             logg::Write("first Present intercepted (DXGI swapchain=%p)", This);
-        }
         menu::PollHotkey();
         render::Renderer* r = GetRendererFor(This);
         if (r)
@@ -195,11 +209,9 @@ HRESULT STDMETHODCALLTYPE Present1Hook(void* This, UINT SyncInterval, UINT Prese
 {
     IDXGISwapChain* sc = static_cast<IDXGISwapChain*>(This);
     if ((PresentFlags & DXGI_PRESENT_TEST) == 0) {
-        static bool logged = false;
-        if (!logged) {
-            logged = true;
+        static std::atomic<bool> logged{ false };
+        if (!logged.exchange(true))
             logg::Write("first Present1 intercepted (DXGI swapchain=%p)", This);
-        }
         menu::PollHotkey();
         render::Renderer* r = GetRendererFor(sc);
         if (r)
@@ -215,12 +227,17 @@ HRESULT STDMETHODCALLTYPE Present1Hook(void* This, UINT SyncInterval, UINT Prese
 HRESULT STDMETHODCALLTYPE ResizeBuffersHook(IDXGISwapChain* This, UINT BufferCount, UINT Width, UINT Height,
                                             DXGI_FORMAT NewFormat, UINT SwapChainFlags)
 {
+    // Release any held back-buffer views/references BEFORE DXGI resizes, or
+    // D3D11/D3D12 ResizeBuffers fails with DXGI_ERROR_INVALID_CALL.
+    if (render::Renderer* r = FindRendererFor(This))
+        r->OnPreResize(This);
+
     auto fn = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT)>(
         g_origResizeFn);
     HRESULT hr = fn ? fn(This, BufferCount, Width, Height, NewFormat, SwapChainFlags) : S_OK;
     if (SUCCEEDED(hr)) {
-        render::Renderer* r = GetRendererFor(This);
-        if (r)
+        InvalidateDisplayPeakNits();
+        if (render::Renderer* r = FindRendererFor(This))
             r->OnResize(This);
     }
     return hr;
@@ -233,14 +250,29 @@ HRESULT STDMETHODCALLTYPE ResizeBuffers1Hook(IDXGISwapChain* This, UINT BufferCo
                                              DXGI_FORMAT NewFormat, UINT SwapChainFlags, const UINT* pCreationNodeMask,
                                              IUnknown* const* ppPresentQueue)
 {
+    if (render::Renderer* r = FindRendererFor(This))
+        r->OnPreResize(This);
+
     auto fn = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
                                                            const UINT*, IUnknown* const*)>(g_origResize1Fn);
     HRESULT hr = fn ? fn(This, BufferCount, Width, Height, NewFormat, SwapChainFlags, pCreationNodeMask, ppPresentQueue)
                     : S_OK;
     if (SUCCEEDED(hr)) {
-        render::Renderer* r = GetRendererFor(This);
-        if (r)
+        InvalidateDisplayPeakNits();
+        if (render::Renderer* r = FindRendererFor(This))
             r->OnResize(This);
+    }
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE SetColorSpace1Hook(IDXGISwapChain* This, DXGI_COLOR_SPACE_TYPE ColorSpace)
+{
+    auto fn = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE)>(
+        g_origSetColorSpace1Fn);
+    HRESULT hr = fn ? fn(This, ColorSpace) : S_OK;
+    if (SUCCEEDED(hr) && This) {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        g_swapChainColorSpaces[This] = ColorSpace;
     }
     return hr;
 }
@@ -341,11 +373,13 @@ HRESULT STDMETHODCALLTYPE FactoryCreateSwapChainForHwndHook(IDXGIFactory* This, 
                             // to the ExecuteCommandLists capture.)
                             D3D12_COMMAND_QUEUE_DESC qd = {};
                             q12->GetDesc(&qd);
-                            if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT)
+                            if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
                                 g_d3d12.queue = q12; // borrowed: owned by the swap chain
-                            else
+                                g_d3d12QueueCaptured.store(true, std::memory_order_release);
+                            } else {
                                 logg::Write("D3D12 swap chain queue is not DIRECT (type=%d); not used for the filter",
                                             static_cast<int>(qd.Type));
+                            }
                         }
                     }
                 }
@@ -516,6 +550,7 @@ HRESULT STDMETHODCALLTYPE CreateCommandQueueHook(ID3D12Device* This, const D3D12
             if (!g_d3d12.queue) {
                 if (QueueMatchesCapturedDevice(q)) {
                     g_d3d12.queue = q;
+                    g_d3d12QueueCaptured.store(true, std::memory_order_release);
                     logg::Write("D3D12 command queue captured (%p, same device)", q);
                 } else {
                     logg::Write("D3D12 CreateCommandQueue ignored (%p: different device)", q);
@@ -529,7 +564,7 @@ HRESULT STDMETHODCALLTYPE CreateCommandQueueHook(ID3D12Device* This, const D3D12
 
 void HookD3D12QueueMethods(ID3D12CommandQueue* queue)
 {
-    if (!queue || g_d3d12QueueHooked)
+    if (!queue || g_d3d12QueueHooked.load())
         return;
     void** vt = *reinterpret_cast<void***>(queue);
     void* execute = vt[10]; // ID3D12CommandQueue::ExecuteCommandLists
@@ -548,7 +583,7 @@ void HookD3D12QueueMethods(ID3D12CommandQueue* queue)
             logg::Write("inline hook FAILED: ID3D12CommandQueue::ExecuteCommandLists");
         }
     }
-    g_d3d12QueueHooked = g_origD3D12ExecuteListsFn != nullptr;
+    g_d3d12QueueHooked.store(g_origD3D12ExecuteListsFn != nullptr);
 }
 
 void STDMETHODCALLTYPE ExecuteCommandListsHook(ID3D12CommandQueue* This, UINT NumCommandLists,
@@ -559,31 +594,26 @@ void STDMETHODCALLTYPE ExecuteCommandListsHook(ID3D12CommandQueue* This, UINT Nu
     if (fn)
         fn(This, NumCommandLists, ppCommandLists);
 
-    // Only needed until a DIRECT queue has been identified. Kept out of the
-    // steady-state path: GetDesc on every submit is wasted work, and it is
-    // unsafe during device teardown.
-    bool needQueue = false;
-    {
+    // Lock-free fast path once a DIRECT queue has been captured.
+    if (g_d3d12QueueCaptured.load(std::memory_order_acquire) || !This)
+        return;
+
+    D3D12_COMMAND_QUEUE_DESC desc = {};
+    This->GetDesc(&desc); // returns void, fills desc
+    if (desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
         std::lock_guard<std::mutex> lk(g_mutex);
-        needQueue = g_d3d12.queue == nullptr;
-    }
-    if (needQueue && This) {
-        D3D12_COMMAND_QUEUE_DESC desc = {};
-        This->GetDesc(&desc); // returns void, fills desc
-        if (desc.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-            std::lock_guard<std::mutex> lk(g_mutex);
-            if (!g_d3d12.queue && QueueMatchesCapturedDevice(This))
-                g_d3d12.queue = This; // game's graphics queue
+        if (!g_d3d12.queue && QueueMatchesCapturedDevice(This)) {
+            g_d3d12.queue = This; // game's graphics queue
+            g_d3d12QueueCaptured.store(true, std::memory_order_release);
         }
     }
 }
 
 void EnsureD3D12QueueHooks()
 {
-    static bool busy = false;
-    if (g_d3d12QueueHooked || busy)
+    static std::atomic<bool> busy{ false };
+    if (g_d3d12QueueHooked.load() || busy.exchange(true))
         return;
-    busy = true;
 
     // Use the game's real device (captured from CreateSwapChain's pDevice).
     // The old code created a throw-away WARP device here, inside the
@@ -596,7 +626,7 @@ void EnsureD3D12QueueHooks()
         dev = g_d3d12.device; // borrowed, AddRef'd for the process lifetime
     }
     if (!dev) {
-        busy = false;
+        busy.store(false);
         return; // retried once the swapchain hands us the device
     }
 
@@ -623,13 +653,13 @@ void EnsureD3D12QueueHooks()
     // CreateCommandQueue hook above never saw it. Create one temporary DIRECT
     // queue on the real device to get the ExecuteCommandLists vtable entry
     // hooked; the game's own queue is then captured on its first submit.
-    if (!g_d3d12QueueHooked) {
+    if (!g_d3d12QueueHooked.load()) {
         ID3D12CommandQueue* q = nullptr;
         D3D12_COMMAND_QUEUE_DESC qd = {};
         qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-        g_probeActive = true; // never store this queue in g_d3d12.queue
+        g_probeActive.store(true); // never store this queue in g_d3d12.queue
         HRESULT hr = dev->CreateCommandQueue(&qd, __uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&q));
-        g_probeActive = false;
+        g_probeActive.store(false);
         if (SUCCEEDED(hr) && q) {
             HookD3D12QueueMethods(q);
             q->Release();
@@ -638,7 +668,7 @@ void EnsureD3D12QueueHooks()
         }
     }
 
-    busy = false;
+    busy.store(false);
 }
 
 // ---------------------------------------------------------------------------
@@ -661,6 +691,29 @@ void* ResolveVkFunction(const char* name)
             fn = reinterpret_cast<void*>(GetProcAddress(l, name));
     }
     return fn;
+}
+
+uint32_t PickGraphicsQueueFamily(VkPhysicalDevice physicalDevice, const VkDeviceCreateInfo* pCreateInfo)
+{
+    if (!pCreateInfo || pCreateInfo->queueCreateInfoCount == 0)
+        return UINT32_MAX;
+
+    auto getProps = reinterpret_cast<PFN_vkGetPhysicalDeviceQueueFamilyProperties>(
+        ResolveVkFunction("vkGetPhysicalDeviceQueueFamilyProperties"));
+    if (getProps && physicalDevice != VK_NULL_HANDLE) {
+        uint32_t count = 0;
+        getProps(physicalDevice, &count, nullptr);
+        if (count > 0) {
+            std::vector<VkQueueFamilyProperties> props(count);
+            getProps(physicalDevice, &count, props.data());
+            for (uint32_t i = 0; i < pCreateInfo->queueCreateInfoCount; ++i) {
+                const uint32_t fam = pCreateInfo->pQueueCreateInfos[i].queueFamilyIndex;
+                if (fam < count && (props[fam].queueFlags & VK_QUEUE_GRAPHICS_BIT) != 0)
+                    return fam;
+            }
+        }
+    }
+    return pCreateInfo->pQueueCreateInfos[0].queueFamilyIndex;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL MyVkCreateInstance(const VkInstanceCreateInfo* pCreateInfo,
@@ -708,14 +761,12 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkCreateDevice(VkPhysicalDevice physicalDevice,
         return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = fn(physicalDevice, pCreateInfo, pAllocator, pDevice);
     if (r == VK_SUCCESS && pDevice && *pDevice) {
+        const uint32_t gfxFam = PickGraphicsQueueFamily(physicalDevice, pCreateInfo);
         std::lock_guard<std::mutex> lk(g_mutex);
         if (g_vk.device == VK_NULL_HANDLE) {
             g_vk.physicalDevice = physicalDevice;
             g_vk.device = *pDevice;
-            g_vk.graphicsQueueFamily =
-                pCreateInfo && pCreateInfo->queueCreateInfoCount > 0
-                    ? pCreateInfo->pQueueCreateInfos[0].queueFamilyIndex
-                    : UINT32_MAX;
+            g_vk.graphicsQueueFamily = gfxFam;
         }
     }
     return r;
@@ -821,8 +872,13 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkCreateWin32SurfaceKHR(VkInstance instance,
     if (!fn)
         return VK_ERROR_INITIALIZATION_FAILED;
     VkResult r = fn(instance, pCreateInfo, pAllocator, pSurface);
-    if (r == VK_SUCCESS && pCreateInfo && pCreateInfo->hwnd)
+    if (r == VK_SUCCESS && pCreateInfo && pCreateInfo->hwnd) {
+        {
+            std::lock_guard<std::mutex> lk(g_mutex);
+            g_vk.window = pCreateInfo->hwnd;
+        }
         menu::Init(pCreateInfo->hwnd);
+    }
     return r;
 }
 
@@ -840,16 +896,33 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkCreateSwapchainKHR(VkDevice device, const VkS
     if (!fn)
         return VK_ERROR_INITIALIZATION_FAILED;
 
-    // Add SAMPLED so we can read the presented frame; TRANSFER_SRC as a safety
-    // for future copies. Standard overlay practice.
+    // Add SAMPLED/TRANSFER_SRC only when supported by the surface so we never
+    // break swapchain creation on drivers/surfaces with restricted usage flags.
     VkSwapchainCreateInfoKHR info = *pCreateInfo;
-    info.imageUsage |= VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    VkImageUsageFlags extra = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+    VkPhysicalDevice phys = VK_NULL_HANDLE;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        phys = g_vk.physicalDevice;
+    }
+    auto getCaps = reinterpret_cast<PFN_vkGetPhysicalDeviceSurfaceCapabilitiesKHR>(
+        ResolveVkFunction("vkGetPhysicalDeviceSurfaceCapabilitiesKHR"));
+    if (getCaps && phys != VK_NULL_HANDLE && pCreateInfo->surface != VK_NULL_HANDLE) {
+        VkSurfaceCapabilitiesKHR caps = {};
+        if (getCaps(phys, pCreateInfo->surface, &caps) == VK_SUCCESS)
+            extra &= caps.supportedUsageFlags;
+    }
+    info.imageUsage |= extra;
 
     VkResult r = fn(device, &info, pAllocator, pSwapchain);
+    if (r != VK_SUCCESS && info.imageUsage != pCreateInfo->imageUsage)
+        r = fn(device, pCreateInfo, pAllocator, pSwapchain);
+
     if (r == VK_SUCCESS && pSwapchain && *pSwapchain) {
         std::lock_guard<std::mutex> lk(g_mutex);
         g_vk.swapchain = *pSwapchain;
         g_vk.swapchainFormat = pCreateInfo->imageFormat;
+        g_vk.swapchainColorSpace = pCreateInfo->imageColorSpace;
         g_vk.swapchainExtent = pCreateInfo->imageExtent;
     }
     return r;
@@ -892,14 +965,37 @@ bool TryManualDetour(void* target, void* detour, void** origOut)
     *reinterpret_cast<int32_t*>(tramp + 7) = 0;
     *reinterpret_cast<void**>(tramp + 11) = const_cast<BYTE*>(t + 5);
 
-    DWORD old = 0;
-    VirtualProtect(target, 5, PAGE_EXECUTE_READWRITE, &old);
-    const_cast<BYTE*>(t)[0] = 0xE9;
-    *reinterpret_cast<int32_t*>(const_cast<BYTE*>(t) + 1) = static_cast<int32_t>(rel);
-    VirtualProtect(target, 5, old, &old);
-    FlushInstructionCache(GetCurrentProcess(), target, 5);
+    DWORD trampOld = 0;
+    VirtualProtect(tramp, 32, PAGE_EXECUTE_READ, &trampOld);
+    FlushInstructionCache(GetCurrentProcess(), tramp, 32);
 
+    // Publish origOut before patching target so any thread entering the detour
+    // immediately sees a valid trampoline pointer.
     *origOut = tramp;
+
+    DWORD old = 0;
+    if (!VirtualProtect(target, 8, PAGE_EXECUTE_READWRITE, &old)) {
+        *origOut = nullptr;
+        VirtualFree(tramp, 0, MEM_RELEASE);
+        return false;
+    }
+
+    // Write all 5 bytes of the JMP atomically via a single 8-byte CAS so
+    // concurrent callers never execute a half-written E9 instruction.
+    LONG64 orig8 = 0;
+    memcpy(&orig8, t, 8);
+    BYTE patchBuf[8];
+    memcpy(patchBuf, &orig8, 8);
+    patchBuf[0] = 0xE9;
+    const int32_t rel32 = static_cast<int32_t>(rel);
+    memcpy(patchBuf + 1, &rel32, 4);
+    LONG64 patch8 = 0;
+    memcpy(&patch8, patchBuf, 8);
+    InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(target), patch8, orig8);
+
+    DWORD unused = 0;
+    VirtualProtect(target, 8, old, &unused);
+    FlushInstructionCache(GetCurrentProcess(), target, 8);
     return true;
 }
 
@@ -908,15 +1004,38 @@ bool TryManualDetour(void* target, void* detour, void** origOut)
 
 void HookSwapChainMethods(IDXGISwapChain* sc)
 {
-    if (!sc || g_presentHooked)
+    if (!sc || g_presentHooked.load())
         return;
+
     void** vt = *reinterpret_cast<void***>(sc);
     void* present = vt[8];
-    void* present1 = vt[22]; // IDXGISwapChain1::Present1 (flip-model)
     void* resize = vt[13];
-    void* resize1 = vt[39]; // IDXGISwapChain3::ResizeBuffers1 (UE5 / XeFG)
     if (!present || !resize)
         return;
+
+    // Query higher DXGI interfaces explicitly before reading extended vtable
+    // slots so older DXGI 1.0 swap chains never read past the end of the vtable.
+    void* present1 = nullptr;
+    {
+        IDXGISwapChain1* sc1 = nullptr;
+        if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain1), reinterpret_cast<void**>(&sc1))) && sc1) {
+            void** vt1 = *reinterpret_cast<void***>(sc1);
+            present1 = vt1[22]; // IDXGISwapChain1::Present1
+            sc1->Release();
+        }
+    }
+    void* setColorSpace1 = nullptr;
+    void* resize1 = nullptr;
+    {
+        IDXGISwapChain3* sc3 = nullptr;
+        if (SUCCEEDED(sc->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3))) && sc3) {
+            void** vt3 = *reinterpret_cast<void***>(sc3);
+            setColorSpace1 = vt3[38]; // IDXGISwapChain3::SetColorSpace1
+            resize1 = vt3[39];        // IDXGISwapChain3::ResizeBuffers1
+            sc3->Release();
+        }
+    }
+
     if (TryManualDetour(present, reinterpret_cast<void*>(&PresentHook), &g_origPresentFn)) {
         ++g_hookedCount;
         logg::Write("detour: IDXGISwapChain::Present (manual, no freeze)");
@@ -964,18 +1083,36 @@ void HookSwapChainMethods(IDXGISwapChain* sc)
             logg::Write("inline hook: IDXGISwapChain3::ResizeBuffers1");
         }
     }
-    g_presentHooked = g_origPresentFn != nullptr;
+    if (setColorSpace1 && !g_origSetColorSpace1Fn) {
+        LPVOID tramp = nullptr;
+        if (MH_CreateHook(setColorSpace1, reinterpret_cast<void*>(&SetColorSpace1Hook), &tramp) == MH_OK) {
+            g_origSetColorSpace1Fn = tramp;
+            MH_EnableHook(setColorSpace1);
+            logg::Write("inline hook: IDXGISwapChain3::SetColorSpace1");
+        }
+    }
+    g_presentHooked.store(g_origPresentFn != nullptr);
 }
 
 void HookFactoryMethods(IDXGIFactory* factory)
 {
-    if (!factory || g_factoryHooked)
+    if (!factory || g_factoryHooked.load())
         return;
     void** vt = *reinterpret_cast<void***>(factory);
     void* create = vt[10];
-    void* createHwnd = vt[15];
-    if (!create || !createHwnd)
+    if (!create)
         return;
+
+    void* createHwnd = nullptr;
+    {
+        IDXGIFactory2* f2 = nullptr;
+        if (SUCCEEDED(factory->QueryInterface(__uuidof(IDXGIFactory2), reinterpret_cast<void**>(&f2))) && f2) {
+            void** vt2 = *reinterpret_cast<void***>(f2);
+            createHwnd = vt2[15]; // IDXGIFactory2::CreateSwapChainForHwnd
+            f2->Release();
+        }
+    }
+
     if (TryManualDetour(create, reinterpret_cast<void*>(&FactoryCreateSwapChainHook), &g_origFactoryCreateSC)) {
         logg::Write("detour: IDXGIFactory::CreateSwapChain (manual, no freeze)");
     } else {
@@ -989,21 +1126,24 @@ void HookFactoryMethods(IDXGIFactory* factory)
             logg::Write("inline hook FAILED: IDXGIFactory::CreateSwapChain");
         }
     }
-    if (TryManualDetour(createHwnd, reinterpret_cast<void*>(&FactoryCreateSwapChainForHwndHook),
-                        &g_origFactoryCreateSCHwnd)) {
-        logg::Write("detour: IDXGIFactory::CreateSwapChainForHwnd (manual, no freeze)");
-    } else {
-        logg::Write("manual detour mismatch: IDXGIFactory::CreateSwapChainForHwnd, falling back to MinHook");
-        LPVOID tramp = nullptr;
-        if (MH_CreateHook(createHwnd, reinterpret_cast<void*>(&FactoryCreateSwapChainForHwndHook), &tramp) == MH_OK) {
-            g_origFactoryCreateSCHwnd = tramp;
-            MH_EnableHook(createHwnd);
-            logg::Write("inline hook: IDXGIFactory::CreateSwapChainForHwnd (MinHook)");
+    if (createHwnd) {
+        if (TryManualDetour(createHwnd, reinterpret_cast<void*>(&FactoryCreateSwapChainForHwndHook),
+                            &g_origFactoryCreateSCHwnd)) {
+            logg::Write("detour: IDXGIFactory::CreateSwapChainForHwnd (manual, no freeze)");
         } else {
-            logg::Write("inline hook FAILED: IDXGIFactory::CreateSwapChainForHwnd");
+            logg::Write("manual detour mismatch: IDXGIFactory::CreateSwapChainForHwnd, falling back to MinHook");
+            LPVOID tramp = nullptr;
+            if (MH_CreateHook(createHwnd, reinterpret_cast<void*>(&FactoryCreateSwapChainForHwndHook), &tramp) ==
+                MH_OK) {
+                g_origFactoryCreateSCHwnd = tramp;
+                MH_EnableHook(createHwnd);
+                logg::Write("inline hook: IDXGIFactory::CreateSwapChainForHwnd (MinHook)");
+            } else {
+                logg::Write("inline hook FAILED: IDXGIFactory::CreateSwapChainForHwnd");
+            }
         }
     }
-    g_factoryHooked = g_origFactoryCreateSC != nullptr || g_origFactoryCreateSCHwnd != nullptr;
+    g_factoryHooked.store(g_origFactoryCreateSC != nullptr || g_origFactoryCreateSCHwnd != nullptr);
 }
 
 // ---------------------------------------------------------------------------
@@ -1104,34 +1244,69 @@ typedef VOID(NTAPI* CFX_PLDR_DLL_NOTIFICATION_FUNCTION)(ULONG, CFX_LDR_DLL_NOTIF
 typedef LONG CFX_NTSTATUS; // NTSTATUS may be missing from MinGW's public headers
 
 PVOID g_ldrCookie = nullptr;
+HANDLE g_dllHookEvent = nullptr;
+std::atomic<uint32_t> g_pendingDllMask{ 0 };
+std::atomic<bool> g_dllWorkerStop{ false };
 
+constexpr const wchar_t* kWatchedDlls[4] = { L"d3d11.dll", L"d3d12.dll", L"dxgi.dll", L"vulkan-1.dll" };
+
+bool BaseNameEqualsCI(const CFX_UNICODE_STRING* us, const wchar_t* lit)
+{
+    if (!us || !us->Buffer || !lit)
+        return false;
+    const size_t n = us->Length / sizeof(wchar_t);
+    size_t i = 0;
+    for (; i < n && lit[i]; ++i) {
+        wchar_t a = us->Buffer[i];
+        wchar_t b = lit[i];
+        if (a >= L'A' && a <= L'Z')
+            a = static_cast<wchar_t>(a - L'A' + L'a');
+        if (b >= L'A' && b <= L'Z')
+            b = static_cast<wchar_t>(b - L'A' + L'a');
+        if (a != b)
+            return false;
+    }
+    return i == n && lit[i] == L'\0';
+}
+
+// Runs completely outside the Loader Lock: installs MinHook inline hooks when
+// OnDllNotification signals that a watched graphics DLL was loaded.
+DWORD WINAPI DllHookWorker(void*)
+{
+    while (!g_dllWorkerStop.load()) {
+        if (WaitForSingleObject(g_dllHookEvent, INFINITE) != WAIT_OBJECT_0)
+            break;
+        if (g_dllWorkerStop.load())
+            break;
+        uint32_t mask = g_pendingDllMask.exchange(0);
+        for (uint32_t bit = 0; bit < 4; ++bit) {
+            if ((mask & (1u << bit)) == 0)
+                continue;
+            const wchar_t* dll = kWatchedDlls[bit];
+            logg::Write("target dll loaded: %ls (deferred inline hooking)", dll);
+            std::lock_guard<std::mutex> lk(g_mutex);
+            for (auto& it : g_inlineTargets) {
+                if (_wcsicmp(it.dll, dll) == 0)
+                    InlineHookOne(it, false);
+            }
+        }
+    }
+    return 0;
+}
+
+// Executed by ntdll while holding the OS Loader Lock! Must NEVER acquire
+// user-mode mutexes, perform file I/O, or invoke MinHook's thread-freeze API.
 VOID NTAPI OnDllNotification(ULONG reason, CFX_LDR_DLL_NOTIFICATION_DATA* data, PVOID /*context*/)
 {
-    if (reason != CFX_LDR_DLL_NOTIFICATION_REASON_LOADED || !data)
+    if (reason != CFX_LDR_DLL_NOTIFICATION_REASON_LOADED || !data || !data->Loaded.BaseDllName)
         return;
 
-    // Module name for logging.
-    wchar_t name[96] = {};
-    if (data->Loaded.BaseDllName && data->Loaded.BaseDllName->Buffer) {
-        size_t n = data->Loaded.BaseDllName->Length / sizeof(wchar_t);
-        if (n > 90)
-            n = 90;
-        memcpy(name, data->Loaded.BaseDllName->Buffer, n * sizeof(wchar_t));
-    }
-
-    // Inline-hook a target DLL as soon as it loads (its exports exist now).
-    if (name[0]) {
-        const wchar_t* targets[] = { L"d3d11.dll", L"d3d12.dll", L"dxgi.dll", L"vulkan-1.dll" };
-        for (const wchar_t* t : targets) {
-            if (_wcsicmp(name, t) == 0) {
-                logg::Write("target dll loaded: %ls (inline hooking)", name);
-                std::lock_guard<std::mutex> lk(g_mutex);
-                for (auto& it : g_inlineTargets) {
-                    if (_wcsicmp(it.dll, t) == 0)
-                        InlineHookOne(it, true);
-                }
-                break;
-            }
+    for (uint32_t bit = 0; bit < 4; ++bit) {
+        if (BaseNameEqualsCI(data->Loaded.BaseDllName, kWatchedDlls[bit])) {
+            g_pendingDllMask.fetch_or(1u << bit);
+            if (g_dllHookEvent)
+                SetEvent(g_dllHookEvent);
+            break;
         }
     }
 }
@@ -1153,14 +1328,19 @@ bool Install(bool allowLoadModules)
     }
 
     // Inline hooks on everything already loaded (dxgi always is; the rest get
-    // hooked here only outside DllMain, otherwise from OnDllNotification when
-    // they load).
+    // hooked here only outside DllMain, otherwise from DllHookWorker when
+    // OnDllNotification signals they loaded).
     EnsureInlineHooks(allowLoadModules);
     logg::Write("hooks: inline hook layer installed");
 
-    // Register the loader watch WITHOUT holding g_mutex: a concurrent LoadLibrary
-    // holds the loader lock while its notification callback waits for g_mutex,
-    // which would deadlock against this call needing the loader lock.
+    g_dllHookEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+    if (g_dllHookEvent) {
+        HANDLE worker = CreateThread(nullptr, 0, &DllHookWorker, nullptr, 0, nullptr);
+        if (worker)
+            CloseHandle(worker);
+    }
+
+    // Register the loader watch WITHOUT holding g_mutex.
     HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
     if (ntdll) {
         auto reg = reinterpret_cast<CFX_NTSTATUS(NTAPI*)(ULONG, CFX_PLDR_DLL_NOTIFICATION_FUNCTION, PVOID, PVOID*)>(
@@ -1175,15 +1355,48 @@ bool Install(bool allowLoadModules)
     return true;
 }
 
+void Shutdown()
+{
+    if (g_ldrCookie) {
+        HMODULE ntdll = GetModuleHandleW(L"ntdll.dll");
+        if (ntdll) {
+            auto unreg = reinterpret_cast<CFX_NTSTATUS(NTAPI*)(PVOID)>(
+                GetProcAddress(ntdll, "LdrUnregisterDllNotification"));
+            if (unreg)
+                unreg(g_ldrCookie);
+        }
+        g_ldrCookie = nullptr;
+    }
+    g_dllWorkerStop.store(true);
+    if (g_dllHookEvent)
+        SetEvent(g_dllHookEvent);
+}
+
 long HookedSwapChainCount()
 {
+    return g_hookedCount.load();
+}
+
+void InvalidateDisplayPeakNits()
+{
+    g_cachedPeakNits.store(0.0f);
+}
+
+bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace)
+{
+    if (!swapChain || !outColorSpace)
+        return false;
     std::lock_guard<std::mutex> lk(g_mutex);
-    return g_hookedCount;
+    auto it = g_swapChainColorSpaces.find(swapChain);
+    if (it == g_swapChainColorSpaces.end())
+        return false;
+    *outColorSpace = it->second;
+    return true;
 }
 
 float QueryDisplayPeakNits(IDXGISwapChain* sc)
 {
-    static float cached = 0.0f;
+    const float cached = g_cachedPeakNits.load();
     if (cached > 0.0f)
         return cached;
 
@@ -1207,7 +1420,7 @@ float QueryDisplayPeakNits(IDXGISwapChain* sc)
 
     if (peak <= 0.0f)
         peak = 1000.0f;
-    cached = peak;
+    g_cachedPeakNits.store(peak);
     logg::Write("HDR display peak: %.0f nits (tone mapping target)", peak);
     return peak;
 }
