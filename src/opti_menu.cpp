@@ -206,12 +206,17 @@ struct Preset {
     float sharpen, vignette, grain;
 };
 
+// Gentle looks. Contrast is already halved in the CB builder, so these UI
+// values land around 1.0-1.15 in the shader instead of crushing the image.
 const Preset kPresets[] = {
-    { Key::PresetWarm, 0.15f, 0.18f, 0.00f, 0.00f, 1.05f, 1.10f, 1.00f, 0.30f, 0.40f, 0.00f },
-    { Key::PresetCool, 0.00f, -0.18f, -0.05f, 0.00f, 1.08f, 1.15f, 1.00f, 0.20f, 0.30f, 0.00f },
-    { Key::PresetCinematic, 0.00f, 0.05f, 0.00f, -0.02f, 1.18f, 0.85f, 1.02f, 0.40f, 0.70f, 0.08f },
-    { Key::PresetVintage, -0.05f, 0.12f, 0.00f, -0.05f, 1.10f, 0.75f, 1.05f, 0.10f, 0.80f, 0.15f },
-    { Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.00f, 1.00f, 0.50f, 0.50f, 0.10f },
+    // Default: exactly neutral; picking it removes the previous look.
+    { Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
+    // Cinematic: a bit more light/contrast and a soft vignette.
+    { Key::PresetWarm, 0.20f, 0.05f, 0.00f, 0.00f, 1.30f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
+    // Natural: a little more vivid and crisp, neutral white balance.
+    { Key::PresetCool, 0.00f, 0.02f, 0.00f, 0.00f, 1.06f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
+    // Realistic: slightly desaturated and clean.
+    { Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.03f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
 };
 
 void ApplyPreset(const Preset& p)
@@ -300,17 +305,24 @@ void Slider(const char* label, float* value, float minValue, float maxValue, con
 
 void HelpMarker(const char* text)
 {
-    // Single "?" keeps the row compact next to the R reset button.
+    // Single "?" keeps the row compact next to the reset button.
     TextDisabled("?");
     Tooltip(text);
+}
+
+// Localized label for every per-control reset button. "##key" keeps the widget
+// ID unique without showing the key.
+const char* ResetLabel()
+{
+    return i18n::Tr3("Reset", "重置", "リセット");
 }
 
 void ResetFloatButton(const char* key, float* value, float defaultValue)
 {
     if (!g_api || !g_api->Button)
         return;
-    char label[80];
-    std::snprintf(label, sizeof(label), "R##%s", key);
+    char label[96];
+    std::snprintf(label, sizeof(label), "%s##%s", ResetLabel(), key);
     if (g_api->Button(label)) {
         *value = defaultValue;
         settings::SetFloat(key, defaultValue);
@@ -338,8 +350,8 @@ void CheckboxRow(const char* label, bool* value, const char* key, bool defaultVa
     if (g_api->SameLine)
         g_api->SameLine();
     if (g_api->Button) {
-        char reset[80];
-        std::snprintf(reset, sizeof(reset), "R##%s", key);
+        char reset[96];
+        std::snprintf(reset, sizeof(reset), "%s##%s", ResetLabel(), key);
         if (g_api->Button(reset)) {
             *value = defaultValue;
             settings::SetBool(key, defaultValue);
@@ -363,8 +375,8 @@ void ColorRow(const char* label, float* rgba, const char* keyR, const char* keyG
     if (g_api->SameLine)
         g_api->SameLine();
     if (g_api->Button) {
-        char reset[80];
-        std::snprintf(reset, sizeof(reset), "R##%s", keyR);
+        char reset[96];
+        std::snprintf(reset, sizeof(reset), "%s##%s", ResetLabel(), keyR);
         if (g_api->Button(reset)) {
             rgba[0] = defR;
             rgba[1] = defG;
@@ -399,7 +411,7 @@ void DrawColorSection()
     if (g_api->SameLine)
         g_api->SameLine();
     if (g_api->Button) {
-        if (g_api->Button("R##VibranceMode")) {
+        if (g_api->Button(i18n::Tr3("Reset##VibranceMode", "重置##VibranceMode", "リセット##VibranceMode"))) {
             g_settings.vibranceMode = false;
             settings::SetBool("VibranceMode", false);
         }
@@ -425,7 +437,9 @@ void DrawColorSection()
                    "以中灰为中心的对比度。已做平滑，小幅滑动不会过度。",
                    "中間グレー中心のコントラスト。小さな操作で強くなりすぎないよう平滑化済み。"));
     SliderRow(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation", 1.0f,
-              Help("Color intensity. 0 = grayscale, 1 = neutral.", "颜色强度。0 = 灰度，1 = 中性。", "彩度。0 = グレースケール、1 = ニュートラル。"));
+              Help("Color intensity. Eased so small moves stay subtle; 0 = grayscale, 1 = neutral.",
+                   "颜色强度。已做平滑，小幅滑动更柔和；0 = 灰度，1 = 中性。",
+                   "彩度。滑らかに補正済みで小さな操作は控えめ。0 = グレースケール、1 = ニュートラル。"));
     SliderRow(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma", 1.0f,
               Help("Midtone gamma. 1 = neutral.", "中间调伽马。1 = 中性。", "中間調ガンマ。1 = ニュートラル。"));
 }
@@ -487,7 +501,7 @@ void DrawAdvancedColorSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    if (g_api->Button && g_api->Button("R##ToneCurve")) {
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reset##ToneCurve", "重置##ToneCurve", "リセット##ToneCurve"))) {
         g_settings.toneCurve = 0;
         settings::SetInt("ToneCurve", 0);
     }
@@ -514,7 +528,7 @@ void DrawSharpenSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    if (g_api->Button && g_api->Button("R##CasEnable")) {
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reset##CasEnable", "重置##CasEnable", "リセット##CasEnable"))) {
         g_settings.casEnabled = false;
         settings::SetBool("CasEnable", false);
     }
@@ -524,10 +538,10 @@ void DrawSharpenSection()
                          "CAS（对比度自适应锐化）比非锐化掩膜更干净；CAS 强度已略微提高。",
                          "CAS（コントラスト適応シャープニング）はアンシャープマスクより自然。CAS 強度を少し上げました。"));
 
-    SliderRow(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f", "SharpenAmount", 0.0f,
-              Help("Sharpening strength. 0 = off; 1.0 is already strong.",
-                   "锐化强度。0 = 关闭；1.0 已经比较强。",
-                   "シャープ強度。0 = オフ、1.0 で十分強いです。"));
+    SliderRow(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount", 0.0f,
+              Help("Sharpening strength. 0 = off; 1.0 is standard CAS; 5.0 is extreme.",
+                   "锐化强度。0 = 关闭；1.0 是标准 CAS；5.0 非常强。",
+                   "シャープ強度。0 = オフ、1.0 が標準 CAS、5.0 で非常に強くなります。"));
     SliderRow(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius", 1.0f,
               Help("Sharpening sample radius. Larger = wider halos.",
                    "锐化采样半径。越大光晕越宽。",
@@ -699,7 +713,7 @@ void DrawLutSection()
         edited = g_api->InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
     if (g_api->SameLine)
         g_api->SameLine();
-    if (g_api->Button && g_api->Button("R##LutPath")) {
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reset##LutPath", "重置##LutPath", "リセット##LutPath"))) {
         g_settings.lutPath[0] = '\0';
         ReloadLut();
     }
@@ -744,7 +758,7 @@ void DrawHdrSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    if (g_api->Button && g_api->Button("R##HdrMode")) {
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reset##HdrMode", "重置##HdrMode", "リセット##HdrMode"))) {
         g_settings.hdrMode = 0;
         settings::SetInt("HdrMode", 0);
         settings::SetBool("AutoHdr", false);
@@ -828,7 +842,7 @@ void DrawLanguageSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    if (g_api->Button && g_api->Button("R##Language")) {
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reset##Language", "重置##Language", "リセット##Language"))) {
         g_settings.language = 0;
         settings::SetInt("Language", 0);
         i18n::SetLanguage(i18n::Lang::Auto);
@@ -928,13 +942,12 @@ void DrawTab(void*)
         Section(i18n::Tr(Key::PresetSection));
         static int presetSelection = 0;
         const char* presets[] = {
-            i18n::Tr(Key::PresetPick),      i18n::Tr(Key::PresetWarm),    i18n::Tr(Key::PresetCool),
-            i18n::Tr(Key::PresetCinematic), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
+            i18n::Tr(Key::PresetPick),      i18n::Tr(Key::PresetWarm),
+            i18n::Tr(Key::PresetCool),      i18n::Tr(Key::PresetCinematic),
         };
-        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, 6, nullptr)) {
-            if (presetSelection >= 1 && presetSelection <= 5)
-                ApplyPreset(kPresets[presetSelection - 1]);
-            presetSelection = 0;
+        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, 4, nullptr)) {
+            if (presetSelection >= 0 && presetSelection <= 3)
+                ApplyPreset(kPresets[presetSelection]);
         }
         if (g_api->SameLine)
             g_api->SameLine();

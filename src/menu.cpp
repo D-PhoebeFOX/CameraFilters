@@ -60,12 +60,17 @@ struct Preset {
     float sharpen, vignette, grain;
 };
 
+// Gentle looks. Contrast is already halved in the CB builder, so these UI
+// values land around 1.0-1.15 in the shader instead of crushing the image.
 const Preset kPresets[] = {
-    { i18n::Key::PresetWarm, 0.15f, 0.18f, 0.00f, 0.00f, 1.05f, 1.10f, 1.00f, 0.30f, 0.40f, 0.00f },
-    { i18n::Key::PresetCool, 0.00f, -0.18f, -0.05f, 0.00f, 1.08f, 1.15f, 1.00f, 0.20f, 0.30f, 0.00f },
-    { i18n::Key::PresetCinematic, 0.00f, 0.05f, 0.00f, -0.02f, 1.18f, 0.85f, 1.02f, 0.40f, 0.70f, 0.08f },
-    { i18n::Key::PresetVintage, -0.05f, 0.12f, 0.00f, -0.05f, 1.10f, 0.75f, 1.05f, 0.10f, 0.80f, 0.15f },
-    { i18n::Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.00f, 1.00f, 0.50f, 0.50f, 0.10f },
+    // Default: exactly neutral; picking it removes the previous look.
+    { i18n::Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
+    // Cinematic: a bit more light/contrast and a soft vignette.
+    { i18n::Key::PresetWarm, 0.20f, 0.05f, 0.00f, 0.00f, 1.30f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
+    // Natural: a little more vivid and crisp, neutral white balance.
+    { i18n::Key::PresetCool, 0.00f, 0.02f, 0.00f, 0.00f, 1.06f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
+    // Realistic: slightly desaturated and clean.
+    { i18n::Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.03f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
 };
 
 void ApplyPreset(const Preset& p)
@@ -247,13 +252,12 @@ void DrawMenu()
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         static int presetSel = 0;
         const char* presetNames[] = {
-            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
-            i18n::Tr(Key::PresetCinematic), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
+            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),
+            i18n::Tr(Key::PresetCool), i18n::Tr(Key::PresetCinematic),
         };
-        if (ImGui::Combo("##preset", &presetSel, presetNames, 6)) {
-            if (presetSel >= 1 && presetSel <= 5)
-                ApplyPreset(kPresets[presetSel - 1]);
-            presetSel = 0;
+        if (ImGui::Combo("##preset", &presetSel, presetNames, 4)) {
+            if (presetSel >= 0 && presetSel <= 3)
+                ApplyPreset(kPresets[presetSel]);
         }
         ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
     }
@@ -271,7 +275,7 @@ void DrawMenu()
 
     // Sharpen ----------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::SharpenSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f", "SharpenAmount");
+        Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
         Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius");
         ImGui::TextDisabled("%s", i18n::Tr(Key::SharpenTooltip));
     }
@@ -798,7 +802,7 @@ void LoadSettingsFromIni()
     g_settings.contrast = clamp(g_settings.contrast, 0.5f, 1.5f);
     g_settings.saturation = clamp(g_settings.saturation, 0.0f, 2.0f);
     g_settings.gamma = clamp(g_settings.gamma, 0.5f, 2.0f);
-    g_settings.sharpenAmount = clamp(g_settings.sharpenAmount, 0.0f, 1.5f);
+    g_settings.sharpenAmount = clamp(g_settings.sharpenAmount, 0.0f, 5.0f);
     g_settings.sharpenRadius = clamp(g_settings.sharpenRadius, 1.0f, 3.0f);
     g_settings.vignetteStrength = clamp(g_settings.vignetteStrength, 0.0f, 1.0f);
     g_settings.vignetteRadius = clamp(g_settings.vignetteRadius, 0.2f, 1.5f);

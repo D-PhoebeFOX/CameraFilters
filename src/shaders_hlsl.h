@@ -120,6 +120,20 @@ inline float TuneLggGamma(float v)
 {
     return 1.0f + (v - 1.0f) * 0.4f; // 0.2..3.0 -> 0.68..1.8
 }
+// Saturation was the last 1:1 slider and still felt too strong a few units
+// away from 1. Ease both sides while keeping the useful endpoints: 0 stays
+// grayscale, 1 stays neutral, 2 maps to 1.5 (instead of 2.0).
+inline float TuneSaturation(float v)
+{
+    if (v <= 0.0f)
+        return 0.0f;
+    if (v <= 1.0f) {
+        float t = v;
+        return t * t * (3.0f - 2.0f * t); // smoothstep 0 -> 0, 1 -> 1
+    }
+    float t = (v > 2.0f ? 2.0f : v) - 1.0f; // 0..1
+    return 1.0f + t * t * (3.0f - 2.0f * t) * 0.5f; // 1 -> 1, 2 -> 1.5
+}
 
 struct CBFormatFlags {
     bool isPq = false;

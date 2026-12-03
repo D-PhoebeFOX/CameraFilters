@@ -60,6 +60,20 @@
 - Tests: `pixels_hud` (thin red line stays red while the background is graded)
   and `pixels_gamut` (BT.709 red conversion) added; **18/18 pass**.
 
+### Presets, CAS and smoothing
+
+- **Presets rebuilt**: Default / Cinematic / Natural / Realistic. Default is
+  exactly neutral, so it is the initial state and clears the previous look.
+  - Cinematic: a little more light/contrast plus a soft vignette.
+  - Natural: a little more vivid and crisp.
+  - Realistic: slightly desaturated and clean.
+  - All strengths are reduced; contrast lands around 1.0–1.15 in the shader.
+- **CAS / sharpen range is now 0–5** (was 0–1.5). 1.0 is standard CAS, 5.0 is
+  extreme.
+- **Saturation is eased** (`0..2` UI -> `0..1.5` shader) with 0 and 1 preserved,
+  so small moves near neutral stay subtle but 0 is still grayscale.
+- **Reset buttons are localized**: `Reset` / `重置` / `リセット`.
+
 - Limitations: local analysis only; no histogram/global scene analysis; no
   HDR10+ dynamic metadata; UI/HUD exclusion is screen-space heuristic (no
   HUD-less buffer). See `docs/AUTOHDR.md`.

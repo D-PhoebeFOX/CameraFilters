@@ -795,7 +795,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.tint = s.tint;
     cb.brightness = TuneBrightness(s.brightness);
     cb.contrast = TuneContrast(s.contrast);
-    cb.saturation = s.saturation;
+    cb.saturation = TuneSaturation(s.saturation);
     cb.gamma = s.gamma;
     cb.sharpenAmount = s.sharpenAmount;
     cb.sharpenRadius = s.sharpenRadius;
