@@ -815,8 +815,10 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!swapChain)
         return;
 
-    const hooks::D3D12Capture* cap = hooks::D3D12();
-    ID3D12CommandQueue* queue = cap ? cap->queue : nullptr;
+    // Each swap chain may present on its own queue (OptiScaler FG creates a
+    // secondary swap chain with a dedicated DIRECT queue). Submit there, not on
+    // the primary queue, or the device is removed on the first FG frame.
+    ID3D12CommandQueue* queue = hooks::D3D12QueueForSwapChain(swapChain);
     if (!queue) {
         static bool logged = false;
         if (!logged) {

@@ -36,6 +36,12 @@ struct D3D12Capture {
 };
 const D3D12Capture* D3D12();
 
+// Queue associated with a specific swap chain. Frame generation creates a
+// secondary swap chain with its own DIRECT queue; submitting on the primary
+// queue for that swap chain hangs the device (WuWa 0x887A002B). Returns the
+// captured queue for `swapChain`, falling back to the global game queue.
+ID3D12CommandQueue* D3D12QueueForSwapChain(IDXGISwapChain* swapChain);
+
 // Vulkan context captured from vkCreateDevice / vkGetDeviceQueue /
 // vkCreateWin32SurfaceKHR / vkCreateSwapchainKHR.
 struct VulkanCapture {

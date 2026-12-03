@@ -59,7 +59,7 @@ depth buffer, history buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v1.1.1 `CameraFilters.asi` is **1,917,420 bytes** (~1.83 MiB). It statically
+The v1.1.2 `CameraFilters.asi` is **1,919,934 bytes** (~1.83 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
@@ -75,7 +75,7 @@ extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 | `vs.vert.spv` | 1,296 |
 | **Total** | **71,168** |
 
-## v1.1.1 optimizations
+## v1.1.1 optimizations (carried into v1.1.2)
 
 1. **DoF grades once, not 24 times.** The old shader called the full color
    grade on every one of the 24 taps, then averaged. The new shader averages the
@@ -94,7 +94,16 @@ extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
    lists, descriptor heaps, CBs and textures; only the resize path recreates
    targets.
 
-## Test matrix (2026-12-03, v1.1.1)
+## v1.1.2 frame-generation compatibility
+
+OptiScaler FG presents the final frame on a secondary swap chain with its own
+DIRECT queue. v1.1.2 captures the queue per swap chain and submits each filter
+renderer on the queue that belongs to its swap chain. The filter follows the
+active output swap chain, so the FG output is filtered once (not twice) and the
+FG queue is never used for the game swap chain. This eliminates the
+`DXGI_ERROR_DEVICE_REMOVED` / `0x887A002B` seen in Wuthering Waves with XeFG on.
+
+## Test matrix (2026-12-03, v1.1.2)
 
 `tools\run_tests.bat` builds the hosts and runs all ten checks:
 

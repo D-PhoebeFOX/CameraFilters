@@ -1,5 +1,28 @@
 # Changelog
 
+## v1.1.2 — 2026-12-03
+
+Frame-generation compatibility fix found while installing into Wuthering Waves.
+
+### Frame generation
+- OptiScaler FG creates a **secondary swap chain with its own DIRECT queue**.
+  v1.1.1 captured the latest queue globally, so the filter submitted on the FG
+  queue and the device was removed (`DXGI_ERROR_DEVICE_REMOVED` /
+  `0x887A002B`) on the first filtered FG frame.
+- Queues are now tracked **per swap chain** (`D3D12QueueForSwapChain`). The
+  renderer submits on the queue that belongs to the swap chain it is filtering.
+- The first D3D12 device/queue capture is no longer overwritten by FG/helper
+  swap chains.
+- The filter follows the **active output swap chain**: it filters the primary
+  until a secondary (FG) output starts presenting, then switches to that output
+  instead of filtering both (which would apply the grade twice).
+- Wuthering Waves now runs with CameraFilters + XeFG enabled, reaches
+  `D3D12 filter stable after 300 frames`, and no longer removes the device.
+
+### Notes
+- If a game's login/UI is drawn on a separate non-FG swap chain, that layer may
+  not be filtered; the 3D output is.
+
 ## v1.1.1 — 2026-12-03
 
 Performance and stability pass on top of the multilingual v1.1.0 release.

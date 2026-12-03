@@ -1,10 +1,31 @@
-## CameraFilters v1.1.1
+## CameraFilters v1.1.2
 
 ReShade-style camera filters for OptiScaler. A **Camera Filters** tab is added to
 OptiScaler's in-game menu (Insert → PLUGINS → Camera Filters).
 
-This is the performance/stability pass on top of the multilingual **v1.1.0**.
-The Chinese/Japanese UI is included.
+This release fixes **frame-generation compatibility**, found while installing
+into **Wuthering Waves**, **Arknights Endfield** and **Neverness To Everness**.
+
+### Frame-generation fix
+
+OptiScaler's frame generation creates a **secondary swap chain with its own
+DIRECT command queue**. v1.1.1 captured the latest queue globally, so the filter
+submitted on the FG queue and the device was removed
+(`DXGI_ERROR_DEVICE_REMOVED` / `0x887A002B`) on the first filtered FG frame.
+
+v1.1.2 changes this:
+
+- Queues are tracked **per swap chain** (`D3D12QueueForSwapChain`).
+- Each renderer submits on the queue that belongs to the swap chain it filters.
+- The first D3D12 device/queue capture is never overwritten by FG/helper swap
+  chains.
+- The filter follows the **active output swap chain**: primary until a secondary
+  (FG) output starts presenting, then that output. Filtering both would apply the
+  grade twice.
+- Wuthering Waves now runs with CameraFilters + XeFG enabled, reaches
+  `D3D12 filter stable after 300 frames`, and no longer removes the device.
+- Neverness To Everness was re-verified: tab registered, D3D12 pipeline ready,
+  300 stable frames, no crash.
 
 ### At a glance
 
@@ -15,26 +36,8 @@ The Chinese/Japanese UI is included.
 | Presets | 5 |
 | UI languages | English / 简体中文 / 日本語 |
 | Shader passes | 2 full-res + 3 half-res (bloom only) |
-| Distribution | one ASI, 1,917,420 bytes (~1.83 MiB), no extra DLLs |
+| Distribution | one ASI, 1,919,934 bytes (~1.83 MiB), no extra DLLs |
 | Offline tests | 10/10 PASS |
-
-### What changed in v1.1.1
-
-- **DoF: 24 tap-grades → 1 grade per pixel.** The 24 golden-angle taps are
-  averaged in raw space and sent through the shared `GradeRaw()` once, removing
-  23 full color-grade evaluations per pixel when DoF is active.
-- **Bloom brightpass no longer double-grades `rt1`.** It now only decodes →
-  thresholds → re-encodes. Vulkan `bright.frag` SPIR-V shrank from 14,928 to
-  10,160 bytes (−31.9%).
-- **Release builds use `NDEBUG`**, so an ImGui assertion cannot abort a game
-  session in the shipped ASI.
-- **`Auto` language resolves before font selection**, so a Japanese Windows gets
-  Yu Gothic/Meiryo; the standalone overlay now loads CJK for `Auto` too.
-- **Standalone CJK font is a replacement rather than `MergeMode`**, avoiding the
-  ImGui implicit-reference-size assertion.
-- New `pixels_dof` regression test; **10/10 offline checks pass**.
-- New `CREDITS.md`, `docs/ARCHITECTURE.md`, `docs/PERFORMANCE.md`,
-  `tools/run_tests.bat` and GitHub Actions CI.
 
 ### Install
 
@@ -67,8 +70,8 @@ Until the restart the tab falls back to English instead of drawing empty boxes.
 - Deband, Clarity, multi-scale bloom, DoF, vignette, film grain, 3D LUT.
 - Presets: Warm, Cool, Cinematic, Vintage, Black & White.
 - D3D11, D3D12 and Vulkan.
-- dlssnr / MFGUnlocker / XeFG / FSR FG safe: D3D12 captures the exact swap-chain
-  queue and verifies it shares the swap chain's device.
+- dlssnr / MFGUnlocker / XeFG / FSR FG safe: per-swap-chain queue capture and
+  device validation.
 - `ResizeBuffers1`, flip-model per-buffer descriptors, frame-generation dedup,
   crash guard.
 
@@ -86,8 +89,8 @@ Vulkan-Headers. See `CREDITS.md` and `THIRD_PARTY_NOTICES.md`.
 ### SHA-256
 
 ```
-CameraFilters.asi               CB4B24BA0854BB06862101E9C9733999B27899ECE166D0FF9E6F5C8E82B9E022
-CameraFilters-v1.1.1-win64.zip  7F08F93B26596409721BF893D3F8FA89E1182CA192F805CD93173218C7928566
+CameraFilters.asi               E0993236E7B3FF26E28A31CCC6F53184DB417B562F74D9001720543C355F7039
+CameraFilters-v1.1.2-win64.zip  DDD769BDF34EA384E85BF7389A95D4020134AFC5C1E1CFA3572C9CB062EB6576
 ```
 
 See `README.md` for build, tests and troubleshooting.

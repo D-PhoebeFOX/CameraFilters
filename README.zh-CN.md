@@ -95,6 +95,10 @@ HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
 - 翻转模型多后缓冲用 `GetCurrentBackBufferIndex()`；
 - `ResizeBuffers` / `ResizeBuffers1` 都挂钩；
 - **Filter once per frame**：1 ms 内同一后缓冲重复 Present 时跳过；
+- **帧生成兼容**：OptiScaler FG 会创建带独立 DIRECT 队列的二级交换链。v1.1.2
+  按交换链记录队列，只过滤当前输出交换链，避免把滤镜提交到 FG 队列
+  （修复鸣潮 `0x887A002B` 设备移除）；FG 开启时最终 FG 输出会被过滤，独立的
+  登录/UI 交换链可能不在过滤范围内；
 - **崩溃保护**：首次绘制前 `FilterGuard=1`，稳定 300 帧后清除；上次崩溃则下次启动先关滤镜；
 - OptiScaler 路径只用标签页，不会启用 F12 菜单。
 

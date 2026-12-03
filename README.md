@@ -131,6 +131,11 @@ full HDR remaster.
 - `ResizeBuffers` and `ResizeBuffers1` (UE5) are both hooked.
 - A 1 ms same-back-buffer guard (**Filter once per frame**) prevents frame
   generation from paying the filter cost twice.
+- **Frame generation:** OptiScaler FG creates a secondary swap chain with its
+  own DIRECT queue. v1.1.2 tracks the queue per swap chain and filters the
+  active output swap chain, so it never submits on the FG queue (fixes the
+  Wuthering Waves `0x887A002B` device removal). If FG is active, the final FG
+  output is filtered; a separate login/UI swap chain may not be.
 - **Crash guard:** `FilterGuard=1` is armed before the first filtered frame and
   cleared after 300 stable frames. If a previous session died while filtering, the
   next launch starts with filters off so the game always boots.
@@ -244,7 +249,7 @@ Log: `<game>\CameraFilters.log`.
 Normal OptiScaler session:
 
 ```
-CameraFilters 1.1.1 loaded (init source: InitializeASI)
+CameraFilters 1.1.2 loaded (init source: InitializeASI)
 opti_menu: registered tab in the OptiScaler menu (API v3, ...)
 D3D12 command queue captured (..., same device)
 D3D12 pipeline ready (fmt=24 2560x1440, 4 command slots)

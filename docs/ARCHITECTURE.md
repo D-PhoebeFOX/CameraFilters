@@ -60,6 +60,13 @@ game Present / QueuePresent
   the captured queue. It never reuses another plugin's queue.
 - Resources are normalized back to the expected state at the end of the frame,
   so the next `Present` starts from a known layout.
+- Queues are tracked **per swap chain**. OptiScaler's frame generation creates
+  a secondary swap chain with its own DIRECT queue; the renderer submits on the
+  queue that belongs to the swap chain it filters, never mixing the FG queue and
+  the game queue (which removes the device).
+- The filter follows the **active output swap chain**: primary until a secondary
+  (FG) output starts presenting, then that output. Filtering both would apply the
+  grade twice.
 
 ### Vulkan
 - Hooks `vkQueuePresentKHR` and rebuilds the swap chain on
