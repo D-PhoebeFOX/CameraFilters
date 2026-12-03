@@ -60,9 +60,9 @@ The plugin only sees the final swap-chain image (UI already composited), and
 OptiScaler's plugin API does not expose a HUD-less buffer. `HudProtectEnable`
 therefore builds a **screen-space, temporal-free** mask with two cues:
 
-1. **Thin high-contrast detail on a flatter surround** — text, numbers, icons,
-   crosshair. A long step edge (horizon) is rejected because the centre is not
-   the local extreme.
+1. **Short high-contrast detail surrounded by a flatter ring** — text, numbers,
+   small icons. The outer ring rejects long edges (horizon, in-world lines,
+   long HUD bars), which the edge band handles instead.
 2. **Soft screen-edge band** (`HudMargin`, default **0.05**) — health bars,
    minimap, corner HUD. The band is applied only to the **spatial** effects
    (sharpen/CAS, clarity, bloom, grain, vignette, DoF), because applying it to
@@ -70,6 +70,11 @@ therefore builds a **screen-space, temporal-free** mask with two cues:
    grade and LUT skip **detected text/icons** only. Set `HudGradeEdges=1` if you
    want the edge band to skip the grade too (protects big flat HUD panels, but a
    soft ungraded frame can appear).
+
+Both the thin mask and the edge band are **feathered**: the mask fades over
+roughly 4–6 px around a glyph instead of cutting at its edge, and the band ramps
+over its whole margin, so protected and graded pixels blend instead of showing a
+hard seam.
 
 Protected pixels skip grading, gamut compression, LUT, sharpen/CAS, clarity,
 bloom, grain, vignette and DoF (and AutoHDR gain). Because there is no temporal

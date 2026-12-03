@@ -220,19 +220,77 @@ const Preset kPresets[] = {
     { Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.02f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
 };
 
+// Preset changes crossfade over ~220 ms instead of snapping, so switching a
+// look does not tear the picture. The INI is written with the final target
+// immediately; only the live g_settings values are animated.
+constexpr int kLookFields = 10;
+float g_lookFrom[kLookFields] = {};
+float g_lookTo[kLookFields] = {};
+bool g_lookActive = false;
+ULONGLONG g_lookStart = 0;
+
+void ReadPresetFields(const Preset& p, float* v)
+{
+    v[0] = p.exposure;
+    v[1] = p.temperature;
+    v[2] = p.tint;
+    v[3] = p.brightness;
+    v[4] = p.contrast;
+    v[5] = p.saturation;
+    v[6] = p.gamma;
+    v[7] = p.sharpen;
+    v[8] = p.vignette;
+    v[9] = p.grain;
+}
+
+void ReadCurrentLook(float* v)
+{
+    v[0] = g_settings.exposure;
+    v[1] = g_settings.temperature;
+    v[2] = g_settings.tint;
+    v[3] = g_settings.brightness;
+    v[4] = g_settings.contrast;
+    v[5] = g_settings.saturation;
+    v[6] = g_settings.gamma;
+    v[7] = g_settings.sharpenAmount;
+    v[8] = g_settings.vignetteStrength;
+    v[9] = g_settings.grainAmount;
+}
+
+void WriteLiveLook(const float* v)
+{
+    g_settings.exposure = v[0];
+    g_settings.temperature = v[1];
+    g_settings.tint = v[2];
+    g_settings.brightness = v[3];
+    g_settings.contrast = v[4];
+    g_settings.saturation = v[5];
+    g_settings.gamma = v[6];
+    g_settings.sharpenAmount = v[7];
+    g_settings.vignetteStrength = v[8];
+    g_settings.grainAmount = v[9];
+}
+
+void TickLookTransition()
+{
+    if (!g_lookActive)
+        return;
+    const float durationMs = 220.0f;
+    float t = static_cast<float>(GetTickCount64() - g_lookStart) / durationMs;
+    if (t >= 1.0f) {
+        t = 1.0f;
+        g_lookActive = false;
+    }
+    const float e = t * t * (3.0f - 2.0f * t); // smoothstep ease
+    float v[kLookFields];
+    for (int i = 0; i < kLookFields; ++i)
+        v[i] = g_lookFrom[i] + (g_lookTo[i] - g_lookFrom[i]) * e;
+    WriteLiveLook(v);
+}
+
 void ApplyPreset(const Preset& p)
 {
-    g_settings.exposure = p.exposure;
-    g_settings.temperature = p.temperature;
-    g_settings.tint = p.tint;
-    g_settings.brightness = p.brightness;
-    g_settings.contrast = p.contrast;
-    g_settings.saturation = p.saturation;
-    g_settings.gamma = p.gamma;
-    g_settings.sharpenAmount = p.sharpen;
-    g_settings.vignetteStrength = p.vignette;
-    g_settings.grainAmount = p.grain;
-
+    // Persist the final target now (the sliders will settle on it).
     settings::SetFloat("Exposure", p.exposure);
     settings::SetFloat("Temperature", p.temperature);
     settings::SetFloat("Tint", p.tint);
@@ -243,6 +301,12 @@ void ApplyPreset(const Preset& p)
     settings::SetFloat("SharpenAmount", p.sharpen);
     settings::SetFloat("VignetteStrength", p.vignette);
     settings::SetFloat("GrainAmount", p.grain);
+
+    // Animate the live values from whatever is on screen to the target.
+    ReadCurrentLook(g_lookFrom);
+    ReadPresetFields(p, g_lookTo);
+    g_lookStart = GetTickCount64();
+    g_lookActive = true;
 }
 
 // ---------------------------------------------------------------------------
@@ -623,9 +687,9 @@ void DrawHudSection()
 
     CheckboxRow(i18n::Tr3("Protect HUD / UI", "保护 HUD / 界面", "HUD / UI を保護"),
                 &g_settings.hudProtectEnabled, "HudProtectEnable", true,
-                i18n::Tr3("Keeps text, icons and the edge HUD out of grading, sharpening, bloom, grain, vignette and DoF. Screen-space and temporal-free, so it cannot ghost or flicker.",
-                          "让文字、图标和边缘 HUD 不参与调色、锐化、泛光、颗粒、暗角和景深。纯屏幕空间、无时域信息，不会拖影或闪烁。",
-                          "文字・アイコン・端の HUD を調色・シャープ・ブルーム・グレイン・ビネット・DoF から除外します。スクリーンスペースのみで、残像やちらつきは出ません。"));
+                i18n::Tr3("Keeps text, icons and the edge HUD out of grading, sharpening, bloom, grain, vignette and DoF. Screen-space, temporal-free and feathered over 4-6 px, so it cannot ghost, flicker or leave a hard seam.",
+                          "让文字、图标和边缘 HUD 不参与调色、锐化、泛光、颗粒、暗角和景深。纯屏幕空间、无时域信息，带 4–6 像素柔和过渡，不会拖影、闪烁或出现硬边。",
+                          "文字・アイコン・端の HUD を調色・シャープ・ブルーム・グレイン・ビネット・DoF から除外します。スクリーンスペースのみで 4～6 px の柔らかいフェード付き。残像・ちらつき・硬い継ぎ目は出ません。"));
 
     if (g_settings.hudProtectEnabled) {
         SliderRow(i18n::Tr3("HUD strength", "HUD 保护强度", "HUD 保護の強さ"),
@@ -932,6 +996,9 @@ void DrawTab(void*)
     // only use CJK glyphs when OptiScaler loaded the configured TTF.
     i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
     i18n::SetCjkAvailable(g_optiFontReadyAtLaunch);
+
+    // Advance the preset crossfade before the sliders read g_settings.
+    TickLookTransition();
 
     try {
         Section(i18n::Tr(Key::Title));

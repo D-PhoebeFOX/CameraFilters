@@ -364,12 +364,11 @@ float SampleLuma(float2 uv)
 }
 
 // Screen-space, temporal-free estimate of "this pixel is HUD/UI". Two cues:
-//  * thin high-contrast detail on a wider, flatter surround (text, icons,
-//    crosshair, numbers),
+//  * short high-contrast detail surrounded by a flatter ring (text, numbers,
+//    small icons),
 //  * an optional soft screen-edge band (health bars, minimap, corner HUD).
-// Avoiding false positives matters more than catching every HUD pixel: a false
-// positive only makes a small scene area skip the grade, a false negative just
-// looks like the old behaviour.
+// The outer ring rejects long edges (horizon, in-world lines), and the widened
+// inner taps give the mask a soft 4-6 px feather instead of a hard cut.
 float HudThin(float2 uv)
 {
     if ((flags & FLAG_HUD_PROTECT) == 0)
@@ -379,6 +378,7 @@ float HudThin(float2 uv)
     float c0 = SampleLuma(uv);
     float mn = c0, mx = c0;
     float v;
+    // Inner detail: axis + diagonal at 2 px, plus axis at 5 px.
     v = SampleLuma(uv + float2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
@@ -387,33 +387,41 @@ float HudThin(float2 uv)
     v = SampleLuma(uv + float2(-1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2(-1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2(-5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 0.0,  5.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 0.0, -5.0) * t); mn = min(mn, v); mx = max(mx, v);
 
-    float sumOut = 0.0;
-    sumOut += SampleLuma(uv + float2( 6.0,  0.0) * t);
-    sumOut += SampleLuma(uv + float2(-6.0,  0.0) * t);
-    sumOut += SampleLuma(uv + float2( 0.0,  6.0) * t);
-    sumOut += SampleLuma(uv + float2( 0.0, -6.0) * t);
-    sumOut += SampleLuma(uv + float2( 4.243,  4.243) * t);
-    sumOut += SampleLuma(uv + float2(-4.243,  4.243) * t);
-    sumOut += SampleLuma(uv + float2( 4.243, -4.243) * t);
-    sumOut += SampleLuma(uv + float2(-4.243, -4.243) * t);
-    float outerAvg = sumOut * 0.125;
+    // Outer ring at 12 px: a flat ring means a short glyph, a high-contrast ring
+    // means a long edge, which the edge band handles instead.
+    float o0 = SampleLuma(uv + float2( 12.0,  0.0) * t);
+    float o1 = SampleLuma(uv + float2(-12.0,  0.0) * t);
+    float o2 = SampleLuma(uv + float2( 0.0,  12.0) * t);
+    float o3 = SampleLuma(uv + float2( 0.0, -12.0) * t);
+    float o4 = SampleLuma(uv + float2( 8.485,  8.485) * t);
+    float o5 = SampleLuma(uv + float2(-8.485,  8.485) * t);
+    float o6 = SampleLuma(uv + float2( 8.485, -8.485) * t);
+    float o7 = SampleLuma(uv + float2(-8.485, -8.485) * t);
+    float outerAvg = (o0 + o1 + o2 + o3 + o4 + o5 + o6 + o7) * 0.125;
+    float outerMax = max(max(max(o0, o1), max(o2, o3)), max(max(o4, o5), max(o6, o7)));
+    float outerMin = min(min(min(o0, o1), min(o2, o3)), min(min(o4, o5), min(o6, o7)));
+    float outerRange = outerMax - outerMin;
+
     float range = mx - mn;
-    // 1 when the centre is the local extreme (thin stroke), ~0.5 on a plain
-    // step edge (horizon), so long edges are not treated as text.
-    float ext = max(c0 - mn, mx - c0) / max(range, 1e-4);
-    return smoothstep(0.06, 0.22, abs(c0 - outerAvg)) *
-           smoothstep(0.10, 0.28, range) *
-           smoothstep(0.72, 0.94, ext);
+    // Wider smoothsteps keep partial values on the feather instead of snapping.
+    return smoothstep(0.03, 0.22, abs(c0 - outerAvg)) *
+           smoothstep(0.05, 0.30, range) *
+           (1.0 - smoothstep(0.12, 0.45, outerRange));
 }
 
-// Soft screen-edge band (health bars, minimap, corner HUD).
+// Soft screen-edge band (health bars, minimap, corner HUD). The ramp runs over
+// the whole margin so it fades into the picture instead of ending in a line.
 float HudEdgeBand(float2 uv)
 {
     if ((flags & FLAG_HUD_PROTECT) == 0 || hudMargin <= 0.001)
         return 0.0;
     float2 e = abs(uv - 0.5);
-    return smoothstep(0.5 - hudMargin, 0.5 - hudMargin * 0.5, max(e.x, e.y));
+    return smoothstep(0.5 - hudMargin, 0.5, max(e.x, e.y));
 }
 
 // Text/icons only, for the colour grade and LUT: a wide edge band here would

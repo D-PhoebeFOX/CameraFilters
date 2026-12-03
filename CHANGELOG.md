@@ -55,6 +55,12 @@
   - The edge band protects the spatial effects by default (no ungraded border);
     `HudGradeEdges=1` makes it skip the colour grade too for big flat HUD
     panels, at the cost of a soft ungraded frame.
+  - **Feathered transitions**: the thin mask now uses ±2/±5 px inner taps and a
+    12 px outer ring that rejects long edges, so it fades over 4–6 px around a
+    glyph instead of cutting at its edge. The edge band ramps over its whole
+    margin. This removes the hard HUD/scene seam.
+- **Preset crossfade**: applying a preset eases the live values over ~220 ms
+  instead of snapping (INI is written with the final target immediately).
   - Conservative by design; true HUD-less exclusion is not exposed by the
     OptiScaler plugin API. See `docs/AUTOHDR.md`.
 - Tests: `pixels_hud` (thin red line stays red while the background is graded)

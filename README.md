@@ -55,7 +55,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | LUT | 3D `.cube` files (ReShade-compatible) |
 | HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
 | Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
-| UI / HUD | Screen-space, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
+| UI / HUD | Screen-space, feathered, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
 | Presets | Default, Cinematic, Natural, Realistic (gentle strengths) |
 | UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |

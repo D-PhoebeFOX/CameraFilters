@@ -47,7 +47,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | LUT | 3D `.cube` |
 | HDR | HDR 模式 Auto / HDR10 PQ / AutoHDR / SDR；PQ 解码→线性调色→软肩 tone map→编码；scRGB；可选 sRGB 输入 |
 | 色域 | 保色相/保亮度的超色域压缩；SDR-in-HDR 做 BT.709 → BT.2020 |
-| UI / HUD | 纯屏幕空间、无时域的遮罩，让文字、图标和边缘 HUD 不参与调色与空间效果 |
+| UI / HUD | 纯屏幕空间、柔和过渡、无时域的遮罩，让文字、图标和边缘 HUD 不参与调色与空间效果 |
 | 预设 | 默认 / 电影 / 自然 / 写实（强度已调低） |
 | 界面语言 | 英文 / 简体中文 / 日本語（自动跟随 Windows；CJK 需要 `OptiScaler.ini` 字体） |
 | 安全 | 有界安装等待、重复副本检测、崩溃保护、FG 去重 |
