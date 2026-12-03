@@ -1,5 +1,6 @@
 // CameraFilters - shared HLSL sources (D3D11 and D3D12 use the same code,
 // compiled as vs_4_0/ps_4_0 for D3D11 and vs_5_0/ps_5_0 for D3D12).
+#include <cmath>
 #include <string>
 
 #include "filter.h"
@@ -38,7 +39,7 @@ cbuffer CBFilters : register(b10)
     float sharpenRadius;
     float vignetteStrength;
     float vignetteRadius;
-    float4 vignetteColor;
+    float4 vignetteColor; // .a = precomputed exp2(TuneExposure(exposure))
     float grainAmount;
     float lutSize;
     float2 texelSize;
@@ -57,10 +58,10 @@ cbuffer CBFilters : register(b10)
     float hdrLocalRadius;
     float autoHdrStrength;
     float autoHdrTarget;
-    float hdrPad2;
+    float tempGainR;
     float lggLiftR; float lggLiftG; float lggLiftB; float gamutMap;
-    float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
-    float lggGainR; float lggGainG; float lggGainB; float lggPad2;
+    float lggGammaR; float lggGammaG; float lggGammaB; float tintGainG;
+    float lggGainR; float lggGainG; float lggGainB; float tempGainB;
     float levelBlack; float levelWhite; float levelMid; float curveStrength;
     float toneCurve; float clarityStrength; float clarityRadius; float debandThreshold;
     float debandRadius; float multiScaleBloom; float hudProtect; float hudMargin;
@@ -193,8 +194,9 @@ float3 ApplyToneCurve(float3 c)
 // temperature/tint, multiplicative brightness).
 float3 ApplyColorGradingLinear(float3 c)
 {
-    c *= exp2(exposure);
-    c *= float3(exp2(temperature * 0.15), exp2(tint * 0.10), exp2(-temperature * 0.15));
+    // Gains are precomputed on the CPU (FillCB), so no exp2 per pixel here.
+    c *= vignetteColor.a;
+    c *= float3(tempGainR, tintGainG, tempGainB);
     c *= (1.0 + brightness);
     c = (c - 0.5) * contrast + 0.5;
     if (flags & FLAG_VIBRANCE)
@@ -240,7 +242,7 @@ float3 ToneMapDisplayLinear(float3 L, float knee)
 
 float3 ApplyColorGrading(float3 c)
 {
-    c *= exp2(exposure);
+    c *= vignetteColor.a;
     c.r += temperature * 0.08;
     c.b -= temperature * 0.08;
     c.g += tint * 0.08;
@@ -865,6 +867,11 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.vcR = s.vignetteColor[0];
     cb.vcG = s.vignetteColor[1];
     cb.vcB = s.vignetteColor[2];
+    // White-balance/exposure gains: 4 exp2 calls saved per pixel.
+    cb.exposureGain = exp2f(TuneExposure(s.exposure));
+    cb.tempGainR = exp2f(s.temperature * 0.15f);
+    cb.tintGainG = exp2f(s.tint * 0.10f);
+    cb.tempGainB = exp2f(-s.temperature * 0.15f);
     cb.grainAmount = s.grainAmount;
     cb.lutSize = static_cast<float>(lutSize > 0 ? lutSize : 1);
     cb.tsX = width > 0 ? 1.0f / static_cast<float>(width) : 0.0f;
@@ -886,7 +893,6 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.hdrLocalRadius = s.hdrLocalRadius;
     cb.autoHdrStrength = s.autoHdrStrength;
     cb.autoHdrTarget = s.autoHdrTarget;
-    cb.hdrPad2 = 0.0f;
     cb.gamutMap = s.gamutMap;
     cb.lggLiftR = s.lggLift[0];
     cb.lggLiftG = s.lggLift[1];
@@ -897,7 +903,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.lggGainR = s.lggGain[0];
     cb.lggGainG = s.lggGain[1];
     cb.lggGainB = s.lggGain[2];
-    cb.lggPad1 = cb.lggPad2 = 0.0f;
+
     cb.levelBlack = s.levelBlack;
     cb.levelWhite = s.levelWhite;
     cb.levelMid = s.levelMid;

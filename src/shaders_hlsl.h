@@ -63,7 +63,7 @@ struct CB {
     float vcR;
     float vcG;
     float vcB;
-    float vcPad;
+    float exposureGain; // precomputed exp2(TuneExposure(exposure))
     float grainAmount;
     float lutSize;
     float tsX;
@@ -85,12 +85,14 @@ struct CB {
     float hdrLocalRadius;
     float autoHdrStrength;
     float autoHdrTarget;
-    float hdrPad2;
+    // Precomputed white-balance gains (linear path): R/B from temperature,
+    // G from tint. Saves 4 exp2 calls per pixel.
+    float tempGainR;
     // Advanced color: lift/gamma/gain (RGB), levels, tone curve, clarity,
     // deband and multi-scale bloom.
     float lggLiftR, lggLiftG, lggLiftB, gamutMap;
-    float lggGammaR, lggGammaG, lggGammaB, lggPad1;
-    float lggGainR, lggGainG, lggGainB, lggPad2;
+    float lggGammaR, lggGammaG, lggGammaB, tintGainG;
+    float lggGainR, lggGainG, lggGainB, tempGainB;
     float levelBlack, levelWhite, levelMid, curveStrength;
     float toneCurve, clarityStrength, clarityRadius, debandThreshold;
     float debandRadius, multiScaleBloom, hudProtect, hudMargin;

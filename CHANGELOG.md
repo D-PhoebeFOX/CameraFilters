@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — post-2.0.1
+
+- **OptiScaler tab missing with dxgi/winmm injection**: `OptiPluginInit` is now
+  loader-lock safe. It schedules the hook worker and registers the tab before
+  any INI I/O or wait, so OptiScaler's SEH no longer discards the pending tab
+  (`Crashed in OptiPluginInit, its tabs are removed`). Verified in-game with the
+  `winmm` proxy (Neverness To Everness) and `dxgi` (Wuthering Waves).
+- **Tab name localized** (`Camera Filters` / 相机滤镜 / カメラフィルター), and the
+  host module path is logged (`opti_menu: host module: ...`).
+- **`StandaloneMenu=1` fallback**: keeps the F12 overlay available even when the
+  OptiScaler tab registered, for OptiScaler builds/menus that do not render
+  plugin tabs.
+- **Precomputed white-balance gains**: exposure/temperature/tint `exp2` values
+  are computed once in `FillCB` (reusing the vignette alpha + three pad slots),
+  removing 4 `exp2` calls per pixel from the grade pass. Neverness To Everness
+  (D3D12 HDR10, merged path, Saturation 1.1 / Contrast 1.3 / Sharpen 0.2):
+  ~184.5 FPS with HUD protection, ~185.3 without (was ~181.6 before the gains).
+
 ## v2.0.1 — 2026-12-04
 
 Performance update: the grade and tone map are merged into one full-resolution

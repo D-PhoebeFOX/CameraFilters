@@ -34,10 +34,10 @@ layout(binding = 0, std140) uniform CBFilters
     float hdrLocalRadius;
     float autoHdrStrength;
     float autoHdrTarget;
-    float hdrPad2;
+    float tempGainR;
     float lggLiftR; float lggLiftG; float lggLiftB; float gamutMap;
-    float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
-    float lggGainR; float lggGainG; float lggGainB; float lggPad2;
+    float lggGammaR; float lggGammaG; float lggGammaB; float tintGainG;
+    float lggGainR; float lggGainG; float lggGainB; float tempGainB;
     float levelBlack; float levelWhite; float levelMid; float curveStrength;
     float toneCurve; float clarityStrength; float clarityRadius; float debandThreshold;
     float debandRadius; float multiScaleBloom; float hudProtect; float hudMargin;
@@ -169,8 +169,9 @@ vec3 ApplyToneCurve(vec3 c)
 
 vec3 ApplyColorGradingLinear(vec3 c)
 {
-    c *= exp2(ubo.exposure);
-    c *= vec3(exp2(ubo.temperature * 0.15), exp2(ubo.tint * 0.10), exp2(-ubo.temperature * 0.15));
+    // Gains are precomputed on the CPU (FillCB), so no exp2 per pixel here.
+    c *= ubo.vignetteColor.a;
+    c *= vec3(ubo.tempGainR, ubo.tintGainG, ubo.tempGainB);
     c *= (1.0 + ubo.brightness);
     c = (c - 0.5) * ubo.contrast + 0.5;
     if ((ubo.flags & FLAG_VIBRANCE) != 0)
@@ -212,7 +213,7 @@ vec3 ToneMapDisplayLinear(vec3 L, float knee)
 
 vec3 ApplyColorGrading(vec3 c)
 {
-    c *= exp2(ubo.exposure);
+    c *= ubo.vignetteColor.a;
     c.r += ubo.temperature * 0.08;
     c.b -= ubo.temperature * 0.08;
     c.g += ubo.tint * 0.08;
