@@ -1,17 +1,26 @@
 # Changelog
 
-## Unreleased — AutoHDR (local build, not published)
+## Unreleased — HDR modes + AutoHDR (local build, not published)
 
-- Optional **AutoHDR** for HDR10 (PQ) / scRGB swap chains, default **off**.
-- 4-tap local luminance estimate (min radius 24 px), 0.18 paper-white target.
-- Gain clamped to `[1.0, 1.6]`: lifts dark/mid content, never darkens bright HDR.
-- Slightly earlier tone-map shoulder at higher strength.
-- New `AutoHdr` / `AutoHdrStrength` INI keys and UI controls in both menus.
-- New `pixels_autohdr` (100-nit identity) and `pixels_autohdr-dark`
-  (20-nit lift) tests; 12/12 offline tests pass.
-- Verified in Neverness To Everness and Wuthering Waves (XeFG) with AutoHDR on:
-  300 stable frames, no device removal.
-- First-version limitations: no histogram/global analysis, no SDR→HDR, no
+- New **HDR mode** selector at the top of the HDR section:
+  **Auto / HDR10 PQ / AutoHDR / SDR**.
+- **Auto** stays format-native: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.
+- **AutoHDR** is now an explicit mode (`HdrMode=2`), not a checkbox.
+- **SDR** mode treats the frame as sRGB SDR and re-encodes into an HDR10/scRGB
+  container; normal SDR on UNORM.
+- AutoHDR quality pass:
+  - 9-tap local luminance average (was 4-tap), min radius 24 px.
+  - `AutoHdrTarget` (0.10..0.30, default 0.18).
+  - Highlight guard and pure-black guard.
+  - Gain still clamped to `[1.0, 1.6]`, never darkens bright HDR.
+- Fixed a double-decode bug in SDR-in-HDR: the final pass outputs PQ/scRGB, the
+  composite now decodes rt1 natively instead of treating it as SDR again.
+- New tests: `pixels_hdr-mode1`, `pixels_hdr-sdr`, plus existing
+  `pixels_autohdr` / `pixels_autohdr-dark`. **14/14 offline tests pass.**
+- Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
+  `D3D12 filter stable after 300 frames`, no device removal.
+- Wuthering Waves: AutoHDR + XeFG stable (earlier first-version run).
+- Limitations: local analysis only; no histogram/global scene analysis, no
   gamut mapping, no UI/HUD separation. See `docs/AUTOHDR.md`.
 
 ## v1.1.3 — 2026-12-03

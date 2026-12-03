@@ -56,7 +56,7 @@ cbuffer CBFilters : register(b10)
     float hdrLocal;
     float hdrLocalRadius;
     float autoHdrStrength;
-    float hdrPad1;
+    float autoHdrTarget;
     float hdrPad2;
     float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
     float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
@@ -83,6 +83,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_SRGB      16384
 #define FLAG_SCRGB     32768
 #define FLAG_AUTOHDR   65536
+#define FLAG_SDR_IN_HDR 131072
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -205,6 +206,9 @@ float3 ApplyColorGradingLinear(float3 c)
 
 float3 DecodeToWorkLinear(float3 c)
 {
+    // This is used for rt1 / bloom, which are always encoded as the native
+    // container format. SDR-in-HDR decoding happens only in GradeRaw(), where
+    // the final pass reads the original source frame.
     if (flags & FLAG_PQ)
         return ToDisplayLinear(c);
     if (flags & FLAG_SCRGB)
@@ -332,10 +336,13 @@ float3 GradeRaw(float3 raw)
     const bool pq = (flags & FLAG_PQ) != 0;
     const bool srgb = (flags & FLAG_SRGB) != 0;
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
+    const bool sdrInHdr = (flags & FLAG_SDR_IN_HDR) != 0;
     const bool linearSpace = pq || srgb || scrgb;
 
     float3 c = raw;
-    if (pq)
+    if (sdrInHdr)
+        c = SRGBToLinear(raw);
+    else if (pq)
         c = ToDisplayLinear(raw);
     else if (srgb)
         c = SRGBToLinear(raw);
@@ -351,7 +358,9 @@ float3 GradeRaw(float3 raw)
     if (toneCurve > 0.5)
         c = ApplyToneCurve(c);
 
-    if (pq)
+    if (sdrInHdr)
+        c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
+    else if (pq)
         c = FromDisplayLinear(c);
     else if (srgb)
         c = LinearToSRGB(max(c, 0.0));
@@ -515,28 +524,37 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         float avg = 0.0;
         if (autoHdr || hdrLocal > 0.001)
         {
-            // AutoHDR uses a wider local average so it adapts to the local
-            // scene instead of the single pixel. Pure Local tone map keeps its
-            // own radius.
+            // AutoHDR uses a wider 9-tap local average so it adapts to the
+            // local scene instead of a single pixel. Pure Local tone map keeps
+            // its own radius.
             float radius = autoHdr ? max(hdrLocalRadius, 24.0) : hdrLocalRadius;
             float2 o = texelSize * max(radius, 1.0);
-            float l0 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb),
-                           float3(0.2126, 0.7152, 0.0722));
-            float l1 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb),
-                           float3(0.2126, 0.7152, 0.0722));
-            float l2 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb),
-                           float3(0.2126, 0.7152, 0.0722));
-            float l3 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb),
-                           float3(0.2126, 0.7152, 0.0722));
-            avg = (l0 + l1 + l2 + l3) * 0.25;
+            const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+            float sum = dot(c, lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, -o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(-o.x, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(-o.x, -o.y), 0.0).rgb), lumaW);
+            avg = sum / 9.0;
         }
 
         if (autoHdr)
         {
             float strength = saturate(autoHdrStrength);
-            // Lift dark/mid content toward a 0.18 paper-white-relative key.
+            float target = clamp(autoHdrTarget, 0.10, 0.30);
+            // Lift dark/mid content toward the paper-white-relative target.
             // Never darken already-bright HDR: gain is clamped to >= 1.
-            float gain = clamp(0.18 / max(avg, 1e-4), 1.0, 1.6);
+            float gain = clamp(target / max(avg, 1e-4), 1.0, 1.6);
+            // Protect highlights and pure black: lift falls off for bright
+            // pixels, and an all-black local patch stays black.
+            float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
+            float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
+            float blackGuard = smoothstep(0.0, 0.01, avg);
+            gain = 1.0 + (gain - 1.0) * highlightGuard * blackGuard;
             c *= lerp(1.0, gain, strength);
             // Slightly earlier shoulder so the added brightness stays in range.
             knee = lerp(knee, peakRel * 0.75, strength * 0.25);
@@ -591,14 +609,30 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
         cb.flags |= FLAG_LUT;
     if (s.bloomEnabled && s.bloomIntensity > 0.001f)
         cb.flags |= FLAG_BLOOM;
-    if (fmtFlags.isPq)
-        cb.flags |= FLAG_HDR | FLAG_PQ;
-    else if (fmtFlags.isScRgb)
-        cb.flags |= FLAG_HDR | FLAG_SCRGB;
-    else if (fmtFlags.isSrgbUnorm && s.srgbInput)
-        cb.flags |= FLAG_SRGB;
-    if ((fmtFlags.isPq || fmtFlags.isScRgb) && s.autoHdrEnabled && s.autoHdrStrength > 0.001f)
-        cb.flags |= FLAG_AUTOHDR;
+    const int hdrMode = (s.hdrMode >= 0 && s.hdrMode <= 3) ? s.hdrMode : 0;
+    const bool isPq = fmtFlags.isPq;
+    const bool isScRgb = fmtFlags.isScRgb;
+    if (hdrMode == 3) {
+        // SDR mode: treat the frame as sRGB SDR. On an HDR10/scRGB container,
+        // decode sRGB and re-encode into that container.
+        if (isPq)
+            cb.flags |= FLAG_HDR | FLAG_PQ | FLAG_SDR_IN_HDR;
+        else if (isScRgb)
+            cb.flags |= FLAG_HDR | FLAG_SCRGB | FLAG_SDR_IN_HDR;
+        else if (fmtFlags.isSrgbUnorm && s.srgbInput)
+            cb.flags |= FLAG_SRGB;
+    } else {
+        // Auto / HDR10 PQ / AutoHDR all use the native HDR format when
+        // available; AutoHDR additionally enables the local adaptive path.
+        if (isPq)
+            cb.flags |= FLAG_HDR | FLAG_PQ;
+        else if (isScRgb)
+            cb.flags |= FLAG_HDR | FLAG_SCRGB;
+        else if (fmtFlags.isSrgbUnorm && s.srgbInput)
+            cb.flags |= FLAG_SRGB;
+        if (hdrMode == 2 && (isPq || isScRgb) && s.autoHdrStrength > 0.001f)
+            cb.flags |= FLAG_AUTOHDR;
+    }
     if (s.casEnabled && s.sharpenAmount > 0.001f)
         cb.flags |= FLAG_CAS;
     if (s.debandEnabled)
@@ -642,8 +676,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.hdrBlack = s.hdrBlack;
     cb.hdrLocal = s.hdrLocal;
     cb.hdrLocalRadius = s.hdrLocalRadius;
-    cb.autoHdrStrength = s.autoHdrEnabled ? s.autoHdrStrength : 0.0f;
-    cb.hdrPad1 = cb.hdrPad2 = 0.0f;
+    cb.autoHdrStrength = s.autoHdrStrength;
+    cb.autoHdrTarget = s.autoHdrTarget;
+    cb.hdrPad2 = 0.0f;
     cb.lggLiftR = s.lggLift[0];
     cb.lggLiftG = s.lggLift[1];
     cb.lggLiftB = s.lggLift[2];

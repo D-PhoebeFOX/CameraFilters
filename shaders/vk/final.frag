@@ -12,10 +12,13 @@ vec3 GradeRaw(vec3 rawCol)
     bool pq = (ubo.flags & FLAG_PQ) != 0;
     bool srgb = (ubo.flags & FLAG_SRGB) != 0;
     bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;
+    bool sdrInHdr = (ubo.flags & FLAG_SDR_IN_HDR) != 0;
     bool linearSpace = pq || srgb || scrgb;
 
     vec3 c = rawCol;
-    if (pq)
+    if (sdrInHdr)
+        c = SRGBToLinear(rawCol);
+    else if (pq)
         c = ToDisplayLinear(rawCol);
     else if (srgb)
         c = SRGBToLinear(rawCol);
@@ -31,7 +34,9 @@ vec3 GradeRaw(vec3 rawCol)
     if (ubo.toneCurve > 0.5)
         c = ApplyToneCurve(c);
 
-    if (pq)
+    if (sdrInHdr)
+        c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
+    else if (pq)
         c = FromDisplayLinear(c);
     else if (srgb)
         c = LinearToSRGB(max(c, vec3(0.0)));

@@ -34,6 +34,7 @@ enum {
     FLAG_SRGB = 16384,
     FLAG_SCRGB = 32768,
     FLAG_AUTOHDR = 65536,
+    FLAG_SDR_IN_HDR = 131072,
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.
@@ -78,7 +79,7 @@ struct CB {
     float hdrLocal;
     float hdrLocalRadius;
     float autoHdrStrength;
-    float hdrPad1;
+    float autoHdrTarget;
     float hdrPad2;
     // Advanced color: lift/gamma/gain (RGB), levels, tone curve, clarity,
     // deband and multi-scale bloom.

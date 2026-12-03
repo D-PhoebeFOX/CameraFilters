@@ -33,7 +33,7 @@ layout(binding = 0, std140) uniform CBFilters
     float hdrLocal;
     float hdrLocalRadius;
     float autoHdrStrength;
-    float hdrPad1;
+    float autoHdrTarget;
     float hdrPad2;
     float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
     float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
@@ -64,6 +64,7 @@ layout(binding = 3) uniform sampler2D tBloom;
 #define FLAG_SRGB      16384
 #define FLAG_SCRGB     32768
 #define FLAG_AUTOHDR   65536
+#define FLAG_SDR_IN_HDR 131072
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 vec3 PQToLinear(vec3 p)
@@ -182,6 +183,8 @@ vec3 ApplyColorGradingLinear(vec3 c)
 
 vec3 DecodeToWorkLinear(vec3 c)
 {
+    // Used for rt1 / bloom, which are always encoded as the native container
+    // format. SDR-in-HDR decoding happens only in GradeRaw().
     if ((ubo.flags & FLAG_PQ) != 0)
         return ToDisplayLinear(c);
     if ((ubo.flags & FLAG_SCRGB) != 0)

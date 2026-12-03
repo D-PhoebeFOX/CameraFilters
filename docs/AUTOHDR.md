@@ -1,56 +1,78 @@
-# AutoHDR (first local version)
+# HDR modes and AutoHDR (local build)
 
-AutoHDR is an **optional** HDR10/scRGB enhancement. It is **off by default** and
-does not change the existing HDR behavior until enabled.
+This branch adds a single **HDR mode** selector at the top of the HDR section.
+It is **local/unpublished**; the released v1.1.3 does not contain it.
 
-## What it does
+## Modes
 
-- Decodes the HDR10 (PQ) or scRGB frame to paper-white-relative linear.
-- Estimates a local scene luminance from a 4-tap cross with a **minimum radius
-  of 24 px**.
-- Targets a 0.18 paper-white-relative key:
-  - dark/mid content gets a gain up to **1.6×**;
-  - already-bright HDR is never darkened (gain is clamped to `>= 1`);
-  - the user strength blends the gain from 1.0 to the computed value.
-- Moves the tone-map shoulder slightly earlier so the added brightness stays in
-  range.
-- Re-encodes PQ / scRGB as usual.
+| Mode | INI | What it does |
+| --- | --- | --- |
+| **Auto (recommended)** | `HdrMode=0` | Format-native: HDR10 PQ on PQ, scRGB on float, SDR on UNORM |
+| **HDR10 PQ** | `HdrMode=1` | Native HDR pipeline; PQ on HDR10, scRGB on float; SDR fallback on UNORM |
+| **AutoHDR** | `HdrMode=2` | Native HDR + local luminance-adaptive expansion |
+| **SDR** | `HdrMode=3` | Treat the frame as sRGB SDR; on HDR10/scRGB re-encode into the HDR container |
+
+`Auto` never enables AutoHDR by itself. AutoHDR is an explicit creative mode.
+
+The legacy `AutoHdr=1` key is still read as `HdrMode=2`; the new key wins when
+present.
+
+## AutoHDR first-version algorithm
+
+- Decode the source to paper-white-relative linear.
+- 9-tap local average (center + 8 neighbours) with a minimum radius of **24 px**.
+- Target a paper-white-relative key, default **0.18** (`AutoHdrTarget=0.10..0.30`).
+- Gain is clamped to `[1.0, 1.6]`:
+  - dark/mid content is lifted;
+  - already-bright HDR is never darkened.
+- Highlight guard: lift falls off by up to 50% between 0.6 and 1.2 luma.
+- Black guard: an all-black local patch stays black.
+- Strength blends the gain from 1.0 to the computed value.
+- The tone-map shoulder moves slightly earlier at higher strength.
+
+## SDR mode
+
+`HdrMode=3` is for **SDR content presented in an HDR10/scRGB container**:
+
+- Decode the frame as sRGB, not PQ/scRGB.
+- Grade in linear.
+- Re-encode to the container's PQ/scRGB.
+
+For a native HDR game this will look wrong; use Auto / HDR10 PQ / AutoHDR instead.
+On a real UNORM SDR swap chain, SDR mode is the normal native SDR path.
 
 ## Settings
 
 ```ini
 [CameraFilters]
-AutoHdr=0          ; 0 = off, 1 = on
+HdrMode=0
 AutoHdrStrength=0.5
+AutoHdrTarget=0.18
 ```
-
-Only active on HDR10 (PQ) / scRGB swap chains. SDR swap chains ignore the flag.
 
 ## UI
 
-`Insert → PLUGINS → Camera Filters → HDR (PQ) → AutoHDR (HDR10/scRGB)`.
+`Insert → PLUGINS → Camera Filters → HDR (PQ) → HDR mode`.
 
-The standalone F12 menu exposes the same controls.
-
-## First-version limitations
-
-- No histogram or global scene analysis; the estimate is local (4 taps).
-- No SDR-to-HDR inverse tone mapping.
-- No gamut mapping, dynamic metadata, or HDR10+.
-- No UI/HUD separation; the whole final frame is analyzed.
-- It can lift local shadows and reduce contrast in very dark scenes; keep the
-  strength moderate (0.3–0.6) for normal play.
+The standalone F12 menu has the same combo.
 
 ## Verification
 
-- `pixels_autohdr`: 100-nit HDR input stays at the same PQ value (gain 1.0).
-- `pixels_autohdr-dark`: 20-nit HDR input is lifted to ~0.38 PQ (expected
-  ~0.380) at strength 0.5.
-- In-game: Neverness To Everness and Wuthering Waves (XeFG) both reach
-  `D3D12 filter stable after 300 frames` with AutoHDR on, no device removal.
+- `pixels_hdr`: Auto mode, 100-nit PQ input stays at 0.5092.
+- `pixels_hdr-mode1`: forced HDR10 PQ stays at 0.5092.
+- `pixels_hdr-sdr`: sRGB SDR in an HDR10 container -> ~0.4307 PQ.
+- `pixels_autohdr`: 100-nit input stays at 0.5092 (gain 1).
+- `pixels_autohdr-dark`: 20-nit input -> ~0.380 PQ at strength 0.5.
+- **14/14 offline tests pass**.
+- Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
+  `D3D12 filter stable after 300 frames`, no device removal.
+- Wuthering Waves: AutoHDR + XeFG stable (from the earlier first-version run).
 
-## Later 2.0 direction
+## Known limitations / next steps
 
-A full AutoHDR mode can add a low-resolution luminance histogram, automatic
-exposure, SDR→HDR inverse tone mapping, gamut mapping, UI/HUD exclusion and
-per-game HDR profiles.
+- Local 9-tap analysis, not a histogram or global scene analysis.
+- No automatic choice of AutoHDR (Auto stays format-native).
+- No gamut mapping, HDR10+ / dynamic metadata, or UI/HUD separation.
+- SDR mode assumes sRGB-encoded SDR content; it cannot detect it automatically.
+- 2.0 direction: low-res luminance histogram, auto exposure, SDR→HDR inverse
+  tone mapping, gamut mapping, UI exclusion and per-game HDR profiles.

@@ -323,6 +323,21 @@ void DrawMenu()
 
     // HDR10 (PQ) tone mapping -------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr3("HDR (PQ)", "HDR (PQ)", "HDR (PQ)"), ImGuiTreeNodeFlags_DefaultOpen)) {
+        const char* hdrModes[] = {
+            i18n::Tr3("Auto (recommended)", "自动（推荐）", "自動（推奨）"),
+            i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ"),
+            i18n::Tr3("AutoHDR", "自动 HDR", "オート HDR"),
+            i18n::Tr3("SDR", "SDR", "SDR"),
+        };
+        int hdrMode = g_settings.hdrMode;
+        if (hdrMode < 0 || hdrMode > 3)
+            hdrMode = 0;
+        if (ImGui::Combo(i18n::Tr3("HDR mode", "HDR 模式", "HDR モード"), &hdrMode, hdrModes, 4)) {
+            g_settings.hdrMode = hdrMode;
+            settings::SetInt("HdrMode", hdrMode);
+            settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
+        }
+
         Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
                &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
         Slider(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"),
@@ -334,21 +349,27 @@ void DrawMenu()
         Slider(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"),
                &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f", "HdrLocalRadius");
 
-        bool autoHdr = g_settings.autoHdrEnabled;
-        if (ImGui::Checkbox(i18n::Tr3("AutoHDR (HDR10/scRGB)", "自动 HDR (HDR10/scRGB)", "オート HDR (HDR10/scRGB)"), &autoHdr)) {
-            g_settings.autoHdrEnabled = autoHdr;
-            settings::SetBool("AutoHdr", autoHdr);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::Tr3("Local luminance-adaptive HDR expansion. First version: no histogram; gain is clamped so bright HDR is not darkened.",
-                                              "局部亮度自适应的 HDR 扩展。第一版没有直方图；增益已限制，不会压暗已经很亮的 HDR。",
-                                              "局所輝度に適応する HDR 拡張。初期版はヒストグラムなし。明るい HDR を暗くしないようゲインを制限しています。"));
         Slider(i18n::Tr3("AutoHDR strength", "自动 HDR 强度", "オート HDR 強度"),
                &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength");
+        Slider(i18n::Tr3("AutoHDR target", "自动 HDR 目标亮度", "オート HDR ターゲット"),
+               &g_settings.autoHdrTarget, 0.10f, 0.30f, "%.2f", "AutoHdrTarget");
 
-        ImGui::TextDisabled("%s", i18n::Tr3("Only active on HDR10 (PQ) / scRGB swap chains.",
-                                            "仅在 HDR10 (PQ) / scRGB 交换链上生效。",
-                                            "HDR10 (PQ) / scRGB スワップチェーンでのみ有効です。"));
+        const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
+                                         "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
+                                         "自動：PQ は HDR10 PQ、浮動小数点は scRGB、UNORM は SDR。");
+        if (g_settings.hdrMode == 1)
+            modeNote = i18n::Tr3("Native HDR: PQ on HDR10, scRGB on float; falls back to SDR on UNORM.",
+                                 "原生 HDR：HDR10 用 PQ，浮点用 scRGB；UNORM 回退到 SDR。",
+                                 "ネイティブ HDR：HDR10 は PQ、浮動小数点は scRGB。UNORM は SDR にフォールバック。");
+        else if (g_settings.hdrMode == 2)
+            modeNote = i18n::Tr3("Local adaptive HDR expansion; HDR10/scRGB only; falls back to SDR on UNORM.",
+                                 "局部自适应 HDR 扩展；仅 HDR10/scRGB；UNORM 回退到 SDR。",
+                                 "局所適応 HDR 拡張。HDR10/scRGB のみ。UNORM は SDR にフォールバック。");
+        else if (g_settings.hdrMode == 3)
+            modeNote = i18n::Tr3("Treat the frame as sRGB SDR; on HDR10/scRGB it re-encodes into the HDR container.",
+                                 "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
+                                 "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
+        ImGui::TextDisabled("%s", modeNote);
     }
 
     // LUT -------------------------------------------------------------------------
@@ -691,8 +712,13 @@ void LoadSettingsFromIni()
     g_settings.hdrBlack = GetFloat("HdrBlack", 0.0f);
     g_settings.hdrLocal = GetFloat("HdrLocal", 0.0f);
     g_settings.hdrLocalRadius = GetFloat("HdrLocalRadius", 4.0f);
-    g_settings.autoHdrEnabled = GetBool("AutoHdr", false);
+    // HdrMode is the new control. Older local builds wrote AutoHdr=1; keep it
+    // as a migration path so existing test configs still work.
+    g_settings.hdrMode = GetInt("HdrMode", GetBool("AutoHdr", false) ? 2 : 0);
+    if (g_settings.hdrMode < 0 || g_settings.hdrMode > 3)
+        g_settings.hdrMode = 0;
     g_settings.autoHdrStrength = GetFloat("AutoHdrStrength", 0.5f);
+    g_settings.autoHdrTarget = GetFloat("AutoHdrTarget", 0.18f);
     g_settings.advancedColor = GetBool("AdvancedColor", false);
     g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
     g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
@@ -761,6 +787,7 @@ void LoadSettingsFromIni()
     g_settings.hdrLocal = clamp(g_settings.hdrLocal, 0.0f, 1.0f);
     g_settings.hdrLocalRadius = clamp(g_settings.hdrLocalRadius, 1.0f, 16.0f);
     g_settings.autoHdrStrength = clamp(g_settings.autoHdrStrength, 0.0f, 1.0f);
+    g_settings.autoHdrTarget = clamp(g_settings.autoHdrTarget, 0.10f, 0.30f);
     for (int i = 0; i < 3; ++i) {
         g_settings.lggLift[i] = clamp(g_settings.lggLift[i], -0.5f, 0.5f);
         g_settings.lggGamma[i] = clamp(g_settings.lggGamma[i], 0.2f, 3.0f);
@@ -824,8 +851,10 @@ void SaveSettingsToIni()
     SetFloat("HdrBlack", g_settings.hdrBlack);
     SetFloat("HdrLocal", g_settings.hdrLocal);
     SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
-    SetBool("AutoHdr", g_settings.autoHdrEnabled);
+    SetInt("HdrMode", g_settings.hdrMode);
+    SetBool("AutoHdr", g_settings.hdrMode == 2); // legacy key
     SetFloat("AutoHdrStrength", g_settings.autoHdrStrength);
+    SetFloat("AutoHdrTarget", g_settings.autoHdrTarget);
     SetBool("AdvancedColor", g_settings.advancedColor);
     SetFloat("LggLiftR", g_settings.lggLift[0]);
     SetFloat("LggLiftG", g_settings.lggLift[1]);

@@ -64,11 +64,17 @@ void WriteTestIni(const char* mode)
                 "BloomEnable=1\nBloomThreshold=0.2\nBloomIntensity=1\nBloomRadius=2\n"
                 "DofEnable=0\nLutPath=\n");
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
-               strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0) {
+               strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
+               strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-sdr") == 0) {
         // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
         // one slider unit of exposure (0.5 stop after TuneExposure). autohdr
         // enables the local adaptive path; 100 nits is already above the 0.18
-        // target, so the gain must stay 1.0 (no darkening).
+        // target, so the gain must stay 1.0 (no darkening). hdr-mode1 forces
+        // native HDR; hdr-sdr treats the PQ value as sRGB SDR.
+        const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0)
+                                ? 2
+                                : (strcmp(mode, "hdr-mode1") == 0 ? 1 : (strcmp(mode, "hdr-sdr") == 0 ? 3 : 0));
+        const int legacyAutoHdr = hdrMode == 2 ? 1 : 0;
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -77,10 +83,9 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "HdrPaperWhite=203\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\nHdrLocalRadius=4\n"
-                "AutoHdr=%d\nAutoHdrStrength=0.5\n"
+                "HdrMode=%d\nAutoHdr=%d\nAutoHdrStrength=0.5\nAutoHdrTarget=0.18\n"
                 "LutPath=\n",
-                strcmp(mode, "hdr-exp") == 0 ? 1 : 0,
-                (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0) ? 1 : 0);
+                strcmp(mode, "hdr-exp") == 0 ? 1 : 0, hdrMode, legacyAutoHdr);
     } else if (strcmp(mode, "advanced") == 0) {
         // All new color paths enabled but neutral: a uniform image must pass
         // through unchanged (verifies deband/CAS/clarity/vibrance/LGG wiring).
@@ -129,15 +134,21 @@ int main(int argc, char** argv)
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
     const bool autoHdr = strcmp(mode, "autohdr") == 0;
     const bool autoHdrDark = strcmp(mode, "autohdr-dark") == 0;
-    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark;
+    const bool hdrMode1 = strcmp(mode, "hdr-mode1") == 0;
+    const bool hdrSdr = strcmp(mode, "hdr-sdr") == 0;
+    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
     printf("mode = %s\n", hdrExp ? "hdr-exp"
                           : (autoHdrDark ? "autohdr-dark"
                                          : (autoHdr ? "autohdr"
-                                                    : (hdr ? "hdr"
-                                                           : (bloom ? "bloom" : (advanced ? "advanced" : (dof ? "dof" : "gray")))))));
+                                                    : (hdrMode1 ? "hdr-mode1"
+                                                                : (hdrSdr ? "hdr-sdr"
+                                                                          : (hdr ? "hdr"
+                                                                                 : (bloom ? "bloom"
+                                                                                          : (advanced ? "advanced"
+                                                                                                      : (dof ? "dof" : "gray")))))))));
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     printf("LoadLibraryW -> %p\n", module);
@@ -317,8 +328,9 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 19;
         }
-        const float expected = hdrExp ? 0.5380f : 0.5092f;
-        printf("HDR PQ centre = (%.4f, %.4f, %.4f), expected ~%.4f\n", r, g, b, expected);
+        const float expected = hdrExp ? 0.5380f : (hdrSdr ? 0.4307f : 0.5092f);
+        printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
+               hdrSdr ? "SDR-in-HDR" : "HDR PQ", r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive
         // the PQ decode/encode round trip; hdr-exp checks the 0.5-stop mapping.
         const bool ok = fabsf(r - expected) < 0.02f && fabsf(g - expected) < 0.02f &&

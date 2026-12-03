@@ -44,26 +44,33 @@ void main()
         float avg = 0.0;
         if (autoHdr || ubo.hdrLocal > 0.001)
         {
-            // Wider local average for AutoHDR; Local tone map keeps its radius.
+            // Wider 9-tap local average for AutoHDR; Local tone map keeps its radius.
             float radius = autoHdr ? max(ubo.hdrLocalRadius, 24.0) : ubo.hdrLocalRadius;
             vec2 o = ubo.texelSize * max(radius, 1.0);
-            float l0 = dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, 0.0), 0.0).rgb),
-                           vec3(0.2126, 0.7152, 0.0722));
-            float l1 = dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(o.x, 0.0), 0.0).rgb),
-                           vec3(0.2126, 0.7152, 0.0722));
-            float l2 = dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(0.0, o.y), 0.0).rgb),
-                           vec3(0.2126, 0.7152, 0.0722));
-            float l3 = dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(0.0, o.y), 0.0).rgb),
-                           vec3(0.2126, 0.7152, 0.0722));
-            avg = (l0 + l1 + l2 + l3) * 0.25;
+            const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
+            float sum = dot(c, lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, 0.0), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(o.x, 0.0), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(0.0, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(0.0, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, -o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(-o.x, o.y), 0.0).rgb), lumaW);
+            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(-o.x, -o.y), 0.0).rgb), lumaW);
+            avg = sum / 9.0;
         }
 
         if (autoHdr)
         {
             float strength = clamp(ubo.autoHdrStrength, 0.0, 1.0);
-            // Lift dark/mid content toward a 0.18 paper-white-relative key.
+            float target = clamp(ubo.autoHdrTarget, 0.10, 0.30);
+            // Lift dark/mid content toward the paper-white-relative target.
             // Never darken already-bright HDR: gain is clamped to >= 1.
-            float gain = clamp(0.18 / max(avg, 1e-4), 1.0, 1.6);
+            float gain = clamp(target / max(avg, 1e-4), 1.0, 1.6);
+            float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
+            float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
+            float blackGuard = smoothstep(0.0, 0.01, avg);
+            gain = 1.0 + (gain - 1.0) * highlightGuard * blackGuard;
             c *= mix(1.0, gain, strength);
             // Slightly earlier shoulder so the added brightness stays in range.
             knee = mix(knee, peakRel * 0.75, strength * 0.25);

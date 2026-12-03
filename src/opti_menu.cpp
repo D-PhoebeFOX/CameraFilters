@@ -513,25 +513,45 @@ void DrawHdrSection()
 {
     Section(i18n::Tr3("HDR (PQ)", "HDR (PQ)", "HDR (PQ)"));
 
+    const char* hdrModes[] = {
+        i18n::Tr3("Auto (recommended)", "自动（推荐）", "自動（推奨）"),
+        i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ"),
+        i18n::Tr3("AutoHDR", "自动 HDR", "オート HDR"),
+        i18n::Tr3("SDR", "SDR", "SDR"),
+    };
+    int hdrMode = g_settings.hdrMode;
+    if (hdrMode < 0 || hdrMode > 3)
+        hdrMode = 0;
+    if (g_api->Combo && g_api->Combo(i18n::Tr3("HDR mode", "HDR 模式", "HDR モード"), &hdrMode, hdrModes, 4, nullptr)) {
+        g_settings.hdrMode = hdrMode;
+        settings::SetInt("HdrMode", hdrMode);
+        settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
+    }
+
     Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
     Slider(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"), &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits");
     Slider(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack");
     Slider(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"), &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f", "HdrLocal");
     Slider(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"), &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f", "HdrLocalRadius");
-
-    bool autoHdr = g_settings.autoHdrEnabled;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("AutoHDR (HDR10/scRGB)", "自动 HDR (HDR10/scRGB)", "オート HDR (HDR10/scRGB)"), &autoHdr)) {
-        g_settings.autoHdrEnabled = autoHdr;
-        settings::SetBool("AutoHdr", autoHdr);
-    }
     Slider(i18n::Tr3("AutoHDR strength", "自动 HDR 强度", "オート HDR 強度"), &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength");
-    Tooltip(i18n::Tr3("Local luminance-adaptive HDR expansion. First version: no histogram; gain is clamped so bright HDR is not darkened.",
-                      "局部亮度自适应的 HDR 扩展。第一版没有直方图；增益已限制，不会压暗已经很亮的 HDR。",
-                      "局所輝度に適応する HDR 拡張。初期版はヒストグラムなし。明るい HDR を暗くしないようゲインを制限しています。"));
+    Slider(i18n::Tr3("AutoHDR target", "自动 HDR 目标亮度", "オート HDR ターゲット"), &g_settings.autoHdrTarget, 0.10f, 0.30f, "%.2f", "AutoHdrTarget");
 
-    TextDisabled(i18n::Tr3("Only active on HDR10 (PQ) / scRGB swap chains: decodes to linear, grades, soft-shoulder tone maps, re-encodes.",
-                           "仅在 HDR10 (PQ) / scRGB 交换链上生效：解码到线性、调色、软肩色调映射、重新编码。",
-                           "HDR10 (PQ) / scRGB スワップチェーンでのみ有効：リニアにデコードし、調色し、ソフトショルダーでトーンマップして再エンコードします。"));
+    const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
+                                     "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
+                                     "自動：PQ は HDR10 PQ、浮動小数点は scRGB、UNORM は SDR。");
+    if (g_settings.hdrMode == 1)
+        modeNote = i18n::Tr3("Native HDR: PQ on HDR10, scRGB on float; falls back to SDR on UNORM.",
+                             "原生 HDR：HDR10 用 PQ，浮点用 scRGB；UNORM 回退到 SDR。",
+                             "ネイティブ HDR：HDR10 は PQ、浮動小数点は scRGB。UNORM は SDR にフォールバック。");
+    else if (g_settings.hdrMode == 2)
+        modeNote = i18n::Tr3("Local adaptive HDR expansion; HDR10/scRGB only; falls back to SDR on UNORM.",
+                             "局部自适应 HDR 扩展；仅 HDR10/scRGB；UNORM 回退到 SDR。",
+                             "局所適応 HDR 拡張。HDR10/scRGB のみ。UNORM は SDR にフォールバック。");
+    else if (g_settings.hdrMode == 3)
+        modeNote = i18n::Tr3("Treat the frame as sRGB SDR; on HDR10/scRGB it re-encodes into the HDR container.",
+                             "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
+                             "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
+    TextDisabled(modeNote);
 }
 
 void DrawLanguageSection()

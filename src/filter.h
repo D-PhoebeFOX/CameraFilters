@@ -66,11 +66,12 @@ struct Settings {
     float hdrLocal = 0.0f;        // 0..1 local adaptation (0 = neutral)
     float hdrLocalRadius = 4.0f;  // pixels
 
-    // AutoHDR: local luminance-adaptive exposure/highlight expansion for
-    // HDR10 (PQ) / scRGB only. First version uses a 4-tap local average; it is
-    // not a histogram-based scene analysis yet.
-    bool autoHdrEnabled = false;
-    float autoHdrStrength = 0.5f; // 0..1
+    // HDR pipeline: 0 = Auto (format-native), 1 = HDR10 PQ, 2 = AutoHDR,
+    // 3 = SDR. AutoHDR is a local luminance-adaptive expansion (first version:
+    // local analysis, not a histogram).
+    int hdrMode = 0;
+    float autoHdrStrength = 0.5f; // 0..1, used by mode 2
+    float autoHdrTarget = 0.18f;  // paper-white-relative key, 0.10..0.30
 
     // Advanced color
     bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels
