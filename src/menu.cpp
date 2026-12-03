@@ -65,12 +65,13 @@ struct Preset {
 const Preset kPresets[] = {
     // Default: exactly neutral; picking it removes the previous look.
     { i18n::Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
-    // Cinematic: a bit more light/contrast and a soft vignette.
-    { i18n::Key::PresetWarm, 0.20f, 0.05f, 0.00f, 0.00f, 1.30f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
+    // Cinematic: lift the light a little (exposure, not heavy contrast) and add
+    // a soft vignette. Contrast stays near the old, already-gentle value.
+    { i18n::Key::PresetWarm, 0.35f, 0.05f, 0.00f, 0.00f, 1.12f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
     // Natural: a little more vivid and crisp, neutral white balance.
-    { i18n::Key::PresetCool, 0.00f, 0.02f, 0.00f, 0.00f, 1.06f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
+    { i18n::Key::PresetCool, 0.05f, 0.02f, 0.00f, 0.00f, 1.05f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
     // Realistic: slightly desaturated and clean.
-    { i18n::Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.03f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
+    { i18n::Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.02f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
 };
 
 void ApplyPreset(const Preset& p)
