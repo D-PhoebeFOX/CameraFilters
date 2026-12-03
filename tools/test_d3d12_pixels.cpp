@@ -410,7 +410,7 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 21;
         }
-        const float expected = hdrExp ? 0.5380f : (hdrSdr ? 0.4307f : (hdrPaper ? 0.4744f : 0.5092f));
+        const float expected = hdrExp ? 0.5380f : (hdrSdr ? 0.4307f : (hdrPaper ? 0.5425f : 0.5092f));
         printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
                hdrSdr ? "SDR-in-HDR" : (hdrPaper ? "HDR paper-400" : "HDR PQ"), r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive

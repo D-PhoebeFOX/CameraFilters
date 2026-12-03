@@ -835,9 +835,9 @@ void DrawHdrSection()
                          "自動はスワップチェーンに追従。HDR10 PQ / オート HDR / SDR は明示的に選択します。"));
 
     SliderRow(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite", 203.0f,
-              Help("HDR reference white in nits. Also applies a mild exposure compensation; 203 = neutral.",
-                   "HDR 参考白（尼特）。同时带轻微曝光补偿；203 = 中性。",
-                   "HDR 基準白（nit）。軽い露出補正も兼ねます。203 = ニュートラル。"));
+              Help("HDR reference white in nits. Higher = brighter; 203 = neutral. SDR-in-HDR maps SDR white directly to this value.",
+                   "HDR 参考白（尼特）。越高越亮；203 = 中性。SDR-in-HDR 会把 SDR 白直接映射到这个值。",
+                   "HDR 基準白（nit）。高いほど明るくなります。203 = ニュートラル。SDR-in-HDR は SDR 白をこの値に直接マップします。"));
     SliderRow(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"), &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits", 1000.0f,
               Help("Peak used by the tone map. 0 = display peak (auto); 1000 is the default HDR target.",
                    "色调映射使用的峰值。0 = 显示器峰值（自动）；1000 是默认 HDR 目标。",
@@ -854,9 +854,9 @@ void DrawHdrSection()
         TextDisabled(buf);
     }
     SliderRow(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack", 0.0f,
-              Help("HDR black lift/compression. Smoothed so small moves stay gentle.",
-                   "HDR 黑场提升/压缩。已平滑，小幅滑动不会过度。",
-                   "HDR 黒レベルの持ち上げ/圧縮。小さな操作で強くなりすぎないよう平滑化済み。"));
+              Help("HDR black lift. Smoothed 0.15x, so small moves stay very gentle.",
+                   "HDR 黑场提升。已做 0.15 倍平滑，小幅滑动非常柔和。",
+                   "HDR 黒レベルの持ち上げ。0.15 倍に平滑化済みで、小さな操作は非常に控えめです。"));
     SliderRow(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"), &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f", "HdrLocal", 0.0f,
               Help("Local highlight compression strength.",
                    "局部高光压缩强度。",

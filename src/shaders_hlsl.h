@@ -121,7 +121,9 @@ inline float TuneContrast(float v)
 }
 inline float TuneHdrBlack(float v)
 {
-    return v * 0.5f; // 0..0.1 -> 0..0.05
+    // The shader compresses the whole range by 1/(1-black), so even 0.05 was
+    // very visible. 0.15x makes the slider gentle across its whole travel.
+    return v * 0.15f; // 0..0.1 -> 0..0.015
 }
 inline float TuneLggGamma(float v)
 {

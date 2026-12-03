@@ -130,7 +130,8 @@ The standalone F12 menu has the same combo.
 - `pixels_hdr-sdr`: sRGB SDR in an HDR10 container -> ~0.4307 PQ.
 - `pixels_autohdr`: 100-nit input stays at 0.5092 (gain 1).
 - `pixels_autohdr-dark`: 20-nit input -> ~0.380 PQ at strength 0.5.
-- `pixels_hdr-paper`: paper white 400 -> ~0.4744 PQ.
+- `pixels_hdr-paper`: paper white 400 -> ~0.5425 PQ (higher paper white is
+  brighter).
 - `pixels_filmic`: stable filmic grey ~70.
 - `pixels_hud`: a thin red line stays (255,0,0) while the background is graded
   to (128,128,128) — the mask protects the line only.
@@ -149,7 +150,8 @@ The standalone F12 menu has the same combo.
 - Filmic uses a stable `1 - exp(-c)` shoulder.
 - CAS strength is slightly higher.
 - Paper white applies a mild exposure compensation so it is visible on neutral
-  content (203 nits = neutral).
+  content; **higher paper white is brighter** (203 nits = neutral). SDR-in-HDR
+  maps SDR white directly to paper white instead.
 
 ## Known limitations / next steps
 

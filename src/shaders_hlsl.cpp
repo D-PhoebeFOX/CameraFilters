@@ -562,7 +562,11 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
             peakRel = max(peakRel, 1.0);
             float knee = peakRel * 0.85;
-            c *= pow(203.0 / max(hdrPaperWhite, 1.0), 0.5);
+            // Native HDR: a higher paper white brightens the image. SDR-in-HDR
+            // already maps SDR white to paper white in FromDisplayLinear, so it
+            // needs no extra compensation.
+            if ((flags & FLAG_SDR_IN_HDR) == 0)
+                c *= pow(max(hdrPaperWhite, 1.0) / 203.0, 0.5);
             c = ToneMapDisplayLinear(c, knee);
             c = (flags & FLAG_PQ) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
         }
@@ -754,10 +758,11 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         if (hdrLocal > 0.001)
             knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
 
-        // Paper white is a reference, so a pure decode/encode round trip would
-        // cancel it. Apply a mild exposure compensation so the control is
-        // visible on neutral content (203 nits = neutral).
-        c *= pow(203.0 / max(hdrPaperWhite, 1.0), 0.5);
+        // Native HDR: a higher paper white brightens the image (203 = neutral).
+        // SDR-in-HDR already maps SDR white to paper white in FromDisplayLinear,
+        // so it needs no extra compensation.
+        if ((flags & FLAG_SDR_IN_HDR) == 0)
+            c *= pow(max(hdrPaperWhite, 1.0) / 203.0, 0.5);
 
         if (flags & FLAG_BLOOM)
             c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);

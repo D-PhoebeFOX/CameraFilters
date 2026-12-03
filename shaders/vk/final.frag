@@ -124,7 +124,10 @@ void main()
             float peakRel = max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
             peakRel = max(peakRel, 1.0);
             float knee = peakRel * 0.85;
-            c *= pow(203.0 / max(ubo.hdrPaperWhite, 1.0), 0.5);
+            // Native HDR: higher paper white = brighter. SDR-in-HDR already maps
+            // SDR white to paper white in FromDisplayLinear.
+            if ((ubo.flags & FLAG_SDR_IN_HDR) == 0)
+                c *= pow(max(ubo.hdrPaperWhite, 1.0) / 203.0, 0.5);
             c = ToneMapDisplayLinear(c, knee);
             c = ((ubo.flags & FLAG_PQ) != 0) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
         }

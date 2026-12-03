@@ -17,6 +17,12 @@
   removing 4 `exp2` calls per pixel from the grade pass. Neverness To Everness
   (D3D12 HDR10, merged path, Saturation 1.1 / Contrast 1.3 / Sharpen 0.2):
   ~184.5 FPS with HUD protection, ~185.3 without (was ~181.6 before the gains).
+- **Paper white direction fixed**: higher paper white is now brighter (the
+  compensation was inverted). Native HDR uses `sqrt(paperWhite/203)`; SDR-in-HDR
+  maps SDR white directly to paper white. `pixels_hdr-paper` now expects
+  ~0.5425 PQ at 400 nits.
+- **HDR black point smoothed 0.15x** (`0..0.1` -> `0..0.015`), so small drags are
+  very gentle.
 
 ## v2.0.1 — 2026-12-04
 
