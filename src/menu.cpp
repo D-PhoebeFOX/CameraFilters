@@ -389,6 +389,14 @@ void DrawMenu()
                &g_settings.hudProtect, 0.0f, 1.0f, "%.2f", "HudProtect");
         Slider(i18n::Tr3("HUD edge band", "HUD 边缘带", "HUD エッジ帯"),
                &g_settings.hudMargin, 0.0f, 0.25f, "%.2f", "HudMargin");
+        if (ImGui::Checkbox(i18n::Tr3("Edge HUD also skips the grade", "边缘 HUD 也跳过调色", "端の HUD も調色から除外"),
+                            &g_settings.hudGradeEdges))
+            settings::SetBool("HudGradeEdges", g_settings.hudGradeEdges);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Off: no ungraded border. On: big flat HUD panels keep their colour, but a soft frame can show.",
+                "关闭：没有未调色边框。开启：大块 HUD 面板保留原色，但可能出现一圈柔和边框。",
+                "オフ：未調色の枠なし。オン：大きな HUD パネルは元の色を保ちますが、柔らかい枠が出ることがあります。"));
     }
 
     // LUT -------------------------------------------------------------------------
@@ -742,6 +750,7 @@ void LoadSettingsFromIni()
     g_settings.hudProtectEnabled = GetBool("HudProtectEnable", true);
     g_settings.hudProtect = GetFloat("HudProtect", 0.85f);
     g_settings.hudMargin = GetFloat("HudMargin", 0.05f);
+    g_settings.hudGradeEdges = GetBool("HudGradeEdges", false);
     g_settings.advancedColor = GetBool("AdvancedColor", false);
     g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
     g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
@@ -885,6 +894,7 @@ void SaveSettingsToIni()
     SetBool("HudProtectEnable", g_settings.hudProtectEnabled);
     SetFloat("HudProtect", g_settings.hudProtect);
     SetFloat("HudMargin", g_settings.hudMargin);
+    SetBool("HudGradeEdges", g_settings.hudGradeEdges);
     SetBool("AdvancedColor", g_settings.advancedColor);
     SetFloat("LggLiftR", g_settings.lggLift[0]);
     SetFloat("LggLiftG", g_settings.lggLift[1]);

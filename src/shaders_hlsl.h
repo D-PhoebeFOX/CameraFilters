@@ -36,6 +36,7 @@ enum {
     FLAG_AUTOHDR = 65536,
     FLAG_SDR_IN_HDR = 131072,
     FLAG_HUD_PROTECT = 262144,
+    FLAG_HUD_GRADE_EDGES = 524288,
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.

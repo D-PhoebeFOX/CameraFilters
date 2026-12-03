@@ -623,6 +623,11 @@ void DrawHudSection()
                   Help("Soft band at the screen edges for health bars, minimaps and corner HUD. 0 = text/icon detection only.",
                        "屏幕边缘的柔和保护带，用于血条、小地图和角落 HUD。0 = 只检测文字/图标。",
                        "体力バー・ミニマップ・隅の HUD 用の画面端の柔らかい帯。0 = 文字/アイコン検出のみ。"));
+        CheckboxRow(i18n::Tr3("Edge HUD also skips the grade", "边缘 HUD 也跳过调色", "端の HUD も調色から除外"),
+                    &g_settings.hudGradeEdges, "HudGradeEdges", false,
+                    Help("Off: only text/icons skip the grade, so the picture has no ungraded border. On: the edge band also skips the grade (protects big flat HUD panels) but can leave a soft ungraded frame.",
+                         "关闭：只有文字/图标跳过调色，画面没有未调色边框。开启：边缘带也跳过调色（保护大块 HUD 面板），但可能出现一圈柔和的未调色边框。",
+                         "オフ：文字/アイコンのみ調色をスキップし、未調色の枠は出ません。オン：端の帯全体も調色をスキップ（大きな HUD パネルを保護）しますが、柔らかい未調色の枠が出ることがあります。"));
         TextDisabled(i18n::Tr3("Detection is screen-space and stable. If a bright scene detail loses the grade, lower HUD strength.",
                                "检测基于屏幕空间且稳定。如果明亮场景细节也被保护，降低“HUD 保护强度”。",
                                "検出はスクリーンスペースで安定しています。明るい風景まで保護される場合は強度を下げてください。"));

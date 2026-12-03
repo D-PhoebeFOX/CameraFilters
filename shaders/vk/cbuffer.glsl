@@ -66,6 +66,7 @@ layout(binding = 3) uniform sampler2D tBloom;
 #define FLAG_AUTOHDR   65536
 #define FLAG_SDR_IN_HDR 131072
 #define FLAG_HUD_PROTECT 262144
+#define FLAG_HUD_GRADE_EDGES 524288
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 vec3 PQToLinear(vec3 p)

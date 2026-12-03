@@ -84,8 +84,8 @@ void main()
 {
     vec3 raw = textureLod(tColor, vUv, 0.0).rgb;
     float thin = HudThin(vUv);
-    float hudGrade = HudGradeLevel(thin);
     float hudSpatial = HudSpatialLevel(thin, vUv);
+    float hudGrade = ((ubo.flags & FLAG_HUD_GRADE_EDGES) != 0) ? hudSpatial : HudGradeLevel(thin);
     if ((ubo.flags & FLAG_DEBAND) != 0)
         raw = ApplyDeband(vUv, raw);
 

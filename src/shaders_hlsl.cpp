@@ -85,6 +85,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_AUTOHDR   65536
 #define FLAG_SDR_IN_HDR 131072
 #define FLAG_HUD_PROTECT 262144
+#define FLAG_HUD_GRADE_EDGES 524288
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -513,8 +514,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
     float thin = HudThin(uv);
-    float hudGrade = HudGradeLevel(thin);
     float hudSpatial = HudSpatialLevel(thin, uv);
+    float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
     if (flags & FLAG_DEBAND)
         raw = ApplyDeband(uv, raw);
 
@@ -628,8 +629,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
     float thin = HudThin(uv);
-    float hudGrade = HudGradeLevel(thin);
     float hudSpatial = HudSpatialLevel(thin, uv);
+    float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
     float3 sharpened = raw;
     if (flags & FLAG_CAS)
         sharpened = ApplyCAS(uv, sharpened);
@@ -782,8 +783,11 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
                             (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
                             (s.dofEnabled && s.dofStrength > 0.001f) ||
                             s.debandEnabled || hdrMode == 2;
-    if (s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial))
+    if (s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial)) {
         cb.flags |= FLAG_HUD_PROTECT;
+        if (s.hudGradeEdges && s.hudMargin > 0.001f)
+            cb.flags |= FLAG_HUD_GRADE_EDGES;
+    }
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
     cb.exposure = TuneExposure(s.exposure);

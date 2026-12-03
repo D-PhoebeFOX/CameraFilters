@@ -89,6 +89,9 @@ struct Settings {
     // colour grade only skips detected text/icons, so the band never leaves an
     // ungraded frame around the picture.
     float hudMargin = 0.05f;
+    // When true, the edge band also skips the colour grade. This protects big
+    // flat HUD panels completely, at the cost of a soft ungraded border.
+    bool hudGradeEdges = false;
 
     // Advanced color
     bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels

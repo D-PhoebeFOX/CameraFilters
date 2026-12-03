@@ -52,6 +52,9 @@
     icons, crosshair) plus an optional soft screen-edge band.
   - Protected pixels skip grading, LUT, gamut compression, sharpen/CAS,
     clarity, bloom, grain, vignette, DoF and AutoHDR gain. No ghosting.
+  - The edge band protects the spatial effects by default (no ungraded border);
+    `HudGradeEdges=1` makes it skip the colour grade too for big flat HUD
+    panels, at the cost of a soft ungraded frame.
   - Conservative by design; true HUD-less exclusion is not exposed by the
     OptiScaler plugin API. See `docs/AUTOHDR.md`.
 - Tests: `pixels_hud` (thin red line stays red while the background is graded)

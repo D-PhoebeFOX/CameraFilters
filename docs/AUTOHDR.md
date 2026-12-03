@@ -67,7 +67,9 @@ therefore builds a **screen-space, temporal-free** mask with two cues:
    minimap, corner HUD. The band is applied only to the **spatial** effects
    (sharpen/CAS, clarity, bloom, grain, vignette, DoF), because applying it to
    the colour grade would leave an ungraded frame around the picture. The colour
-   grade and LUT skip **detected text/icons** only.
+   grade and LUT skip **detected text/icons** only. Set `HudGradeEdges=1` if you
+   want the edge band to skip the grade too (protects big flat HUD panels, but a
+   soft ungraded frame can appear).
 
 Protected pixels skip grading, gamut compression, LUT, sharpen/CAS, clarity,
 bloom, grain, vignette and DoF (and AutoHDR gain). Because there is no temporal
@@ -91,6 +93,7 @@ GamutMap=1
 HudProtectEnable=1
 HudProtect=0.85
 HudMargin=0.05
+HudGradeEdges=0
 ```
 
 ## UI
