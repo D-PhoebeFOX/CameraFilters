@@ -55,7 +55,7 @@ cbuffer CBFilters : register(b10)
     float hdrBlack;
     float hdrLocal;
     float hdrLocalRadius;
-    float hdrPad0;
+    float autoHdrStrength;
     float hdrPad1;
     float hdrPad2;
     float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
@@ -82,6 +82,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_LEVELS    8192
 #define FLAG_SRGB      16384
 #define FLAG_SCRGB     32768
+#define FLAG_AUTOHDR   65536
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -510,9 +511,15 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     {
         float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
         float knee = peakRel * 0.85;
-        if (hdrLocal > 0.001)
+        const bool autoHdr = (flags & FLAG_AUTOHDR) != 0;
+        float avg = 0.0;
+        if (autoHdr || hdrLocal > 0.001)
         {
-            float2 o = texelSize * max(hdrLocalRadius, 1.0);
+            // AutoHDR uses a wider local average so it adapts to the local
+            // scene instead of the single pixel. Pure Local tone map keeps its
+            // own radius.
+            float radius = autoHdr ? max(hdrLocalRadius, 24.0) : hdrLocalRadius;
+            float2 o = texelSize * max(radius, 1.0);
             float l0 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb),
                            float3(0.2126, 0.7152, 0.0722));
             float l1 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb),
@@ -521,9 +528,22 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                            float3(0.2126, 0.7152, 0.0722));
             float l3 = dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb),
                            float3(0.2126, 0.7152, 0.0722));
-            float avg = (l0 + l1 + l2 + l3) * 0.25;
-            knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
+            avg = (l0 + l1 + l2 + l3) * 0.25;
         }
+
+        if (autoHdr)
+        {
+            float strength = saturate(autoHdrStrength);
+            // Lift dark/mid content toward a 0.18 paper-white-relative key.
+            // Never darken already-bright HDR: gain is clamped to >= 1.
+            float gain = clamp(0.18 / max(avg, 1e-4), 1.0, 1.6);
+            c *= lerp(1.0, gain, strength);
+            // Slightly earlier shoulder so the added brightness stays in range.
+            knee = lerp(knee, peakRel * 0.75, strength * 0.25);
+        }
+
+        if (hdrLocal > 0.001)
+            knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
 
         if (flags & FLAG_BLOOM)
             c += SampleBloomWorkLinear(uv) * bloomIntensity;
@@ -577,6 +597,8 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
         cb.flags |= FLAG_HDR | FLAG_SCRGB;
     else if (fmtFlags.isSrgbUnorm && s.srgbInput)
         cb.flags |= FLAG_SRGB;
+    if ((fmtFlags.isPq || fmtFlags.isScRgb) && s.autoHdrEnabled && s.autoHdrStrength > 0.001f)
+        cb.flags |= FLAG_AUTOHDR;
     if (s.casEnabled && s.sharpenAmount > 0.001f)
         cb.flags |= FLAG_CAS;
     if (s.debandEnabled)
@@ -620,7 +642,8 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.hdrBlack = s.hdrBlack;
     cb.hdrLocal = s.hdrLocal;
     cb.hdrLocalRadius = s.hdrLocalRadius;
-    cb.hdrPad0 = cb.hdrPad1 = cb.hdrPad2 = 0.0f;
+    cb.autoHdrStrength = s.autoHdrEnabled ? s.autoHdrStrength : 0.0f;
+    cb.hdrPad1 = cb.hdrPad2 = 0.0f;
     cb.lggLiftR = s.lggLift[0];
     cb.lggLiftG = s.lggLift[1];
     cb.lggLiftB = s.lggLift[2];

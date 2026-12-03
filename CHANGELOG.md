@@ -1,5 +1,19 @@
 # Changelog
 
+## Unreleased — AutoHDR (local build, not published)
+
+- Optional **AutoHDR** for HDR10 (PQ) / scRGB swap chains, default **off**.
+- 4-tap local luminance estimate (min radius 24 px), 0.18 paper-white target.
+- Gain clamped to `[1.0, 1.6]`: lifts dark/mid content, never darkens bright HDR.
+- Slightly earlier tone-map shoulder at higher strength.
+- New `AutoHdr` / `AutoHdrStrength` INI keys and UI controls in both menus.
+- New `pixels_autohdr` (100-nit identity) and `pixels_autohdr-dark`
+  (20-nit lift) tests; 12/12 offline tests pass.
+- Verified in Neverness To Everness and Wuthering Waves (XeFG) with AutoHDR on:
+  300 stable frames, no device removal.
+- First-version limitations: no histogram/global analysis, no SDR→HDR, no
+  gamut mapping, no UI/HUD separation. See `docs/AUTOHDR.md`.
+
 ## v1.1.3 — 2026-12-03
 
 Merged review/hardening PR **#1 by TheAutomatic** (OpenRR-ASI), plus the

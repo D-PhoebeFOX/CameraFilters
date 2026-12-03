@@ -518,9 +518,20 @@ void DrawHdrSection()
     Slider(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack");
     Slider(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"), &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f", "HdrLocal");
     Slider(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"), &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f", "HdrLocalRadius");
-    TextDisabled(i18n::Tr3("Only active on HDR10 (PQ) swap chains: decodes PQ, grades in linear, soft-shoulder tone maps, re-encodes.",
-                           "仅在 HDR10 (PQ) 交换链上生效：解码 PQ、线性空间调色、软肩色调映射、重新编码。",
-                           "HDR10 (PQ) スワップチェーンでのみ有効：PQ をデコードし、リニアで調色し、ソフトショルダーでトーンマップして再エンコードします。"));
+
+    bool autoHdr = g_settings.autoHdrEnabled;
+    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("AutoHDR (HDR10/scRGB)", "自动 HDR (HDR10/scRGB)", "オート HDR (HDR10/scRGB)"), &autoHdr)) {
+        g_settings.autoHdrEnabled = autoHdr;
+        settings::SetBool("AutoHdr", autoHdr);
+    }
+    Slider(i18n::Tr3("AutoHDR strength", "自动 HDR 强度", "オート HDR 強度"), &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength");
+    Tooltip(i18n::Tr3("Local luminance-adaptive HDR expansion. First version: no histogram; gain is clamped so bright HDR is not darkened.",
+                      "局部亮度自适应的 HDR 扩展。第一版没有直方图；增益已限制，不会压暗已经很亮的 HDR。",
+                      "局所輝度に適応する HDR 拡張。初期版はヒストグラムなし。明るい HDR を暗くしないようゲインを制限しています。"));
+
+    TextDisabled(i18n::Tr3("Only active on HDR10 (PQ) / scRGB swap chains: decodes to linear, grades, soft-shoulder tone maps, re-encodes.",
+                           "仅在 HDR10 (PQ) / scRGB 交换链上生效：解码到线性、调色、软肩色调映射、重新编码。",
+                           "HDR10 (PQ) / scRGB スワップチェーンでのみ有効：リニアにデコードし、調色し、ソフトショルダーでトーンマップして再エンコードします。"));
 }
 
 void DrawLanguageSection()

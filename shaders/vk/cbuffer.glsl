@@ -32,7 +32,7 @@ layout(binding = 0, std140) uniform CBFilters
     float hdrBlack;
     float hdrLocal;
     float hdrLocalRadius;
-    float hdrPad0;
+    float autoHdrStrength;
     float hdrPad1;
     float hdrPad2;
     float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
@@ -63,6 +63,7 @@ layout(binding = 3) uniform sampler2D tBloom;
 #define FLAG_LEVELS    8192
 #define FLAG_SRGB      16384
 #define FLAG_SCRGB     32768
+#define FLAG_AUTOHDR   65536
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 vec3 PQToLinear(vec3 p)

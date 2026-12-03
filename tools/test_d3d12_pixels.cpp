@@ -27,6 +27,8 @@ const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 const float kWhite[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 // PQ(100 nits) on an HDR10 swap chain (0.5092 in 0..1 PQ code space).
 const float kPq100[4] = { 0.5092f, 0.5092f, 0.5092f, 1.0f };
+// PQ(20 nits), used to verify that AutoHDR actually lifts a dark HDR input.
+const float kPq20[4] = { 0.3570f, 0.3570f, 0.3570f, 1.0f };
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 {
@@ -61,9 +63,12 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=1\nBloomThreshold=0.2\nBloomIntensity=1\nBloomRadius=2\n"
                 "DofEnable=0\nLutPath=\n");
-    } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0) {
+    } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
+               strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0) {
         // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
-        // one slider unit of exposure (0.5 stop after TuneExposure).
+        // one slider unit of exposure (0.5 stop after TuneExposure). autohdr
+        // enables the local adaptive path; 100 nits is already above the 0.18
+        // target, so the gain must stay 1.0 (no darkening).
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -72,8 +77,10 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "HdrPaperWhite=203\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\nHdrLocalRadius=4\n"
+                "AutoHdr=%d\nAutoHdrStrength=0.5\n"
                 "LutPath=\n",
-                strcmp(mode, "hdr-exp") == 0 ? 1 : 0);
+                strcmp(mode, "hdr-exp") == 0 ? 1 : 0,
+                (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0) ? 1 : 0);
     } else if (strcmp(mode, "advanced") == 0) {
         // All new color paths enabled but neutral: a uniform image must pass
         // through unchanged (verifies deband/CAS/clarity/vibrance/LGG wiring).
@@ -120,13 +127,17 @@ int main(int argc, char** argv)
     const char* mode = argc > 1 ? argv[1] : "gray";
     const bool bloom = strcmp(mode, "bloom") == 0;
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
-    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp;
+    const bool autoHdr = strcmp(mode, "autohdr") == 0;
+    const bool autoHdrDark = strcmp(mode, "autohdr-dark") == 0;
+    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
     printf("mode = %s\n", hdrExp ? "hdr-exp"
-                          : (hdr ? "hdr"
-                                 : (bloom ? "bloom" : (advanced ? "advanced" : (dof ? "dof" : "gray")))));
+                          : (autoHdrDark ? "autohdr-dark"
+                                         : (autoHdr ? "autohdr"
+                                                    : (hdr ? "hdr"
+                                                           : (bloom ? "bloom" : (advanced ? "advanced" : (dof ? "dof" : "gray")))))));
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     printf("LoadLibraryW -> %p\n", module);
@@ -225,7 +236,7 @@ int main(int argc, char** argv)
                               static_cast<LONG>(kW / 2 + 8), static_cast<LONG>(kH / 2 + 8) };
         list->ClearRenderTargetView(rtv, kWhite, 1, &square);
     } else if (hdr) {
-        list->ClearRenderTargetView(rtv, kPq100, 0, nullptr);
+        list->ClearRenderTargetView(rtv, autoHdrDark ? kPq20 : kPq100, 0, nullptr);
     } else {
         list->ClearRenderTargetView(rtv, kClear, 0, nullptr);
     }
@@ -297,6 +308,15 @@ int main(int argc, char** argv)
         const float g = ((v >> 10) & 0x3FF) / 1023.0f;
         const float b = ((v >> 20) & 0x3FF) / 1023.0f;
         readback->Unmap(0, nullptr);
+        if (autoHdrDark) {
+            printf("AutoHDR dark PQ centre = (%.4f, %.4f, %.4f), input 0.3570, expected ~0.380\n", r, g, b);
+            // 20 nits is below the 0.18 paper-white target, so AutoHDR must
+            // lift it (gain 1.3 at strength 0.5) without touching the shoulder.
+            const bool ok = r > 0.365f && r < 0.400f && g > 0.365f && g < 0.400f &&
+                            b > 0.365f && b < 0.400f;
+            printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+            return ok ? 0 : 19;
+        }
         const float expected = hdrExp ? 0.5380f : 0.5092f;
         printf("HDR PQ centre = (%.4f, %.4f, %.4f), expected ~%.4f\n", r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive

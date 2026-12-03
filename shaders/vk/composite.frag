@@ -40,9 +40,13 @@ void main()
     {
         float peakRel = max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
         float knee = peakRel * 0.85;
-        if (ubo.hdrLocal > 0.001)
+        bool autoHdr = (ubo.flags & FLAG_AUTOHDR) != 0;
+        float avg = 0.0;
+        if (autoHdr || ubo.hdrLocal > 0.001)
         {
-            vec2 o = ubo.texelSize * max(ubo.hdrLocalRadius, 1.0);
+            // Wider local average for AutoHDR; Local tone map keeps its radius.
+            float radius = autoHdr ? max(ubo.hdrLocalRadius, 24.0) : ubo.hdrLocalRadius;
+            vec2 o = ubo.texelSize * max(radius, 1.0);
             float l0 = dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, 0.0), 0.0).rgb),
                            vec3(0.2126, 0.7152, 0.0722));
             float l1 = dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(o.x, 0.0), 0.0).rgb),
@@ -51,9 +55,22 @@ void main()
                            vec3(0.2126, 0.7152, 0.0722));
             float l3 = dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(0.0, o.y), 0.0).rgb),
                            vec3(0.2126, 0.7152, 0.0722));
-            float avg = (l0 + l1 + l2 + l3) * 0.25;
-            knee = mix(peakRel * 0.85, peakRel * 0.55, clamp(avg / max(peakRel, 1e-3), 0.0, 1.0) * ubo.hdrLocal);
+            avg = (l0 + l1 + l2 + l3) * 0.25;
         }
+
+        if (autoHdr)
+        {
+            float strength = clamp(ubo.autoHdrStrength, 0.0, 1.0);
+            // Lift dark/mid content toward a 0.18 paper-white-relative key.
+            // Never darken already-bright HDR: gain is clamped to >= 1.
+            float gain = clamp(0.18 / max(avg, 1e-4), 1.0, 1.6);
+            c *= mix(1.0, gain, strength);
+            // Slightly earlier shoulder so the added brightness stays in range.
+            knee = mix(knee, peakRel * 0.75, strength * 0.25);
+        }
+
+        if (ubo.hdrLocal > 0.001)
+            knee = mix(peakRel * 0.85, peakRel * 0.55, clamp(avg / max(peakRel, 1e-3), 0.0, 1.0) * ubo.hdrLocal);
 
         if ((ubo.flags & FLAG_BLOOM) != 0)
             c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity;

@@ -66,6 +66,12 @@ struct Settings {
     float hdrLocal = 0.0f;        // 0..1 local adaptation (0 = neutral)
     float hdrLocalRadius = 4.0f;  // pixels
 
+    // AutoHDR: local luminance-adaptive exposure/highlight expansion for
+    // HDR10 (PQ) / scRGB only. First version uses a 4-tap local average; it is
+    // not a histogram-based scene analysis yet.
+    bool autoHdrEnabled = false;
+    float autoHdrStrength = 0.5f; // 0..1
+
     // Advanced color
     bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels
     float lggLift[3] = { 0.0f, 0.0f, 0.0f };
