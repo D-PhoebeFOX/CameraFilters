@@ -176,7 +176,7 @@ float3 ApplyToneCurve(float3 c)
 {
     float3 t = c;
     if (toneCurve > 2.5)
-        t = c * c * (3.0 - 2.0 * c);                 // smoothstep-ish filmic
+        t = 1.0 - exp(-max(c, 0.0));                 // stable filmic shoulder
     else if (toneCurve > 1.5)
         t = c / (1.0 + c);                            // Reinhard
     else if (toneCurve > 0.5) {
@@ -299,7 +299,7 @@ float3 ApplyCAS(float2 uv, float3 c)
     float3 mnN = mn / scale;
     float3 mxN = mx / scale;
     float3 amp = saturate(min(mnN, 1.0 - mxN) / max(mxN, 1e-4));
-    float3 peak = -0.15 * amp + 0.30;
+    float3 peak = -0.15 * amp + 0.42;
     float3 outC = c + (c - avg) * peak * sharpenAmount;
     return (flags & FLAG_HDR) ? max(outC, 0.0) : saturate(outC);
 }
@@ -563,6 +563,11 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         if (hdrLocal > 0.001)
             knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
 
+        // Paper white is a reference, so a pure decode/encode round trip would
+        // cancel it. Apply a mild exposure compensation so the control is
+        // visible on neutral content (203 nits = neutral).
+        c *= pow(203.0 / max(hdrPaperWhite, 1.0), 0.5);
+
         if (flags & FLAG_BLOOM)
             c += SampleBloomWorkLinear(uv) * bloomIntensity;
 
@@ -649,7 +654,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.temperature = s.temperature;
     cb.tint = s.tint;
     cb.brightness = TuneBrightness(s.brightness);
-    cb.contrast = s.contrast;
+    cb.contrast = TuneContrast(s.contrast);
     cb.saturation = s.saturation;
     cb.gamma = s.gamma;
     cb.sharpenAmount = s.sharpenAmount;
@@ -673,7 +678,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.dofBlurScale = s.dofBlurScale;
     cb.hdrPaperWhite = s.hdrPaperWhite;
     cb.hdrPeakNits = peakNits;
-    cb.hdrBlack = s.hdrBlack;
+    cb.hdrBlack = TuneHdrBlack(s.hdrBlack);
     cb.hdrLocal = s.hdrLocal;
     cb.hdrLocalRadius = s.hdrLocalRadius;
     cb.autoHdrStrength = s.autoHdrStrength;
@@ -682,9 +687,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.lggLiftR = s.lggLift[0];
     cb.lggLiftG = s.lggLift[1];
     cb.lggLiftB = s.lggLift[2];
-    cb.lggGammaR = s.lggGamma[0];
-    cb.lggGammaG = s.lggGamma[1];
-    cb.lggGammaB = s.lggGamma[2];
+    cb.lggGammaR = TuneLggGamma(s.lggGamma[0]);
+    cb.lggGammaG = TuneLggGamma(s.lggGamma[1]);
+    cb.lggGammaB = TuneLggGamma(s.lggGamma[2]);
     cb.lggGainR = s.lggGain[0];
     cb.lggGainG = s.lggGain[1];
     cb.lggGainB = s.lggGain[2];

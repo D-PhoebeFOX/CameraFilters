@@ -153,7 +153,7 @@ vec3 ApplyToneCurve(vec3 c)
 {
     vec3 t = c;
     if (ubo.toneCurve > 2.5)
-        t = c * c * (vec3(3.0) - 2.0 * c);
+        t = vec3(1.0) - exp(-max(c, vec3(0.0)));
     else if (ubo.toneCurve > 1.5)
         t = c / (vec3(1.0) + c);
     else if (ubo.toneCurve > 0.5)
@@ -271,7 +271,7 @@ vec3 ApplyCAS(vec2 uv, vec3 c)
     vec3 mnN = mn / scale;
     vec3 mxN = mx / scale;
     vec3 amp = clamp(min(mnN, vec3(1.0) - mxN) / max(mxN, vec3(1e-4)), 0.0, 1.0);
-    vec3 peak = -0.15 * amp + 0.30;
+    vec3 peak = -0.15 * amp + 0.42;
     vec3 outC = c + (c - avg) * peak * ubo.sharpenAmount;
     return ((ubo.flags & FLAG_HDR) != 0) ? max(outC, vec3(0.0)) : clamp(outC, 0.0, 1.0);
 }

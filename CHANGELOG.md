@@ -15,11 +15,30 @@
   - Gain still clamped to `[1.0, 1.6]`, never darkens bright HDR.
 - Fixed a double-decode bug in SDR-in-HDR: the final pass outputs PQ/scRGB, the
   composite now decodes rt1 natively instead of treating it as SDR again.
-- New tests: `pixels_hdr-mode1`, `pixels_hdr-sdr`, plus existing
-  `pixels_autohdr` / `pixels_autohdr-dark`. **14/14 offline tests pass.**
+- New tests: `pixels_hdr-mode1`, `pixels_hdr-sdr`, `pixels_hdr-paper`,
+  `pixels_filmic`, plus existing `pixels_autohdr` / `pixels_autohdr-dark`.
+  **16/16 offline tests pass.**
 - Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
   `D3D12 filter stable after 300 frames`, no device removal.
-- Wuthering Waves: AutoHDR + XeFG stable (earlier first-version run).
+- Wuthering Waves: AutoHDR + XeFG stable.
+
+### UI / parameter polish
+
+- Every adjustable OptiScaler-tab control now has a compact **R** reset button
+  and a **?** help marker with a translated description.
+- Color section: the shared amount slider is now labelled **Saturation** (it
+  was incorrectly "Amount").
+- Contrast is mapped 0.5..1.5 -> 0.75..1.25; HDR black 0..0.1 -> 0..0.05; LGG
+  gamma 0.2..3.0 -> 0.68..1.8, so small drags no longer distort the image.
+- Filmic tone curve is now `1 - exp(-c)` instead of an unclamped smoothstep,
+  removing the abrupt/odd color shift.
+- CAS peak was raised (0.30 -> 0.42 base) for a more visible sharpen without
+  going overboard.
+- Paper white now applies a mild exposure compensation (`sqrt(203/paperWhite)`),
+  so changing it is visible on neutral content; 203 remains neutral.
+- Tests: `pixels_hdr-paper` (paper white 400 -> ~0.4744 PQ) and `pixels_filmic`
+  (stable grey ~70) added.
+
 - Limitations: local analysis only; no histogram/global scene analysis, no
   gamut mapping, no UI/HUD separation. See `docs/AUTOHDR.md`.
 

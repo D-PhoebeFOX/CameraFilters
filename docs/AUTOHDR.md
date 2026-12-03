@@ -63,10 +63,23 @@ The standalone F12 menu has the same combo.
 - `pixels_hdr-sdr`: sRGB SDR in an HDR10 container -> ~0.4307 PQ.
 - `pixels_autohdr`: 100-nit input stays at 0.5092 (gain 1).
 - `pixels_autohdr-dark`: 20-nit input -> ~0.380 PQ at strength 0.5.
-- **14/14 offline tests pass**.
+- **16/16 offline tests pass**.
+- `pixels_hdr-paper`: paper white 400 -> ~0.4744 PQ.
+- `pixels_filmic`: stable filmic grey ~70.
 - Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
   `D3D12 filter stable after 300 frames`, no device removal.
-- Wuthering Waves: AutoHDR + XeFG stable (from the earlier first-version run).
+- Wuthering Waves: AutoHDR + XeFG stable.
+
+## Related UI / parameter polish
+
+- Every adjustable tab control has an **R** reset button and a **?** help marker
+  with a translated tooltip.
+- Saturation label fixed (was "Amount").
+- Contrast, HDR black and LGG gamma are mapped more gently in the CB builder.
+- Filmic uses a stable `1 - exp(-c)` shoulder.
+- CAS strength is slightly higher.
+- Paper white applies a mild exposure compensation so it is visible on neutral
+  content (203 nits = neutral).
 
 ## Known limitations / next steps
 

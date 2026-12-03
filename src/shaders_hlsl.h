@@ -104,6 +104,20 @@ inline float TuneBrightness(float v)
 {
     return v * 0.15f; // slider +-1 -> +-0.15 in shader space
 }
+// Smoother UI mappings: the sliders keep their readable ranges, but the shader
+// receives a gentler value so a small drag does not distort the image.
+inline float TuneContrast(float v)
+{
+    return 1.0f + (v - 1.0f) * 0.5f; // 0.5..1.5 -> 0.75..1.25
+}
+inline float TuneHdrBlack(float v)
+{
+    return v * 0.5f; // 0..0.1 -> 0..0.05
+}
+inline float TuneLggGamma(float v)
+{
+    return 1.0f + (v - 1.0f) * 0.4f; // 0.2..3.0 -> 0.68..1.8
+}
 
 struct CBFormatFlags {
     bool isPq = false;

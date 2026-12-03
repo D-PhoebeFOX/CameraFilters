@@ -298,6 +298,92 @@ void Slider(const char* label, float* value, float minValue, float maxValue, con
         settings::SetFloat(key, *value);
 }
 
+void HelpMarker(const char* text)
+{
+    // Single "?" keeps the row compact next to the R reset button.
+    TextDisabled("?");
+    Tooltip(text);
+}
+
+void ResetFloatButton(const char* key, float* value, float defaultValue)
+{
+    if (!g_api || !g_api->Button)
+        return;
+    char label[80];
+    std::snprintf(label, sizeof(label), "R##%s", key);
+    if (g_api->Button(label)) {
+        *value = defaultValue;
+        settings::SetFloat(key, defaultValue);
+    }
+}
+
+// Slider + compact reset + help marker. The reset button writes the default
+// immediately; the help marker shows a translated description on hover.
+void SliderRow(const char* label, float* value, float minValue, float maxValue, const char* format,
+               const char* key, float defaultValue, const char* help)
+{
+    Slider(label, value, minValue, maxValue, format, key);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    ResetFloatButton(key, value, defaultValue);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(help);
+}
+
+void CheckboxRow(const char* label, bool* value, const char* key, bool defaultValue, const char* help)
+{
+    if (g_api->Checkbox && g_api->Checkbox(label, value))
+        settings::SetBool(key, *value);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button) {
+        char reset[80];
+        std::snprintf(reset, sizeof(reset), "R##%s", key);
+        if (g_api->Button(reset)) {
+            *value = defaultValue;
+            settings::SetBool(key, defaultValue);
+        }
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(help);
+}
+
+void ColorRow(const char* label, float* rgba, const char* keyR, const char* keyG, const char* keyB,
+              float defR, float defG, float defB, const char* help)
+{
+    if (g_api->ColorEdit && g_api->ColorEdit(label, rgba, false)) {
+        if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
+            settings::SetFloat(keyR, rgba[0]);
+            settings::SetFloat(keyG, rgba[1]);
+            settings::SetFloat(keyB, rgba[2]);
+        }
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button) {
+        char reset[80];
+        std::snprintf(reset, sizeof(reset), "R##%s", keyR);
+        if (g_api->Button(reset)) {
+            rgba[0] = defR;
+            rgba[1] = defG;
+            rgba[2] = defB;
+            settings::SetFloat(keyR, defR);
+            settings::SetFloat(keyG, defG);
+            settings::SetFloat(keyB, defB);
+        }
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(help);
+}
+
+const char* Help(const char* en, const char* zh, const char* ja)
+{
+    return i18n::Tr3(en, zh, ja);
+}
+
 void DrawColorSection()
 {
     Section(i18n::Tr(Key::ColorSection));
@@ -310,53 +396,85 @@ void DrawColorSection()
         g_settings.vibranceMode = amountMode == 1;
         settings::SetBool("VibranceMode", g_settings.vibranceMode);
     }
-    Tooltip(i18n::Tr3("Saturation: uniform. Vibrance: protects already-saturated colors and skin tones.",
-                      "饱和度：均匀调整。鲜艳度：保护已经饱和的颜色和肤色。",
-                      "彩度：均一に調整。自然な彩度：既に彩度が高い色と肌色を保護します。"));
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button) {
+        if (g_api->Button("R##VibranceMode")) {
+            g_settings.vibranceMode = false;
+            settings::SetBool("VibranceMode", false);
+        }
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Saturation: uniform. Vibrance: protects already-saturated colors and skin tones.",
+                         "饱和度：均匀调整。鲜艳度：保护已经饱和的颜色和肤色。",
+                         "彩度：均一に調整。自然な彩度：既に彩度が高い色と肌色を保護します。"));
 
-    Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
-    Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
-    Slider(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint");
-    Slider(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness");
-    Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f", "Contrast");
-    Slider(i18n::Tr3("Amount", "强度", "強度"), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
-    Slider(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma");
+    SliderRow(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure", 0.0f,
+              Help("Exposure in stops. 0 = neutral; negative darkens, positive brightens.",
+                   "曝光，单位 EV。0 = 中性；负值变暗，正值变亮。",
+                   "露出（EV）。0 = ニュートラル。負で暗く、正で明るくなります。"));
+    SliderRow(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature", 0.0f,
+              Help("Warm/cool balance. 0 = neutral.", "色温/冷暖平衡。0 = 中性。", "色温度の暖/寒バランス。0 = ニュートラル。"));
+    SliderRow(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint", 0.0f,
+              Help("Green/magenta balance. 0 = neutral.", "绿/品红平衡。0 = 中性。", "緑/マゼンタのバランス。0 = ニュートラル。"));
+    SliderRow(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness", 0.0f,
+              Help("Midtone lift. 0 = neutral.", "中间调提亮。0 = 中性。", "中間調の持ち上げ。0 = ニュートラル。"));
+    SliderRow(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f", "Contrast", 1.0f,
+              Help("Contrast around mid-gray. Smoothed so small moves stay gentle.",
+                   "以中灰为中心的对比度。已做平滑，小幅滑动不会过度。",
+                   "中間グレー中心のコントラスト。小さな操作で強くなりすぎないよう平滑化済み。"));
+    SliderRow(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation", 1.0f,
+              Help("Color intensity. 0 = grayscale, 1 = neutral.", "颜色强度。0 = 灰度，1 = 中性。", "彩度。0 = グレースケール、1 = ニュートラル。"));
+    SliderRow(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma", 1.0f,
+              Help("Midtone gamma. 1 = neutral.", "中间调伽马。1 = 中性。", "中間調ガンマ。1 = ニュートラル。"));
 }
 
 void DrawAdvancedColorSection()
 {
     Section(i18n::Tr3("Advanced color", "高级调色", "高度な色調整"));
 
-    bool adv = g_settings.advancedColor;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("Lift / Gamma / Gain + Levels", "提升/伽马/增益 + 色阶", "リフト/ガンマ/ゲイン + レベル"), &adv)) {
-        g_settings.advancedColor = adv;
-        settings::SetBool("AdvancedColor", adv);
-    }
-    Tooltip(i18n::Tr3("Optional three-way grading and levels on top of Exposure/Contrast.",
-                      "在曝光/对比度之上可选的三向调色和色阶。",
-                      "露出/コントラストに加える任意の3ウェイ調色とレベル。"));
+    CheckboxRow(i18n::Tr3("Lift / Gamma / Gain + Levels", "提升/伽马/增益 + 色阶", "リフト/ガンマ/ゲイン + レベル"),
+                &g_settings.advancedColor, "AdvancedColor", false,
+                i18n::Tr3("Optional three-way grading and levels on top of Exposure/Contrast.",
+                          "在曝光/对比度之上可选的三向调色和色阶。",
+                          "露出/コントラストに加える任意の3ウェイ調色とレベル。"));
 
     if (g_settings.advancedColor) {
-        if (g_api->ColorEdit && g_api->ColorEdit(i18n::Tr3("Lift", "提升", "リフト"), g_settings.lggLift, false)) {
-            if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
-                settings::SetFloat("LggLiftR", g_settings.lggLift[0]);
-                settings::SetFloat("LggLiftG", g_settings.lggLift[1]);
-                settings::SetFloat("LggLiftB", g_settings.lggLift[2]);
-            }
-        }
-        if (g_api->ColorEdit && g_api->ColorEdit(i18n::Tr3("Gain", "增益", "ゲイン"), g_settings.lggGain, false)) {
-            if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
-                settings::SetFloat("LggGainR", g_settings.lggGain[0]);
-                settings::SetFloat("LggGainG", g_settings.lggGain[1]);
-                settings::SetFloat("LggGainB", g_settings.lggGain[2]);
-            }
-        }
-        Slider(i18n::Tr3("Gamma R", "伽马 R", "ガンマ R"), &g_settings.lggGamma[0], 0.2f, 3.0f, "%.2f", "LggGammaR");
-        Slider(i18n::Tr3("Gamma G", "伽马 G", "ガンマ G"), &g_settings.lggGamma[1], 0.2f, 3.0f, "%.2f", "LggGammaG");
-        Slider(i18n::Tr3("Gamma B", "伽马 B", "ガンマ B"), &g_settings.lggGamma[2], 0.2f, 3.0f, "%.2f", "LggGammaB");
-        Slider(i18n::Tr3("Levels black", "色阶 黑场", "レベル 黒"), &g_settings.levelBlack, 0.0f, 0.5f, "%.3f", "LevelBlack");
-        Slider(i18n::Tr3("Levels white", "色阶 白场", "レベル 白"), &g_settings.levelWhite, 0.5f, 2.0f, "%.2f", "LevelWhite");
-        Slider(i18n::Tr3("Levels midtone", "色阶 中间调", "レベル 中間"), &g_settings.levelMid, 0.2f, 3.0f, "%.2f", "LevelMid");
+        ColorRow(i18n::Tr3("Lift", "提升", "リフト"), g_settings.lggLift, "LggLiftR", "LggLiftG", "LggLiftB",
+                 0.0f, 0.0f, 0.0f,
+                 Help("Per-channel shadow lift. 0 keeps shadows neutral.",
+                      "逐通道阴影提升。0 保持阴影中性。",
+                      "チャンネル別シャドウリフト。0 でニュートラル。"));
+        ColorRow(i18n::Tr3("Gain", "增益", "ゲイン"), g_settings.lggGain, "LggGainR", "LggGainG", "LggGainB",
+                 1.0f, 1.0f, 1.0f,
+                 Help("Per-channel highlight gain. 1 keeps highlights neutral.",
+                      "逐通道高光增益。1 保持高光中性。",
+                      "チャンネル別ハイライトゲイン。1 でニュートラル。"));
+        SliderRow(i18n::Tr3("Gamma R", "伽马 R", "ガンマ R"), &g_settings.lggGamma[0], 0.2f, 3.0f, "%.2f", "LggGammaR", 1.0f,
+                  Help("Red channel gamma. Smoothed to avoid abrupt color shifts.",
+                       "红通道伽马。已平滑，避免颜色突变。",
+                       "赤チャンネルのガンマ。急な色変化を避けるため平滑化済み。"));
+        SliderRow(i18n::Tr3("Gamma G", "伽马 G", "ガンマ G"), &g_settings.lggGamma[1], 0.2f, 3.0f, "%.2f", "LggGammaG", 1.0f,
+                  Help("Green channel gamma. Smoothed to avoid abrupt color shifts.",
+                       "绿通道伽马。已平滑，避免颜色突变。",
+                       "緑チャンネルのガンマ。急な色変化を避けるため平滑化済み。"));
+        SliderRow(i18n::Tr3("Gamma B", "伽马 B", "ガンマ B"), &g_settings.lggGamma[2], 0.2f, 3.0f, "%.2f", "LggGammaB", 1.0f,
+                  Help("Blue channel gamma. Smoothed to avoid abrupt color shifts.",
+                       "蓝通道伽马。已平滑，避免颜色突变。",
+                       "青チャンネルのガンマ。急な色変化を避けるため平滑化済み。"));
+        SliderRow(i18n::Tr3("Levels black", "色阶 黑场", "レベル 黒"), &g_settings.levelBlack, 0.0f, 0.5f, "%.3f", "LevelBlack", 0.0f,
+                  Help("Black input level. Raise to crush shadows.",
+                       "黑场输入。提高会压暗阴影。",
+                       "黒レベル入力。上げるとシャドウが潰れます。"));
+        SliderRow(i18n::Tr3("Levels white", "色阶 白场", "レベル 白"), &g_settings.levelWhite, 0.5f, 2.0f, "%.2f", "LevelWhite", 1.0f,
+                  Help("White input level. Lower to brighten highlights.",
+                       "白场输入。降低会提亮高光。",
+                       "白レベル入力。下げるとハイライトが明るくなります。"));
+        SliderRow(i18n::Tr3("Levels midtone", "色阶 中间调", "レベル 中間"), &g_settings.levelMid, 0.2f, 3.0f, "%.2f", "LevelMid", 1.0f,
+                  Help("Midtone gamma for the levels stage.",
+                       "色阶阶段的中间调伽马。",
+                       "レベル段階の中間調ガンマ。"));
     }
 
     const char* kCurves[] = { i18n::Tr3("Off", "关闭", "オフ"), "ACES", "Reinhard", "Filmic" };
@@ -367,7 +485,21 @@ void DrawAdvancedColorSection()
         g_settings.toneCurve = curve;
         settings::SetInt("ToneCurve", curve);
     }
-    Slider(i18n::Tr3("Curve strength", "曲线强度", "カーブ強度"), &g_settings.curveStrength, 0.0f, 1.0f, "%.2f", "CurveStrength");
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button("R##ToneCurve")) {
+        g_settings.toneCurve = 0;
+        settings::SetInt("ToneCurve", 0);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Creative tone curve: ACES, Reinhard or Filmic. Filmic is now a stable shoulder, not a clamped smoothstep.",
+                         "创意色调曲线：ACES、Reinhard 或 Filmic。Filmic 已改为稳定的肩部曲线，不再使用会突变的 smoothstep。",
+                         "クリエイティブなトーンカーブ：ACES / Reinhard / Filmic。Filmic は急変しない安定したショルダーに変更。"));
+    SliderRow(i18n::Tr3("Curve strength", "曲线强度", "カーブ強度"), &g_settings.curveStrength, 0.0f, 1.0f, "%.2f", "CurveStrength", 1.0f,
+              Help("Blend between the graded image and the tone curve.",
+                   "在调色结果和色调曲线之间混合。",
+                   "調色結果とトーンカーブのブレンド。"));
 }
 
 void DrawSharpenSection()
@@ -380,12 +512,26 @@ void DrawSharpenSection()
         g_settings.casEnabled = mode == 1;
         settings::SetBool("CasEnable", g_settings.casEnabled);
     }
-    Tooltip(i18n::Tr3("CAS (contrast-adaptive sharpening) is cleaner than the unsharp mask.",
-                      "CAS（对比度自适应锐化）比非锐化掩膜更干净。",
-                      "CAS（コントラスト適応シャープニング）はアンシャープマスクより自然です。"));
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button("R##CasEnable")) {
+        g_settings.casEnabled = false;
+        settings::SetBool("CasEnable", false);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("CAS (contrast-adaptive sharpening) is cleaner than the unsharp mask; CAS strength was increased slightly.",
+                         "CAS（对比度自适应锐化）比非锐化掩膜更干净；CAS 强度已略微提高。",
+                         "CAS（コントラスト適応シャープニング）はアンシャープマスクより自然。CAS 強度を少し上げました。"));
 
-    Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f", "SharpenAmount");
-    Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius");
+    SliderRow(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f", "SharpenAmount", 0.0f,
+              Help("Sharpening strength. 0 = off; 1.0 is already strong.",
+                   "锐化强度。0 = 关闭；1.0 已经比较强。",
+                   "シャープ強度。0 = オフ、1.0 で十分強いです。"));
+    SliderRow(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius", 1.0f,
+              Help("Sharpening sample radius. Larger = wider halos.",
+                   "锐化采样半径。越大光晕越宽。",
+                   "シャープのサンプル半径。大きいほどハローが広がります。"));
     TextDisabled(i18n::Tr(Key::SharpenTooltip));
 }
 
@@ -393,18 +539,19 @@ void DrawDebandSection()
 {
     Section(i18n::Tr3("Deband", "去色带", "バンディング除去"));
 
-    bool on = g_settings.debandEnabled;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("Enable deband", "启用去色带", "バンディング除去を有効にする"), &on)) {
-        g_settings.debandEnabled = on;
-        settings::SetBool("DebandEnable", on);
-    }
-    Tooltip(i18n::Tr3("Edge-preserving 3x3 average: removes gradient banding without blurring edges.",
-                      "保边 3x3 平均：去除渐变条带而不会模糊边缘。",
-                      "エッジ保持 3x3 平均：エッジをぼかさずグラデーションのバンディングを除去します。"));
+    CheckboxRow(i18n::Tr3("Enable deband", "启用去色带", "バンディング除去を有効にする"),
+                &g_settings.debandEnabled, "DebandEnable", false,
+                i18n::Tr3("Edge-preserving 3x3 average: removes gradient banding without blurring edges.",
+                          "保边 3x3 平均：去除渐变条带而不会模糊边缘。",
+                          "エッジ保持 3x3 平均：エッジをぼかさずグラデーションのバンディングを除去します。"));
 
     if (g_settings.debandEnabled) {
-        Slider(i18n::Tr3("Threshold", "阈值", "しきい値"), &g_settings.debandThreshold, 0.0f, 0.2f, "%.3f", "DebandThreshold");
-        Slider(i18n::Tr3("Radius", "半径", "半径"), &g_settings.debandRadius, 1.0f, 4.0f, "%.1f", "DebandRadius");
+        SliderRow(i18n::Tr3("Threshold", "阈值", "しきい値"), &g_settings.debandThreshold, 0.0f, 0.2f, "%.3f", "DebandThreshold", 0.02f,
+                  Help("Neighbour difference treated as banding. Higher = stronger.",
+                       "被视为色带的最大邻域差。越高越强。",
+                       "バンディングとみなす隣接差。高いほど強くなります。"));
+        SliderRow(i18n::Tr3("Radius", "半径", "半径"), &g_settings.debandRadius, 1.0f, 4.0f, "%.1f", "DebandRadius", 1.0f,
+                  Help("Deband sample radius.", "去色带采样半径。", "バンディング除去のサンプル半径。"));
     }
 }
 
@@ -412,8 +559,14 @@ void DrawClaritySection()
 {
     Section(i18n::Tr3("Clarity", "清晰度", "クラリティ"));
 
-    Slider(i18n::Tr3("Clarity", "清晰度", "クラリティ"), &g_settings.clarity, 0.0f, 1.0f, "%.2f", "Clarity");
-    Slider(i18n::Tr3("Clarity radius", "清晰度半径", "クラリティ半径"), &g_settings.clarityRadius, 1.0f, 8.0f, "%.1f", "ClarityRadius");
+    SliderRow(i18n::Tr3("Clarity", "清晰度", "クラリティ"), &g_settings.clarity, 0.0f, 1.0f, "%.2f", "Clarity", 0.0f,
+              Help("Local contrast. Adds depth without the halo of global sharpening.",
+                   "局部对比度。增加层次感，没有全局锐化的光晕。",
+                   "局所コントラスト。グローバルシャープのハローなしで奥行きを追加します。"));
+    SliderRow(i18n::Tr3("Clarity radius", "清晰度半径", "クラリティ半径"), &g_settings.clarityRadius, 1.0f, 8.0f, "%.1f", "ClarityRadius", 2.0f,
+              Help("Local contrast radius. Larger = broader depth.",
+                   "局部对比度半径。越大范围越广。",
+                   "局所コントラストの半径。大きいほど広範囲。"));
     TextDisabled(i18n::Tr3("Local contrast: adds depth without the halo of global sharpening.",
                            "局部对比度：增加层次感，没有全局锐化的光晕。",
                            "局所コントラスト：グローバルシャープのハローなしで奥行きを追加します。"));
@@ -423,25 +576,29 @@ void DrawVignetteSection()
 {
     Section(i18n::Tr(Key::VignetteSection));
 
-    Slider(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f", "VignetteStrength");
-    Slider(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f", "VignetteRadius");
-
-    if (g_api->ColorEdit &&
-        g_api->ColorEdit(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor, false)) {
-        g_settings.vignetteColor[3] = 1.0f;
-        if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
-            settings::SetFloat("VignetteR", g_settings.vignetteColor[0]);
-            settings::SetFloat("VignetteG", g_settings.vignetteColor[1]);
-            settings::SetFloat("VignetteB", g_settings.vignetteColor[2]);
-        }
-    }
+    SliderRow(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f", "VignetteStrength", 0.0f,
+              Help("Darkening at the frame edges. 0 = off.",
+                   "画面边缘压暗。0 = 关闭。",
+                   "画面端の暗さ。0 = オフ。"));
+    SliderRow(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f", "VignetteRadius", 1.0f,
+              Help("Vignette radius. Smaller = tighter dark corners.",
+                   "暗角半径。越小暗角越靠近中心。",
+                   "周辺減光の半径。小さいほど中心寄り。"));
+    ColorRow(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor, "VignetteR", "VignetteG", "VignetteB",
+             0.0f, 0.0f, 0.0f,
+             Help("Vignette tint. Black is a neutral darkening.",
+                  "暗角颜色。黑色是中性压暗。",
+                  "周辺減光の色。黒はニュートラルな暗さ。"));
 }
 
 void DrawGrainSection()
 {
     Section(i18n::Tr(Key::GrainSection));
 
-    Slider(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f", "GrainAmount");
+    SliderRow(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f", "GrainAmount", 0.0f,
+              Help("Animated film grain. 0 = off.",
+                   "动态胶片颗粒。0 = 关闭。",
+                   "アニメーションするフィルムグレイン。0 = オフ。"));
     TextDisabled(i18n::Tr(Key::GrainTooltip));
 }
 
@@ -449,39 +606,55 @@ void DrawBloomSection()
 {
     Section(i18n::Tr(Key::BloomSection));
 
-    bool enabled = g_settings.bloomEnabled;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr(Key::BloomEnable), &enabled)) {
-        g_settings.bloomEnabled = enabled;
-        settings::SetBool("BloomEnable", enabled);
-    }
-    Slider(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f", "BloomThreshold");
-    Slider(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity");
-    Slider(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f", "BloomRadius");
-
-    bool ms = g_settings.multiScaleBloom;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("Multi-scale bloom", "多尺度泛光", "マルチスケールブルーム"), &ms)) {
-        g_settings.multiScaleBloom = ms;
-        settings::SetBool("MultiScaleBloom", ms);
-    }
-    Tooltip(i18n::Tr3("Adds two wider bloom taps in the composite for a softer, film-like glow.",
-                      "在合成阶段增加两个更宽的泛光采样，形成更柔和、胶片感的光晕。",
-                      "合成時に広いブルームタップを2つ追加し、より柔らかなフィルム風のグローにします。"));
+    CheckboxRow(i18n::Tr(Key::BloomEnable), &g_settings.bloomEnabled, "BloomEnable", false,
+                i18n::Tr3("Adds a soft glow around bright highlights.",
+                          "在明亮高光周围增加柔和光晕。",
+                          "明るいハイライトの周囲に柔らかなグローを追加します。"));
+    SliderRow(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f", "BloomThreshold", 1.0f,
+              Help("Luma above which bloom starts. Higher = fewer highlights bloom.",
+                   "开始泛光的亮度阈值。越高泛光越少。",
+                   "ブルームを始める輝度。高いほど少なくなります。"));
+    SliderRow(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity", 0.5f,
+              Help("Bloom brightness added to the composite.",
+                   "合成时加入的泛光亮度。",
+                   "合成時に加えるブルームの明るさ。"));
+    SliderRow(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f", "BloomRadius", 1.0f,
+              Help("Bloom blur radius. Larger = wider glow.",
+                   "泛光模糊半径。越大光晕越宽。",
+                   "ブルームのぼかし半径。大きいほど広がります。"));
+    CheckboxRow(i18n::Tr3("Multi-scale bloom", "多尺度泛光", "マルチスケールブルーム"),
+                &g_settings.multiScaleBloom, "MultiScaleBloom", true,
+                i18n::Tr3("Adds wider bloom taps in the composite for a softer, film-like glow.",
+                          "在合成阶段增加更宽的泛光采样，形成更柔和、胶片感的光晕。",
+                          "合成時に広いブルームタップを追加し、より柔らかなフィルム風のグローにします。"));
 }
 
 void DrawDofSection()
 {
     Section(i18n::Tr(Key::DofSection));
 
-    bool enabled = g_settings.dofEnabled;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr(Key::DofEnable), &enabled)) {
-        g_settings.dofEnabled = enabled;
-        settings::SetBool("DofEnable", enabled);
-    }
-    Slider(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f", "DofStrength");
-    Slider(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f", "DofFocusX");
-    Slider(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f", "DofFocusY");
-    Slider(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f", "DofFocusRadius");
-    Slider(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f", "DofBlurScale");
+    CheckboxRow(i18n::Tr(Key::DofEnable), &g_settings.dofEnabled, "DofEnable", false,
+                i18n::Tr3("Screen-space focus blur: blurs outside the focus circle. No game depth buffer is read.",
+                          "屏幕空间聚焦模糊：模糊焦点圆以外的区域，不读取游戏深度缓冲。",
+                          "スクリーンスペースのフォーカスぼかし。フォーカス円の外側をぼかし、深度バッファは読みません。"));
+    SliderRow(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f", "DofStrength", 0.0f,
+              Help("Blur strength outside the focus circle.",
+                   "焦点圆外的模糊强度。",
+                   "フォーカス円外のぼかし強度。"));
+    SliderRow(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f", "DofFocusX", 0.5f,
+              Help("Focus circle center X (0 = left, 1 = right).",
+                   "焦点圆中心 X（0 = 左，1 = 右）。",
+                   "フォーカス円の中心 X（0 = 左、1 = 右）。"));
+    SliderRow(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f", "DofFocusY", 0.5f,
+              Help("Focus circle center Y (0 = top, 1 = bottom).",
+                   "焦点圆中心 Y（0 = 上，1 = 下）。",
+                   "フォーカス円の中心 Y（0 = 上、1 = 下）。"));
+    SliderRow(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f", "DofFocusRadius", 0.25f,
+              Help("Clear area radius. Larger = more of the frame stays sharp.",
+                   "清晰区域半径。越大越多的画面保持清晰。",
+                   "クリア領域の半径。大きいほど広範囲がシャープ。"));
+    SliderRow(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f", "DofBlurScale", 1.0f,
+              Help("Blur radius multiplier.", "模糊半径倍率。", "ぼかし半径の倍率。"));
     TextDisabled(i18n::Tr(Key::DofTooltip));
 }
 
@@ -492,7 +665,17 @@ void DrawLutSection()
     bool edited = false;
     if (g_api->InputText)
         edited = g_api->InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
-    Tooltip(i18n::Tr(Key::LutTooltip));
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button("R##LutPath")) {
+        g_settings.lutPath[0] = '\0';
+        ReloadLut();
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("3D .cube LUT path. Reloaded when the field loses focus; the reset clears it.",
+                         "3D .cube LUT 路径。输入框失焦时重新加载；重置按钮会清空。",
+                         "3D .cube LUT のパス。フォーカスを外すと再読み込みし、リセットでクリアします。"));
     // Apply once the text field loses focus, not on every keystroke.
     if (edited && g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit())
         ReloadLut();
@@ -527,14 +710,47 @@ void DrawHdrSection()
         settings::SetInt("HdrMode", hdrMode);
         settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
     }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button("R##HdrMode")) {
+        g_settings.hdrMode = 0;
+        settings::SetInt("HdrMode", 0);
+        settings::SetBool("AutoHdr", false);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Auto follows the swap chain; HDR10 PQ / AutoHDR / SDR force a pipeline.",
+                         "自动跟随交换链；HDR10 PQ / 自动 HDR / SDR 强制使用对应管线。",
+                         "自動はスワップチェーンに追従。HDR10 PQ / オート HDR / SDR は明示的に選択します。"));
 
-    Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
-    Slider(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"), &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits");
-    Slider(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack");
-    Slider(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"), &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f", "HdrLocal");
-    Slider(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"), &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f", "HdrLocalRadius");
-    Slider(i18n::Tr3("AutoHDR strength", "自动 HDR 强度", "オート HDR 強度"), &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength");
-    Slider(i18n::Tr3("AutoHDR target", "自动 HDR 目标亮度", "オート HDR ターゲット"), &g_settings.autoHdrTarget, 0.10f, 0.30f, "%.2f", "AutoHdrTarget");
+    SliderRow(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite", 203.0f,
+              Help("HDR reference white in nits. Also applies a mild exposure compensation; 203 = neutral.",
+                   "HDR 参考白（尼特）。同时带轻微曝光补偿；203 = 中性。",
+                   "HDR 基準白（nit）。軽い露出補正も兼ねます。203 = ニュートラル。"));
+    SliderRow(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"), &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits", 0.0f,
+              Help("Display peak used by the tone map. 0 = read the display peak automatically.",
+                   "色调映射使用的显示峰值。0 = 自动读取显示器峰值。",
+                   "トーンマップに使う表示ピーク。0 = 自動取得。"));
+    SliderRow(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack", 0.0f,
+              Help("HDR black lift/compression. Smoothed so small moves stay gentle.",
+                   "HDR 黑场提升/压缩。已平滑，小幅滑动不会过度。",
+                   "HDR 黒レベルの持ち上げ/圧縮。小さな操作で強くなりすぎないよう平滑化済み。"));
+    SliderRow(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"), &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f", "HdrLocal", 0.0f,
+              Help("Local highlight compression strength.",
+                   "局部高光压缩强度。",
+                   "ローカルハイライト圧縮の強さ。"));
+    SliderRow(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"), &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f", "HdrLocalRadius", 4.0f,
+              Help("Radius for local tone map and AutoHDR analysis.",
+                   "局部色调映射和 AutoHDR 分析的半径。",
+                   "ローカルトーンマップと AutoHDR 解析の半径。"));
+    SliderRow(i18n::Tr3("AutoHDR strength", "自动 HDR 强度", "オート HDR 強度"), &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength", 0.5f,
+              Help("How much AutoHDR lifts dark/mid content. Start around 0.3–0.6.",
+                   "AutoHDR 提亮暗部/中间调的程度。建议从 0.3–0.6 开始。",
+                   "AutoHDR が暗部/中間調を持ち上げる量。0.3–0.6 程度から。"));
+    SliderRow(i18n::Tr3("AutoHDR target", "自动 HDR 目标亮度", "オート HDR ターゲット"), &g_settings.autoHdrTarget, 0.10f, 0.30f, "%.2f", "AutoHdrTarget", 0.18f,
+              Help("Paper-white-relative target key for AutoHDR. 0.18 is a neutral middle gray.",
+                   "AutoHDR 的目标纸白相对亮度。0.18 是中性中灰。",
+                   "AutoHDR のペーパーホワイト相対ターゲット。0.18 はニュートラルなミドルグレー。"));
 
     const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
                                      "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
@@ -574,6 +790,19 @@ void DrawLanguageSection()
         i18n::SetLanguage(static_cast<i18n::Lang>(sel));
         i18n::SetCjkAvailable(ready);
     }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button("R##Language")) {
+        g_settings.language = 0;
+        settings::SetInt("Language", 0);
+        i18n::SetLanguage(i18n::Lang::Auto);
+        i18n::SetCjkAvailable(ready);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("UI language. Auto follows Windows; CJK needs a font in OptiScaler.ini.",
+                         "界面语言。自动跟随 Windows；中日文需要 OptiScaler.ini 里的字体。",
+                         "UI 言語。自動は Windows に追従。CJK は OptiScaler.ini のフォントが必要です。"));
 
     if (!ready) {
         TextColored(0.95f, 0.78f, 0.25f, 1.0f,
@@ -611,29 +840,17 @@ void DrawOtherSection()
 {
     Section(i18n::Tr(Key::OtherSection));
 
-    bool srgb = g_settings.srgbInput;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("sRGB input (UNORM swap chain)", "sRGB 输入 (UNORM 交换链)", "sRGB 入力 (UNORM スワップチェーン)"), &srgb)) {
-        g_settings.srgbInput = srgb;
-        settings::SetBool("SrgbInput", srgb);
-    }
-    Tooltip(i18n::Tr3("Only for R8G8B8A8_UNORM games whose output is sRGB-encoded. "
-                      "_SRGB formats are already converted by the GPU.",
-                      "仅用于输出为 sRGB 编码的 R8G8B8A8_UNORM 游戏。"
-                      "_SRGB 格式已由 GPU 转换。",
-                      "出力が sRGB エンコードされた R8G8B8A8_UNORM のゲーム向け。"
-                      "_SRGB 形式は GPU が既に変換しています。"));
+    CheckboxRow(i18n::Tr3("sRGB input (UNORM swap chain)", "sRGB 输入 (UNORM 交换链)", "sRGB 入力 (UNORM スワップチェーン)"),
+                &g_settings.srgbInput, "SrgbInput", false,
+                i18n::Tr3("Only for R8G8B8A8_UNORM games whose output is sRGB-encoded. _SRGB formats are already converted by the GPU.",
+                          "仅用于输出为 sRGB 编码的 R8G8B8A8_UNORM 游戏。_SRGB 格式已由 GPU 转换。",
+                          "出力が sRGB エンコードされた R8G8B8A8_UNORM のゲーム向け。_SRGB 形式は GPU が既に変換しています。"));
 
-    bool dedup = g_settings.fgDedup;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("Filter once per frame (FG dedup)", "每帧只过滤一次 (FG 去重)", "1フレーム1回のみフィルタ (FG 重複除去)"), &dedup)) {
-        g_settings.fgDedup = dedup;
-        settings::SetBool("FgDedup", dedup);
-    }
-    Tooltip(i18n::Tr3("Skips a repeat present of the same back buffer within 1 ms. "
-                      "Keeps frame generation from paying the filter cost twice.",
-                      "跳过 1 毫秒内对同一后台缓冲区的重复 Present。"
-                      "避免帧生成重复支付滤镜开销。",
-                      "1ms 以内に同じバックバッファが再 Present された場合にスキップします。"
-                      "フレーム生成でフィルタコストを二重に払わないようにします。"));
+    CheckboxRow(i18n::Tr3("Filter once per frame (FG dedup)", "每帧只过滤一次 (FG 去重)", "1フレーム1回のみフィルタ (FG 重複除去)"),
+                &g_settings.fgDedup, "FgDedup", true,
+                i18n::Tr3("Skips a repeat present of the same back buffer within 1 ms. Keeps frame generation from paying the filter cost twice.",
+                          "跳过 1 毫秒内对同一后台缓冲区的重复 Present。避免帧生成重复支付滤镜开销。",
+                          "1ms 以内に同じバックバッファが再 Present された場合にスキップします。フレーム生成でフィルタコストを二重に払わないようにします。"));
 
     // The tab has no F12/standalone entry: OptiScaler's menu font is Latin-only
     // unless [Menu] TTFFontPath points at a CJK font (see DrawLanguageSection).
@@ -668,12 +885,8 @@ void DrawTab(void*)
     try {
         Section(i18n::Tr(Key::Title));
 
-        bool enabled = g_settings.enabled;
-        if (g_api->Checkbox && g_api->Checkbox(i18n::Tr(Key::EnableFilters), &enabled)) {
-            g_settings.enabled = enabled;
-            settings::SetBool("Enable", enabled);
-        }
-        Tooltip(i18n::Tr(Key::EnableTooltip));
+        CheckboxRow(i18n::Tr(Key::EnableFilters), &g_settings.enabled, "Enable", true,
+                    i18n::Tr(Key::EnableTooltip));
 
         // Presets ----------------------------------------------------------
         Section(i18n::Tr(Key::PresetSection));
@@ -687,6 +900,9 @@ void DrawTab(void*)
                 ApplyPreset(kPresets[presetSelection - 1]);
             presetSelection = 0;
         }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        HelpMarker(i18n::Tr(Key::PresetTooltip));
         TextDisabled(i18n::Tr(Key::PresetTooltip));
 
         if (g_api->Button && g_api->Button(i18n::Tr(Key::SaveSettings))) {

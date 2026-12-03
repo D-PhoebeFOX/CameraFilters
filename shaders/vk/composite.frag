@@ -79,6 +79,10 @@ void main()
         if (ubo.hdrLocal > 0.001)
             knee = mix(peakRel * 0.85, peakRel * 0.55, clamp(avg / max(peakRel, 1e-3), 0.0, 1.0) * ubo.hdrLocal);
 
+        // Paper white is a reference; add a mild exposure compensation so the
+        // control is visible on neutral content (203 nits = neutral).
+        c *= pow(203.0 / max(ubo.hdrPaperWhite, 1.0), 0.5);
+
         if ((ubo.flags & FLAG_BLOOM) != 0)
             c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity;
 
