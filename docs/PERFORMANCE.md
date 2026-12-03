@@ -62,7 +62,7 @@ depth buffer, history buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v1.1.3 `CameraFilters.asi` is **2,220,591 bytes** (~2.12 MiB). It statically
+The v2.0.0 `CameraFilters.asi` is **2,270,092 bytes** (~2.16 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 

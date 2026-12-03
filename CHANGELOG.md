@@ -1,116 +1,109 @@
 # Changelog
 
-## Unreleased — HDR modes + AutoHDR (local build, not published)
+## v2.0.0 — 2026-12-04
+
+CameraFilters 2.0 is the HDR + UI/HUD update: AutoHDR, gamut mapping, UI/HUD
+protection, rebuilt presets, a localized UI, and a large performance pass.
+
+### HDR modes and AutoHDR
 
 - New **HDR mode** selector at the top of the HDR section:
-  **Auto / HDR10 PQ / AutoHDR / SDR**.
+  **Auto / HDR10 PQ / AutoHDR / SDR** (`HdrMode`).
 - **Auto** stays format-native: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.
-- **AutoHDR** is now an explicit mode (`HdrMode=2`), not a checkbox.
-- **SDR** mode treats the frame as sRGB SDR and re-encodes into an HDR10/scRGB
-  container; normal SDR on UNORM.
-- AutoHDR quality pass:
-  - 9-tap local luminance average (was 4-tap), min radius 24 px.
+- **AutoHDR** is an explicit mode (`HdrMode=2`), not a checkbox:
+  - 9-tap local luminance average (5-tap from v2.0), minimum radius 24 px.
   - `AutoHdrTarget` (0.10..0.30, default 0.18).
-  - Highlight guard and pure-black guard.
-  - Gain still clamped to `[1.0, 1.6]`, never darkens bright HDR.
-- Fixed a double-decode bug in SDR-in-HDR: the final pass outputs PQ/scRGB, the
-  composite now decodes rt1 natively instead of treating it as SDR again.
-- New tests: `pixels_hdr-mode1`, `pixels_hdr-sdr`, `pixels_hdr-paper`,
-  `pixels_filmic`, `pixels_hud`, `pixels_gamut`, plus existing
-  `pixels_autohdr` / `pixels_autohdr-dark`. **18/18 offline tests pass.**
-- Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
-  `D3D12 filter stable after 300 frames`, no device removal.
-- Wuthering Waves: AutoHDR + XeFG stable.
-
-### UI / parameter polish
-
-- Every adjustable OptiScaler-tab control now has a compact **R** reset button
-  and a **?** help marker with a translated description.
-- Color section: the shared amount slider is now labelled **Saturation** (it
-  was incorrectly "Amount").
-- Contrast is mapped 0.5..1.5 -> 0.75..1.25; HDR black 0..0.1 -> 0..0.05; LGG
-  gamma 0.2..3.0 -> 0.68..1.8, so small drags no longer distort the image.
-- Filmic tone curve is now `1 - exp(-c)` instead of an unclamped smoothstep,
-  removing the abrupt/odd color shift.
-- CAS peak was raised (0.30 -> 0.42 base) for a more visible sharpen without
-  going overboard.
-- Paper white now applies a mild exposure compensation (`sqrt(203/paperWhite)`),
-  so changing it is visible on neutral content; 203 remains neutral.
-- Tests: `pixels_hdr-paper` (paper white 400 -> ~0.4744 PQ) and `pixels_filmic`
-  (stable grey ~70) added.
-
-### Gamut mapping + UI/HUD protection
-
+  - Highlight guard and pure-black guard; gain clamped to `[1.0, 1.6]`, never
+    darkens bright HDR.
+- **SDR** mode treats the frame as sRGB SDR and re-encodes it into an HDR10 /
+  scRGB container; native SDR on UNORM.
+- Fixed a double-decode bug in SDR-in-HDR (the composite now decodes `rt1`
+  natively instead of treating it as SDR again).
 - **Gamut mapping** (`GamutMap`, 0..1, default 1):
   - Hue/luma-preserving compression of out-of-gamut (negative) channels after
     grading, so saturation/contrast no longer shift hue when clipped.
-  - SDR-in-HDR now converts **BT.709 -> BT.2020 primaries**; SDR content no
-    longer looks oversaturated in an HDR10 container. Pure BT.709 red ->
-    PQ (0.532, 0.327, 0.220) instead of (0.581, 0, 0).
-- **UI/HUD protection** (`HudProtectEnable`, `HudProtect`, `HudMargin`):
-  - Screen-space, temporal-free mask: thin high-contrast detail (text, numbers,
-    icons, crosshair) plus an optional soft screen-edge band.
+  - SDR-in-HDR converts **BT.709 -> BT.2020 primaries**; SDR no longer looks
+    oversaturated in an HDR10 container. Pure BT.709 red -> PQ
+    `(0.532, 0.327, 0.220)` instead of `(0.581, 0, 0)`.
+- **Peak nits** (`HdrPeakNits`): default **1000**. `0` still means the display
+  peak (`IDXGIOutput6::MaxLuminance`, fallback 1000) and the tab shows the
+  resolved value. Any resolved peak below 100 is clamped to 1000, so a failed
+  display query can no longer collapse the tone map to peak = paper white.
+- Paper white applies a mild exposure compensation (`sqrt(203/paperWhite)`), so
+  the control is visible on neutral content; 203 remains neutral.
+- Filmic tone curve is now the stable `1 - exp(-max(c, 0))` shoulder instead of
+  an unclamped smoothstep, removing the abrupt/odd colour shift.
+
+### UI / HUD protection
+
+- **`HudProtectEnable` / `HudProtect` / `HudMargin` / `HudGradeEdges`**:
+  - Screen-space, temporal-free mask: short high-contrast glyphs/icons plus an
+    optional soft screen-edge band.
+  - A 12 px outer ring rejects long edges (horizon, in-world lines, long bars),
+    which the edge band handles instead.
+  - **Feathered**: the mask fades over 4–6 px around glyphs and the band ramps
+    over its whole margin, so HUD and scene blend without a hard seam.
   - Protected pixels skip grading, LUT, gamut compression, sharpen/CAS,
-    clarity, bloom, grain, vignette, DoF and AutoHDR gain. No ghosting.
-  - The edge band protects the spatial effects by default (no ungraded border);
-    `HudGradeEdges=1` makes it skip the colour grade too for big flat HUD
-    panels, at the cost of a soft ungraded frame.
-  - **Feathered transitions**: the thin mask now uses ±2/±5 px inner taps and a
-    12 px outer ring that rejects long edges, so it fades over 4–6 px around a
-    glyph instead of cutting at its edge. The edge band ramps over its whole
-    margin. This removes the hard HUD/scene seam.
-- **Preset crossfade**: applying a preset eases the live values over ~220 ms
-  instead of snapping (INI is written with the final target immediately).
+    clarity, bloom, grain, vignette, DoF and AutoHDR gain.
+  - The edge band protects spatial effects by default; `HudGradeEdges=1` makes
+    it skip the colour grade too (big flat HUD panels, at the cost of a soft
+    ungraded frame).
+  - No temporal accumulation, so it cannot ghost or flicker.
+- **Performance**: the mask is computed once per frame in the grading pass
+  (13 taps); the composite only uses the cheap edge band, and grain moved into
+  the grading pass. Net: ~42 -> ~13 taps per pixel.
+- `pixels_hud` (thin red line stays red while the background grades to grey) and
+  `pixels_grain` (grain still varies after the move) covered by tests.
 
-### Contrast, peak nits and per-effect cost
+### Presets, controls and smoothing
 
-- **Contrast is much gentler**: the UI range is now `0..2` and maps to only
-  `0.90..1.10` in the shader, so `1.0 -> 1.1` is ~1% instead of ~5% and no
-  longer crushes midtones. Presets were re-balanced to the new scale.
-- **Peak nits**: the default is now **1000** (was 0). `0` still means display
-  peak; the tab shows the resolved value (e.g. "Auto: 418 nits"). Values below
-  100 are clamped to 1000 so a failed display query can no longer collapse the
-  tone map to peak = paper white.
-- Per-effect cost:
-  - DoF: 24 -> 12 taps.
-  - Deband: 8 -> 4 taps.
-  - HDR local / AutoHDR analysis: 9 -> 5 taps (and 9 PQ decodes -> 5).
-  - Bloom composite: 5 PQ decodes -> 1 (taps are blended encoded, then decoded).
-
-### Performance: HUD mask is nearly free
-
-- The thin HUD mask was computed in **both** full-resolution passes (21 taps
-  each). It is now computed **once** in the grading pass (13 taps), and the
-  composite pass only uses the cheap edge band (0 taps).
-- Grain moved into the grading pass, so it still respects the HUD mask without
-  needing the mask in the composite.
-- Net: HUD protection went from ~42 to ~13 texture taps per pixel. In-game
-  (Neverness To Everness, D3D12 HDR10) the title screen went from ~177–179 FPS
-  back to ~181 FPS (the pre-HUD baseline was ~182).
-- New `pixels_grain` test (grain still varies between neighbouring pixels).
-  - Conservative by design; true HUD-less exclusion is not exposed by the
-    OptiScaler plugin API. See `docs/AUTOHDR.md`.
-- Tests: `pixels_hud` (thin red line stays red while the background is graded)
-  and `pixels_gamut` (BT.709 red conversion) added; **18/18 pass**.
-
-### Presets, CAS and smoothing
-
-- **Presets rebuilt**: Default / Cinematic / Natural / Realistic. Default is
-  exactly neutral, so it is the initial state and clears the previous look.
-  - Cinematic: a little more light/contrast plus a soft vignette.
+- **Presets rebuilt**: Default / Cinematic / Natural / Realistic.
+  - Default is exactly neutral and is the initial state.
+  - Cinematic: a little more light (exposure) plus a soft vignette.
   - Natural: a little more vivid and crisp.
   - Realistic: slightly desaturated and clean.
-  - All strengths are reduced; contrast lands around 1.0–1.15 in the shader.
-- **CAS / sharpen range is now 0–5** (was 0–1.5). 1.0 is standard CAS, 5.0 is
-  extreme.
-- **Saturation is eased** (`0..2` UI -> `0..1.5` shader) with 0 and 1 preserved,
-  so small moves near neutral stay subtle but 0 is still grayscale.
-- **Reset buttons are localized**: `Reset` / `重置` / `リセット`.
+  - Applying a preset crossfades over ~220 ms instead of snapping (the INI is
+    written with the final target immediately).
+- Every adjustable OptiScaler-tab control has a **localized reset button**
+  (`Reset` / `重置` / `リセット`) and a **?** help marker with a translated
+  description.
+- Color section: the shared amount slider is now labelled **Saturation** (it was
+  incorrectly "Amount").
+- **Contrast** UI is now `0..2` and maps to only `0.90..1.10` in the shader
+  (1.0 -> 1.1 is ~1%, not ~5%), so small drags no longer crush midtones.
+- **Saturation** is eased (`0..2` UI -> `0..1.5` shader) with 0 and 1 preserved.
+- HDR black `0..0.1` -> `0..0.05` and LGG gamma `0.2..3.0` -> `0.68..1.8`.
+- **CAS / sharpen range is now 0–5** (was 0–1.5); 1.0 is standard CAS, 5.0 is
+  extreme. CAS peak was raised for a more visible sharpen.
 
-- Limitations: local analysis only; no histogram/global scene analysis; no
-  HDR10+ dynamic metadata; UI/HUD exclusion is screen-space heuristic (no
-  HUD-less buffer). See `docs/AUTOHDR.md`.
+### Performance
 
+- HUD mask: computed once in the grading pass, 13 taps (was 42).
+- DoF: 24 -> 12 taps.
+- Deband: 8 -> 4 taps.
+- HDR local / AutoHDR analysis: 9 -> 5 taps (and 9 PQ decodes -> 5).
+- Bloom composite: 5 PQ decodes -> 1 (taps blended encoded, then decoded).
+- Gamma `pow` chain is skipped when `gamma == 1` (coherent uniform branch).
+- In-game (Neverness To Everness, D3D12 HDR10), the title screen went from
+  ~177–179 FPS back to ~181 FPS; the pre-HUD baseline was ~182.
+
+### Verification
+
+- **19/19 offline tests pass** (`tools\run_tests.bat`).
+- Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
+  `D3D12 filter stable after 300 frames`, no device removal.
+- Wuthering Waves: AutoHDR + XeFG stable.
+- Arknights Endfield: plugin loads and the Camera Filters tab is registered.
+
+### Limitations
+
+- Local analysis only; no histogram/global scene analysis.
+- No HDR10+ / dynamic metadata.
+- UI/HUD exclusion is screen-space heuristic: OptiScaler's plugin API does not
+  expose a HUD-less buffer or UI mask, so true per-pixel exclusion is not
+  possible yet. Large flat HUD panels are covered by the edge band (spatial
+  effects) only.
+- SDR mode assumes sRGB-encoded SDR content; it cannot detect that automatically.
 ## v1.1.3 — 2026-12-03
 
 Merged review/hardening PR **#1 by TheAutomatic** (OpenRR-ASI), plus the

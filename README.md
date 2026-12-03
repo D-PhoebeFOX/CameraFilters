@@ -14,6 +14,21 @@ It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
 to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
+## New in 2.0
+
+- **HDR modes**: Auto / HDR10 PQ / AutoHDR / SDR, with a 1000-nit default peak
+  and a resolved display-peak readout.
+- **Gamut mapping**: hue/luma-preserving out-of-gamut compression; SDR-in-HDR
+  converts BT.709 → BT.2020.
+- **UI/HUD protection**: feathered, screen-space mask for text/icons and an
+  optional edge band; no ghosting.
+- **Rebuilt presets**: Default / Cinematic / Natural / Realistic, with a soft
+  crossfade when applied.
+- **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
+  gentler contrast and saturation controls.
+- **Performance**: HUD mask 42 → 13 taps, DoF 24 → 12, deband 8 → 4,
+  HDR local 9 → 5, bloom 5 → 1 PQ decode.
+
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
 > **UI language:** English, 简体中文 and 日本語. The tab follows the Windows UI
@@ -279,7 +294,7 @@ Log: `<game>\CameraFilters.log`.
 Normal OptiScaler session:
 
 ```
-CameraFilters 1.1.3 loaded (init source: InitializeASI)
+CameraFilters 2.0.0 loaded (init source: InitializeASI)
 opti_menu: registered tab in the OptiScaler menu (API v3, ...)
 D3D12 command queue captured (..., same device)
 D3D12 pipeline ready (fmt=24 2560x1440, 4 command slots)

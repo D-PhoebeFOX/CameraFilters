@@ -1,81 +1,72 @@
-## CameraFilters v1.1.3
+## CameraFilters v2.0.0
 
 ReShade-style camera filters for OptiScaler. A **Camera Filters** tab is added to
-OptiScaler's in-game menu (Insert → PLUGINS → Camera Filters).
+OptiScaler's in-game menu (**Insert → PLUGINS → Camera Filters**).
 
-This release merges the **review/hardening PR #1 by TheAutomatic** (author of
-OpenRR-ASI) and keeps the v1.1.2 frame-generation fix.
+2.0 is the **HDR + UI/HUD** release: unified HDR modes with AutoHDR, gamut
+mapping, screen-space UI/HUD protection, rebuilt presets, a localized UI and a
+large performance pass.
 
-### Special thanks
+### Highlights
 
-Thank you to **TheAutomatic** ([@TheAutomatic](https://github.com/TheAutomatic),
-author of [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI)) for the
-v1.1.3 review/hardening PR #1. His work on Vulkan synchronization, D3D12/D3D11
-resource lifetimes, HDR shaders, LUT handling and the CJK font out-of-bounds fix
-made this release significantly more solid. The multilingual UI also exists
-because of the OptiScaler.ini font approach he documented in OpenRR-ASI. Really
-appreciate the time and effort.
+**HDR modes / AutoHDR**
 
-### PR #1: stability, HDR and performance hardening
+- One **HDR mode** selector: **Auto / HDR10 PQ / AutoHDR / SDR** (`HdrMode`).
+  Auto stays format-native (PQ on HDR10, scRGB on float, SDR on UNORM).
+- **AutoHDR** (`HdrMode=2`) is an explicit local luminance-adaptive mode with a
+  target key (`AutoHdrTarget`, default 0.18), highlight and pure-black guards,
+  and a gain clamped to `[1.0, 1.6]` (never darkens bright HDR).
+- **SDR** mode (`HdrMode=3`) re-encodes sRGB SDR into an HDR10/scRGB container.
+- **Peak nits** defaults to **1000**; `0` means the display peak (the tab shows
+  the resolved value) and values below 100 are clamped to 1000, so a failed
+  display query can no longer collapse the tone map.
+- Paper white now applies a mild exposure compensation; the Filmic curve uses a
+  stable `1 - exp(-c)` shoulder.
 
-- **Vulkan**: 3-slot fence/UBO ring with per-slot submission state, spec-correct
-  `initialLayout`, 1×1 2D dummy bloom view, swapchain-format rebuilds, and
-  resource cleanup on `Destroy`/init failure.
-- **D3D12**: ring-buffered constant buffer, runtime DEFAULT-heap 3D LUT upload
-  via staging buffer + `CopyTextureRegion`, menu-only RTV/viewport/heap binding,
-  `fgDedup` COM leak fix, `ImGui NumFramesInFlight = kSlots`, and
-  `OnPreResize` GPU wait/teardown.
-- **D3D11**: release back-buffer RTVs and `Flush()` before `ResizeBuffers`,
-  save/restore GS/HS/DS and up to 16 viewports/scissors.
-- **Hooks/lifecycle**: DLL notification hooking moved off the loader lock,
-  explicit `QueryInterface` before extended DXGI vtable slots, atomic manual
-  detours with RX trampolines, `SetColorSpace1` to distinguish 10-bit SDR from
-  HDR10 PQ, clean shutdown, Vulkan capture validation.
-- **Shaders**: fixed scRGB bloom decoding; 5-tap 2D cross multi-scale bloom
-  across SDR/HDR; sharpen moved onto the graded `rt1`; CAS preserves HDR
-  headroom; film grain moved to composite with resolution-independent
-  coordinates; DoF golden angle corrected to `2.39996323` rad with
-  aspect-ratio-corrected bokeh.
-- **LUT/settings/UI**: `.cube` DOMAIN_MIN/MAX resampling, C-locale `charconv`
-  parsing/formatting, shared `shaders::FillCB`, LUT generation snapshots, CJK
-  font null-sentinel OOB fix, debounced INI writes, clamped DoF/vignette,
-  runtime OptiScaler language switching, zero-overhead passthrough.
+**Gamut mapping**
 
-### Frame generation
+- `GamutMap` (0..1) compresses out-of-gamut (negative) channels toward luminance
+  after grading, preserving hue and luma.
+- SDR-in-HDR converts **BT.709 → BT.2020 primaries**, so SDR no longer looks
+  oversaturated in an HDR10 container.
 
-OptiScaler FG creates a secondary swap chain with its own DIRECT queue. The
-filter tracks queues per swap chain, follows the active output swap chain with a
-time window (500 ms FG-active / 1500 ms primary-stale), and never submits on the
-FG queue. This fixes the Wuthering Waves `0x887A002B` device removal and allows
-FG to start/stop/recreate without locking the filter onto a dead swap chain.
+**UI / HUD protection**
 
-### License compliance
+- `HudProtectEnable` / `HudProtect` / `HudMargin` / `HudGradeEdges`.
+- Screen-space, temporal-free, **feathered** mask: short high-contrast glyphs and
+  icons, plus an optional soft screen-edge band. A 12 px outer ring rejects long
+  edges (horizon, in-world lines, long bars).
+- Protected pixels skip grading, LUT, gamut compression, sharpen/CAS, clarity,
+  bloom, grain, vignette, DoF and AutoHDR gain. No ghosting or flicker.
+- `HudGradeEdges=1` also keeps big flat HUD panels out of the colour grade (at
+  the cost of a soft ungraded frame).
 
-The v1.1.3 distribution includes full third-party license texts in `LICENSES/`:
+**Presets / UI**
 
-- Dear ImGui (MIT), MinHook (BSD-2-Clause), Microsoft DirectX-Headers (MIT),
-  Khronos Vulkan-Headers (Apache-2.0/MIT), OptiScaler Plugin SDK header (MIT).
-- **No GPL OptiScaler application code** is included; only the MIT-licensed
-  Plugin SDK header.
-- **No OpenRR-ASI, ReShade or FidelityFX CAS code** is included. Those projects
-  are design references only; the CJK font workflow, effect ordering and CAS
-  shader are independent CameraFilters implementations.
-- TheAutomatic's PR #1 is included under the project's MIT license; copyright
-  remains with the contributor.
+- Presets rebuilt: **Default / Cinematic / Natural / Realistic**; Default is
+  exactly neutral. Applying a preset crossfades over ~220 ms.
+- Every control has a localized reset button (`Reset` / `重置` / `リセット`) and
+  a **?** help marker with a translated description.
+- Saturation label fixed; contrast is much gentler (UI 0..2 → shader
+  0.90..1.10); saturation, HDR black and LGG gamma are eased.
+- CAS / sharpen range is now **0–5**.
 
-The ASI was rebuilt after adding source attribution comments; behavior is
-unchanged.
+**Performance**
+
+- HUD mask computed once per frame in the grading pass (13 taps instead of 42);
+  the composite uses only the cheap edge band.
+- DoF 24 → 12 taps, deband 8 → 4, HDR local/AutoHDR 9 → 5, bloom 5 PQ decodes
+  → 1, gamma `pow` skipped at gamma = 1.
+- In-game (Neverness To Everness, D3D12 HDR10) the title screen is back to
+  ~181 FPS from ~177–179 (pre-HUD baseline ~182).
 
 ### Verification
 
-- **10/10 offline tests pass**.
-- **Wuthering Waves**: XeFG on, 120 s stable with `D3D12 filter stable after 300
-  frames`, no device removal.
-- **Neverness To Everness**: tab registered, D3D12 pipeline ready, 300 stable
-  frames.
-- **Arknights Endfield**: plugin loads and registers the tab; launch through the
-  official Hypergryph launcher (direct `Endfield.exe` shows the game's own
-  "startup failed" message).
+- **19/19 offline tests pass** (`tools\run_tests.bat`).
+- Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
+  `D3D12 filter stable after 300 frames`, no device removal.
+- Wuthering Waves: AutoHDR + XeFG stable.
+- Arknights Endfield: plugin loads and the Camera Filters tab is registered.
 
 ### Install
 
@@ -89,12 +80,25 @@ unchanged.
 4. Remove any old `CameraFilters.asi` from the game root.
 5. Press **Insert → PLUGINS → Camera Filters**.
 
+The zip also contains `CameraFilters.example.ini`, the READMEs, `docs/`, and the
+third-party license texts.
+
 ### Language / CJK font
 
 Open **Other → Language** and pick **Auto**, **English**, **中文** or **日本語**.
 If OptiScaler has no CJK font yet, press **Configure CJK Font in OptiScaler.ini**;
 the plugin writes `[Menu] UseHQFont=true` and a `TTFFontPath` to a system font,
 then restart. Until then the tab falls back to English.
+
+### Known limitations
+
+- Local analysis only; no histogram/global scene analysis.
+- No HDR10+ / dynamic metadata.
+- UI/HUD exclusion is a screen-space heuristic; OptiScaler's plugin API does not
+  expose a HUD-less buffer or UI mask, so true per-pixel exclusion is not
+  possible yet. Large flat HUD panels are covered by the edge band (spatial
+  effects) only.
+- SDR mode assumes sRGB-encoded SDR content; it cannot detect that automatically.
 
 ### Credits
 
@@ -110,8 +114,9 @@ See `CREDITS.md` and `THIRD_PARTY_NOTICES.md`.
 ### SHA-256
 
 ```
-CameraFilters.asi               1D836CC02FEAAE13CB9A865C7C0AA1961100BB84FAD3BC9A4B88DC6048D81577
-CameraFilters-v1.1.3-win64.zip  4173EE8F5F41E73A485876EF0BFF5D6643B4B85DBB49331C382A9CFAFE3B237F
+CameraFilters.asi               5C99403587A054E689A12BB4606F798B5DCE6484C804159BE481424ED3DEAEAB
+CameraFilters-v2.0.0-win64.zip  97C2C24C35CAFE8D81CA6404B254FB24ADB64AE29774C922A6992B80DBDFE65C
 ```
 
-See `README.md` for build, tests and troubleshooting.
+See `README.md` for build, tests and troubleshooting, and `docs/AUTOHDR.md` for
+the HDR modes, AutoHDR algorithm, gamut mapping and HUD mask details.

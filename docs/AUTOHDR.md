@@ -1,7 +1,7 @@
-# HDR modes and AutoHDR (local build)
+# HDR modes, AutoHDR and UI/HUD protection (v2.0.0)
 
-This branch adds a single **HDR mode** selector at the top of the HDR section.
-It is **local/unpublished**; the released v1.1.3 does not contain it.
+CameraFilters 2.0 adds a single **HDR mode** selector at the top of the HDR
+section, plus gamut mapping and screen-space UI/HUD protection.
 
 ## Modes
 
