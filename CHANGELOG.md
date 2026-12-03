@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased — post-2.0.1
+## v2.0.2 — 2026-12-04
+
+Bug-fix + performance update over 2.0.1: the OptiScaler tab now appears with the
+dxgi/winmm proxy injection, paper white is no longer inverted, and the grade
+pass is cheaper.
 
 - **OptiScaler tab missing with dxgi/winmm injection**: `OptiPluginInit` is now
   loader-lock safe. It schedules the hook worker and registers the tab before

@@ -1,48 +1,57 @@
-## CameraFilters v2.0.1
+## CameraFilters v2.0.2
 
-Performance update for **CameraFilters 2.0** (HDR modes + AutoHDR, gamut mapping,
-UI/HUD protection, rebuilt presets, localized UI). See the
-[v2.0.0 release](https://github.com/D-PhoebeFOX/CameraFilters/releases/tag/v2.0.0)
-for the full feature list.
+Bug-fix + performance update over **v2.0.1**. It includes the single-pass merge
+from 2.0.1 plus the fixes below, so 2.0.2 replaces 2.0.1.
 
-### What changed
+### Fixes
 
-**Grade + tone map are merged into one full-resolution pass** on D3D11 and D3D12:
+**OptiScaler tab missing with `dxgi` / `winmm` injection**
 
-- Before: `final` (decode → grade → encode → `rt1`) then `composite` (read `rt1`
-  → sharpen/clarity → decode → tone map → encode → back buffer).
-- Now: one `final` pass does decode → sharpen/CAS/clarity → DoF/grade → gamut →
-  **tone map → display encode** → vignette/grain → `rt1`; the renderer then does
-  a cheap `rt1 → back buffer` copy (D3D11 writes the back buffer directly).
+- With the `dxgi`/`winmm` proxies, OptiScaler loads ASI plugins from its own
+  `DllMain` while the loader lock is held. `OptiPluginInit` used to read INIs,
+  wait for the hook worker and install hooks *before* registering the tab; if
+  that path crashed, OptiScaler's SEH discarded the pending tab
+  (`Crashed in OptiPluginInit, its tabs are removed`) and the tab never appeared.
+- `OptiPluginInit` is now loader-lock safe: it schedules the worker and registers
+  the tab immediately, with no file I/O or waiting. Verified in-game with the
+  `winmm` proxy (Neverness To Everness) and `dxgi` (Wuthering Waves).
 
-The merged path is used when **bloom, LUT, AutoHDR and HDR local tone mapping are
-off**; those still use the two-pass path (they need the graded half-res source or
-graded analysis). **Vulkan keeps the two-pass path** for now.
+**Tab discoverability**
 
-DoF, deband, sharpen/CAS, clarity, vignette, grain and HUD protection all stay in
-the merged pass.
+- The sidebar label is localized: `Camera Filters` / **相机滤镜** /
+  `カメラフィルター`.
+- The host module path is logged once (`opti_menu: host module: ...`), which
+  identifies the OptiScaler build.
+- New `StandaloneMenu=1` fallback: keeps the F12 overlay available even when the
+  OptiScaler tab registered, for OptiScaler builds/menus that do not render
+  plugin tabs.
 
-### Measured
+**Paper white direction was inverted**
 
-Neverness To Everness (D3D12 / HDR10 PQ), title screen, `Saturation=1.1`,
-`Contrast=1.3`, `SharpenAmount=0.2`, HUD protection on:
+- Higher paper white is now brighter (203 = neutral). Native HDR uses
+  `sqrt(paperWhite/203)`; SDR-in-HDR maps SDR white directly to paper white.
+- `pixels_hdr-paper`: paper 400 -> ~0.5435 PQ (was ~0.4744).
 
-| Build | FPS |
-| --- | --- |
-| Two-pass, similar look | ~175 |
-| **Merged single-pass (this release)** | **188.0** |
+**HDR black point was too sensitive**
 
-The log prints the active path once, e.g. `D3D12 path: single-pass (merged)` or
-`two-pass`.
+- `TuneHdrBlack` is now 0.15x (`0..0.1` -> `0..0.015`), so the whole slider is
+  very gentle. Default is still 0.
+
+### Performance
+
+- Exposure/temperature/tint `exp2` gains are precomputed in `FillCB`, removing
+  4 `exp2` calls per pixel from the grade pass.
+- Neverness To Everness (D3D12 HDR10, merged single-pass, Saturation 1.1 /
+  Contrast 1.3 / Sharpen 0.2): ~184.5 FPS with HUD protection, ~185.3 without
+  (was ~181.6 before the gains).
 
 ### Verification
 
-- **19/19 offline tests pass** (`tools\run_tests.bat`); most pixel tests now
-  exercise the merged path, while `pixels_bloom` and `pixels_autohdr*` cover the
-  two-pass fallback.
-- GitHub Actions: `main` and `v2.0.1` builds are green.
-- Neverness To Everness: `D3D12 filter stable after 300 frames`, no device
-  removal.
+- **19/19 offline tests pass** (`tools\run_tests.bat`).
+- GitHub Actions: `main` and `v2.0.2` builds are green.
+- Neverness To Everness: tab registered with the `winmm` proxy, merged path
+  active, `D3D12 filter stable after 300 frames`.
+- Wuthering Waves: `dxgi` proxy, `OptiPluginInit done`.
 
 ### Install
 
@@ -54,7 +63,10 @@ The log prints the active path once, e.g. `D3D12 path: single-pass (merged)` or
    LoadAsiPlugins=true
    ```
 4. Remove any old `CameraFilters.asi` from the game root.
-5. Press **Insert → PLUGINS → Camera Filters**.
+5. Press **Insert → PLUGINS → Camera Filters** (left sidebar, bottom).
+
+If the tab still does not appear on a specific OptiScaler build, add
+`StandaloneMenu=1` to `CameraFilters.ini` and press **F12**.
 
 ### Known limitations
 
@@ -62,13 +74,12 @@ The log prints the active path once, e.g. `D3D12 path: single-pass (merged)` or
 - Bloom, LUT, AutoHDR and HDR local tone keep the two-pass pipeline.
 - UI/HUD exclusion is a screen-space heuristic (OptiScaler's plugin API does not
   expose a HUD-less buffer or UI mask).
-- SDR mode assumes sRGB-encoded SDR content.
 
 ### SHA-256
 
 ```
-CameraFilters.asi               D8C4A50D07E495295D7C84BDA00AA3EF8EBEAF38A8D8E95E98E5F1289AD97BC6
-CameraFilters-v2.0.1-win64.zip  B63425FCE5450420B5B5DBF6131CF57C807CE134FEE739D5153727FB68634FC8
+CameraFilters.asi               9D798DCB48916010A4524BF6622C93B8AE0769DD9C73DE88B752D5DD3B539F6A
+CameraFilters-v2.0.2-win64.zip  513CDC78D632DB646D600E8665477933F2050B4A93FE0D7113B6C661E634FBCA
 ```
 
 See `README.md`, `docs/AUTOHDR.md` and `docs/PERFORMANCE.md` for details.
