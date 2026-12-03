@@ -243,7 +243,7 @@ tools\run_tests.bat
 ```
 
 The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
-**18 checks**:
+**19 checks**:
 
 | Test | What it proves |
 | --- | --- |
@@ -254,6 +254,7 @@ The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
 | `pixels_bloom` | brightpass / blur / composite chain |
 | `pixels_hud` | UI/HUD mask protects a thin line, graders the background |
 | `pixels_gamut` | BT.709 → BT.2020 SDR-in-HDR conversion |
+| `pixels_grain` | grain still varies after moving to the grade pass |
 | `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` |
 | `pixels_hdr-exp` | 0.5-stop exposure mapping |
 | `pixels_hdr-mode1` | forced HDR10 PQ |
@@ -268,7 +269,7 @@ The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
 Expected tail:
 
 ```
-PASS: 18   FAIL: 0
+PASS: 19   FAIL: 0
 ```
 
 ## Troubleshooting

@@ -76,6 +76,13 @@ roughly 4–6 px around a glyph instead of cutting at its edge, and the band ram
 over its whole margin, so protected and graded pixels blend instead of showing a
 hard seam.
 
+For performance the thin mask is computed **once per frame in the grading pass**
+(13 taps). The composite pass only uses the cheap edge band, and grain was moved
+into the grading pass, so HUD protection costs roughly one 13-tap mask per frame
+instead of two 21-tap masks. Trade-off: the composite's sharpen/clarity/bloom use
+only the edge band, so text is no longer excluded from those three (CAS is
+contrast-adaptive and grain is still excluded).
+
 Protected pixels skip grading, gamut compression, LUT, sharpen/CAS, clarity,
 bloom, grain, vignette and DoF (and AutoHDR gain). Because there is no temporal
 accumulation, the mask cannot ghost; if a bright scene detail loses the grade,

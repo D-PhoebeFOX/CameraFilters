@@ -49,7 +49,7 @@ call :run test_opti_host.exe "" "opti_host_english"
 call :run test_opti_host.exe "" "opti_host_chinese"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
-for %%m in (gray dof bloom hud gamut hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper autohdr autohdr-dark filmic advanced) do (
+for %%m in (gray dof bloom hud gamut grain hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper autohdr autohdr-dark filmic advanced) do (
     del /q OptiScaler.ini 2>nul
     call :run test_d3d12_pixels.exe "%%m" "pixels_%%m"
 )

@@ -109,5 +109,14 @@ void main()
         c = mix(c, ubo.vignetteColor.rgb, clamp(f, 0.0, 1.0));
     }
 
+    // Grain lives here now, so the composite pass does not need the expensive
+    // HUD mask (it only uses the cheap edge band there).
+    if ((ubo.flags & FLAG_GRAIN) != 0)
+    {
+        vec2 p = gl_FragCoord.xy + vec2(5.588238) * mod(ubo.frame, 64.0);
+        float n = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+        c += (n - 0.5) * ubo.grainAmount * (1.0 - hudSpatial);
+    }
+
     outColor = vec4(FinishOutput(c), 1.0);
 }

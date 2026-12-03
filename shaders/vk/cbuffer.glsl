@@ -347,32 +347,25 @@ float HudThin(vec2 uv)
     float mn = c0;
     float mx = c0;
     float v;
-    // Inner detail: axis + diagonal at 2 px, plus axis at 5 px.
+    // Inner detail along the axes at 2 px and 5 px. Axis-only keeps the tap
+    // count low; diagonal strokes are still crossed by one of the axes.
     v = SampleLuma(uv + vec2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2(-1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2(-1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2( 5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2(-5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2( 0.0,  5.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + vec2( 0.0, -5.0) * t); mn = min(mn, v); mx = max(mx, v);
 
-    // Outer ring at 12 px: flat = short glyph, high-contrast = long edge.
+    // Outer ring at 12 px (axes only): flat = short glyph, high-contrast = long edge.
     float o0 = SampleLuma(uv + vec2( 12.0,  0.0) * t);
     float o1 = SampleLuma(uv + vec2(-12.0,  0.0) * t);
     float o2 = SampleLuma(uv + vec2( 0.0,  12.0) * t);
     float o3 = SampleLuma(uv + vec2( 0.0, -12.0) * t);
-    float o4 = SampleLuma(uv + vec2( 8.485,  8.485) * t);
-    float o5 = SampleLuma(uv + vec2(-8.485,  8.485) * t);
-    float o6 = SampleLuma(uv + vec2( 8.485, -8.485) * t);
-    float o7 = SampleLuma(uv + vec2(-8.485, -8.485) * t);
-    float outerAvg = (o0 + o1 + o2 + o3 + o4 + o5 + o6 + o7) * 0.125;
-    float outerMax = max(max(max(o0, o1), max(o2, o3)), max(max(o4, o5), max(o6, o7)));
-    float outerMin = min(min(min(o0, o1), min(o2, o3)), min(min(o4, o5), min(o6, o7)));
+    float outerAvg = (o0 + o1 + o2 + o3) * 0.25;
+    float outerMax = max(max(o0, o1), max(o2, o3));
+    float outerMin = min(min(o0, o1), min(o2, o3));
     float outerRange = outerMax - outerMin;
 
     float range = mx - mn;

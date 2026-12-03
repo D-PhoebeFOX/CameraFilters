@@ -105,6 +105,17 @@ void WriteTestIni(const char* mode)
                 "Clarity=1\nClarityRadius=2\nVibranceMode=1\nAdvancedColor=1\n"
                 "ToneCurve=1\nCurveStrength=0\n"
                 "BloomEnable=0\nDofEnable=0\nLutPath=\n");
+    } else if (strcmp(mode, "grain") == 0) {
+        // Grain moved to the final pass; two neighbouring centre pixels must
+        // still differ, and the overall level must stay near the input.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0.5\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HudProtectEnable=0\nLutPath=\n");
     } else if (strcmp(mode, "hud") == 0) {
         // A thin saturated line on a flat background: the HUD mask must keep
         // the line coloured while the background still gets saturated to grey.
@@ -180,6 +191,7 @@ int main(int argc, char** argv)
     const bool hdrPaper = strcmp(mode, "hdr-paper") == 0;
     const bool gamut = strcmp(mode, "gamut") == 0;
     const bool hud = strcmp(mode, "hud") == 0;
+    const bool grain = strcmp(mode, "grain") == 0;
     const bool filmic = strcmp(mode, "filmic") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr ||
                      hdrPaper || gamut;
@@ -199,6 +211,7 @@ int main(int argc, char** argv)
     else if (advanced) modeName = "advanced";
     else if (filmic) modeName = "filmic";
     else if (hud) modeName = "hud";
+    else if (grain) modeName = "grain";
     else if (dof) modeName = "dof";
     printf("mode = %s\n", modeName);
 
@@ -406,6 +419,20 @@ int main(int argc, char** argv)
                         fabsf(b - expected) < 0.02f;
         printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 17;
+    }
+
+    if (grain) {
+        const BYTE* a = at(32, 32);
+        const BYTE* c = at(34, 32);
+        const int ar = a[0], ag = a[1], ab = a[2];
+        const int cr = c[0], cg = c[1], cb = c[2];
+        readback->Unmap(0, nullptr);
+        const int diff = std::abs(ar - cr) + std::abs(ag - cg) + std::abs(ab - cb);
+        printf("grain A=(%d,%d,%d) B=(%d,%d,%d) diff=%d\n", ar, ag, ab, cr, cg, cb, diff);
+        // Grain is +-0.25 at amount 0.5; neighbouring pixels must not be equal.
+        const bool ok = diff >= 6 && ar > 100 && cr > 100;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 23;
     }
 
     if (hud) {

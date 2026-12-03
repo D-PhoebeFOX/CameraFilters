@@ -61,6 +61,18 @@
     margin. This removes the hard HUD/scene seam.
 - **Preset crossfade**: applying a preset eases the live values over ~220 ms
   instead of snapping (INI is written with the final target immediately).
+
+### Performance: HUD mask is nearly free
+
+- The thin HUD mask was computed in **both** full-resolution passes (21 taps
+  each). It is now computed **once** in the grading pass (13 taps), and the
+  composite pass only uses the cheap edge band (0 taps).
+- Grain moved into the grading pass, so it still respects the HUD mask without
+  needing the mask in the composite.
+- Net: HUD protection went from ~42 to ~13 texture taps per pixel. In-game
+  (Neverness To Everness, D3D12 HDR10) the title screen went from ~177–179 FPS
+  back to ~181 FPS (the pre-HUD baseline was ~182).
+- New `pixels_grain` test (grain still varies between neighbouring pixels).
   - Conservative by design; true HUD-less exclusion is not exposed by the
     OptiScaler plugin API. See `docs/AUTOHDR.md`.
 - Tests: `pixels_hud` (thin red line stays red while the background is graded)

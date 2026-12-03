@@ -378,33 +378,26 @@ float HudThin(float2 uv)
     float c0 = SampleLuma(uv);
     float mn = c0, mx = c0;
     float v;
-    // Inner detail: axis + diagonal at 2 px, plus axis at 5 px.
+    // Inner detail along the axes at 2 px and 5 px. Axis-only keeps the tap
+    // count low; diagonal strokes are still crossed by one of the axes.
     v = SampleLuma(uv + float2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + float2( 1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + float2(-1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + float2( 1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + float2(-1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2(-5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 0.0,  5.0) * t); mn = min(mn, v); mx = max(mx, v);
     v = SampleLuma(uv + float2( 0.0, -5.0) * t); mn = min(mn, v); mx = max(mx, v);
 
-    // Outer ring at 12 px: a flat ring means a short glyph, a high-contrast ring
-    // means a long edge, which the edge band handles instead.
+    // Outer ring at 12 px (axes only): a flat ring means a short glyph, a
+    // high-contrast ring means a long edge, which the edge band handles instead.
     float o0 = SampleLuma(uv + float2( 12.0,  0.0) * t);
     float o1 = SampleLuma(uv + float2(-12.0,  0.0) * t);
     float o2 = SampleLuma(uv + float2( 0.0,  12.0) * t);
     float o3 = SampleLuma(uv + float2( 0.0, -12.0) * t);
-    float o4 = SampleLuma(uv + float2( 8.485,  8.485) * t);
-    float o5 = SampleLuma(uv + float2(-8.485,  8.485) * t);
-    float o6 = SampleLuma(uv + float2( 8.485, -8.485) * t);
-    float o7 = SampleLuma(uv + float2(-8.485, -8.485) * t);
-    float outerAvg = (o0 + o1 + o2 + o3 + o4 + o5 + o6 + o7) * 0.125;
-    float outerMax = max(max(max(o0, o1), max(o2, o3)), max(max(o4, o5), max(o6, o7)));
-    float outerMin = min(min(min(o0, o1), min(o2, o3)), min(min(o4, o5), min(o6, o7)));
+    float outerAvg = (o0 + o1 + o2 + o3) * 0.25;
+    float outerMax = max(max(o0, o1), max(o2, o3));
+    float outerMin = min(min(o0, o1), min(o2, o3));
     float outerRange = outerMax - outerMin;
 
     float range = mx - mn;
@@ -546,6 +539,15 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         c = lerp(c, vignetteColor.rgb, saturate(f));
     }
 
+    // Grain lives here now, so the composite pass does not need the expensive
+    // HUD mask (it only uses the cheap edge band there).
+    if (flags & FLAG_GRAIN)
+    {
+        float2 p = pos.xy + float2(5.588238, 5.588238) * fmod(frame, 64.0);
+        float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+        c += (n - 0.5) * grainAmount * (1.0 - hudSpatial);
+    }
+
     return float4(FinishOutput(c), 1.0);
 }
 )HLSL";
@@ -636,9 +638,10 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
 
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
-    float thin = HudThin(uv);
-    float hudSpatial = HudSpatialLevel(thin, uv);
-    float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
+    // The thin HUD mask is computed once in the final pass; this pass only needs
+    // the cheap edge band, so it adds no texture taps.
+    float hudSpatial = saturate(HudEdgeBand(uv) * saturate(hudProtect));
+    float hudGrade = hudSpatial;
     float3 sharpened = raw;
     if (flags & FLAG_CAS)
         sharpened = ApplyCAS(uv, sharpened);
@@ -718,13 +721,6 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     else if (flags & FLAG_BLOOM)
     {
         c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
-    }
-
-    if (flags & FLAG_GRAIN)
-    {
-        float2 p = pos.xy + float2(5.588238, 5.588238) * fmod(frame, 64.0);
-        float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
-        c += (n - 0.5) * grainAmount * (1.0 - hudSpatial);
     }
 
     return float4(FinishOutput(c), 1.0);

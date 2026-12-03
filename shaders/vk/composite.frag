@@ -27,9 +27,10 @@ void main()
     bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;
 
     vec3 raw = textureLod(tColor, vUv, 0.0).rgb;
-    float thin = HudThin(vUv);
-    float hudSpatial = HudSpatialLevel(thin, vUv);
-    float hudGrade = ((ubo.flags & FLAG_HUD_GRADE_EDGES) != 0) ? hudSpatial : HudGradeLevel(thin);
+    // The thin HUD mask is computed once in the final pass; this pass only needs
+    // the cheap edge band, so it adds no texture taps.
+    float hudSpatial = clamp(HudEdgeBand(vUv) * clamp(ubo.hudProtect, 0.0, 1.0), 0.0, 1.0);
+    float hudGrade = hudSpatial;
     vec3 sharpened = raw;
     if ((ubo.flags & FLAG_CAS) != 0)
         sharpened = ApplyCAS(vUv, sharpened);
@@ -104,13 +105,6 @@ void main()
     else if ((ubo.flags & FLAG_BLOOM) != 0)
     {
         c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity * (1.0 - hudSpatial);
-    }
-
-    if ((ubo.flags & FLAG_GRAIN) != 0)
-    {
-        vec2 p = gl_FragCoord.xy + vec2(5.588238) * mod(ubo.frame, 64.0);
-        float n = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-        c += (n - 0.5) * ubo.grainAmount * (1.0 - hudSpatial);
     }
 
     outColor = vec4(FinishOutput(c), 1.0);
