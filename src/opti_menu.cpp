@@ -1097,8 +1097,10 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
     logg::Write("opti_menu: CJK font ready at launch=%d (language=%d)", g_optiFontReadyAtLaunch ? 1 : 0,
                 g_settings.language);
 
+    // Localize the sidebar label too, so Chinese/Japanese users can find it
+    // without looking for the English "Camera Filters".
     const bool ok = api->RegisterTab(
-        plugin, "Camera Filters",
+        plugin, i18n::Tr3("Camera Filters", "相机滤镜", "カメラフィルター"),
         i18n::Tr3("ReShade-style camera filters: color, sharpen, vignette, grain, bloom, DoF, LUT",
                   "ReShade 风格相机滤镜：颜色、锐化、暗角、颗粒、泛光、景深、LUT",
                   "ReShade 風カメラフィルター：色、シャープ、周辺減光、粒子、ブルーム、被写界深度、LUT"),
@@ -1112,6 +1114,20 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
 
     g_active = true;
     logg::Write("opti_menu: registered tab in the OptiScaler menu (API v%u, size %u)", api->version, api->size);
+
+    // Log the host module path once. When a user reports "no tab", the path /
+    // folder usually identifies the OptiScaler build (fork, nightly, repack).
+    HMODULE host = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(api->RegisterTab), &host) &&
+        host) {
+        wchar_t pathW[MAX_PATH] = {};
+        if (GetModuleFileNameW(host, pathW, MAX_PATH) > 0) {
+            char pathU[MAX_PATH * 3] = {};
+            WideCharToMultiByte(CP_UTF8, 0, pathW, -1, pathU, sizeof(pathU) - 1, nullptr, nullptr);
+            logg::Write("opti_menu: host module: %s", pathU);
+        }
+    }
     return true;
 }
 

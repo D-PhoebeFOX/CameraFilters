@@ -153,7 +153,10 @@ int main(int argc, char** argv)
         printf("draw callback ran 3x, %d widget calls\n", g_widgetCalls);
     }
 
-    const bool ok = accepted && g_tabCount == 1 && strcmp(g_tabName, "Camera Filters") == 0 && g_draw != nullptr;
+    // The sidebar label is localized at registration time.
+    const bool nameOk = strcmp(g_tabName, "Camera Filters") == 0 || strcmp(g_tabName, "相机滤镜") == 0 ||
+                        strcmp(g_tabName, "カメラフィルター") == 0;
+    const bool ok = accepted && g_tabCount == 1 && nameOk && g_draw != nullptr;
     printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 3;
 }
