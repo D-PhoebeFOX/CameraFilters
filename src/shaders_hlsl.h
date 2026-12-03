@@ -5,14 +5,16 @@
 #include <stdint.h>
 
 namespace cfx {
+struct Settings;
+
 namespace shaders {
 
 extern const char* kVsSrc;     // fullscreen triangle
-extern const char* kPsFinal;   // color grade + sharpen + DoF + LUT + vignette + grain
+extern const char* kPsFinal;   // color grade + DoF + LUT + vignette
 extern const char* kPsBright;  // bloom brightpass (writes half-res)
 extern const char* kPsBlurH;   // separable gaussian, horizontal
 extern const char* kPsBlurV;   // separable gaussian, vertical
-extern const char* kPsComposite; // final composite (graded + bloom)
+extern const char* kPsComposite; // sharpen/CAS + clarity + bloom + HDR tonemap + grain
 
 enum {
     FLAG_SHARPEN = 1,
@@ -100,6 +102,16 @@ inline float TuneBrightness(float v)
 {
     return v * 0.15f; // slider +-1 -> +-0.15 in shader space
 }
+
+struct CBFormatFlags {
+    bool isPq = false;
+    bool isScRgb = false;
+    bool isSrgbUnorm = false;
+};
+
+// Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.
+void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
+            int lutSize, float peakNits, const CBFormatFlags& fmtFlags);
 
 } // namespace shaders
 } // namespace cfx

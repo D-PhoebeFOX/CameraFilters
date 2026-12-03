@@ -178,9 +178,20 @@ vec3 ApplyColorGradingLinear(vec3 c)
     return max(c, vec3(0.0));
 }
 
+vec3 DecodeToWorkLinear(vec3 c)
+{
+    if ((ubo.flags & FLAG_PQ) != 0)
+        return ToDisplayLinear(c);
+    if ((ubo.flags & FLAG_SCRGB) != 0)
+        return ToDisplayLinearSCRGB(c);
+    if ((ubo.flags & FLAG_SRGB) != 0)
+        return SRGBToLinear(c);
+    return c;
+}
+
 vec3 ToneMapDisplayLinear(vec3 L, float knee)
 {
-    float peakRel = max(max(ubo.hdrPeakNits, ubo.hdrPaperWhite), ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
+    float peakRel = max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
     peakRel = max(peakRel, 1.0);
     float black = clamp(ubo.hdrBlack, 0.0, 1.0);
     L = max(L - vec3(black), vec3(0.0)) / max(1.0 - black, 1e-3);
@@ -229,6 +240,16 @@ vec3 ApplyDeband(vec2 uv, vec3 c)
     return wsum > 0.0 ? mix(c, sum / wsum, 0.5) : c;
 }
 
+vec3 ApplySharpen(vec2 uv, vec3 c)
+{
+    vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 1.0);
+    vec3 blur = (textureLod(tColor, uv + vec2(o.x, 0.0), 0.0).rgb +
+                 textureLod(tColor, uv - vec2(o.x, 0.0), 0.0).rgb +
+                 textureLod(tColor, uv + vec2(0.0, o.y), 0.0).rgb +
+                 textureLod(tColor, uv - vec2(0.0, o.y), 0.0).rgb) * 0.25;
+    return c + (c - blur) * ubo.sharpenAmount;
+}
+
 vec3 ApplyCAS(vec2 uv, vec3 c)
 {
     vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 1.0);
@@ -239,9 +260,13 @@ vec3 ApplyCAS(vec2 uv, vec3 c)
     vec3 avg = (n + s + w + e) * 0.25;
     vec3 mn = min(min(n, s), min(w, e));
     vec3 mx = max(max(n, s), max(w, e));
-    vec3 amp = clamp(min(mn, vec3(1.0) - mx) / max(mx, vec3(1e-4)), 0.0, 1.0);
+    float scale = ((ubo.flags & FLAG_SCRGB) != 0) ? max(max(max(mx.r, mx.g), mx.b), 1.0) : 1.0;
+    vec3 mnN = mn / scale;
+    vec3 mxN = mx / scale;
+    vec3 amp = clamp(min(mnN, vec3(1.0) - mxN) / max(mxN, vec3(1e-4)), 0.0, 1.0);
     vec3 peak = -0.15 * amp + 0.30;
-    return clamp(c + (c - avg) * peak * ubo.sharpenAmount, 0.0, 1.0);
+    vec3 outC = c + (c - avg) * peak * ubo.sharpenAmount;
+    return ((ubo.flags & FLAG_HDR) != 0) ? max(outC, vec3(0.0)) : clamp(outC, 0.0, 1.0);
 }
 
 vec3 ApplyClarity(vec2 uv, vec3 c)

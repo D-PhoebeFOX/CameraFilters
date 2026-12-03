@@ -43,6 +43,8 @@ bool g_open = false;
 bool g_standaloneEnabled = true;
 ImGuiContext* g_ctx = nullptr;
 RenderApi g_activeBackend = RenderApi::None;
+void* g_backendOwner = nullptr;
+void (*g_backendShutdown)(void*) = nullptr;
 WNDPROC g_origWndProc = nullptr;
 char g_lutStatus[512] = { 0 };
 // True when SetupFonts merged a CJK font into the standalone atlas. The
@@ -126,9 +128,11 @@ std::wstring PickCjkFontW(int language)
     GetWindowsDirectoryW(winDir, MAX_PATH);
     const std::wstring dir = std::wstring(winDir) + L"\\Fonts\\";
 
-    static const wchar_t* kChinese[] = { L"msyh.ttc", L"msyhbd.ttc", L"simhei.ttf", L"simsun.ttc" };
-    static const wchar_t* kJapanese[] = { L"YuGothR.ttc", L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc", L"msmincho.ttc" };
-    static const wchar_t* kAny[] = { L"msyh.ttc", L"simhei.ttf", L"msgothic.ttc", L"malgun.ttf", L"simsun.ttc" };
+    static const wchar_t* kChinese[] = { L"msyh.ttc", L"msyhbd.ttc", L"simhei.ttf", L"simsun.ttc", nullptr };
+    static const wchar_t* kJapanese[] = { L"YuGothR.ttc", L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc",
+                                          L"msmincho.ttc", nullptr };
+    static const wchar_t* kAny[] = { L"msyh.ttc", L"simhei.ttf", L"msgothic.ttc", L"malgun.ttf", L"simsun.ttc",
+                                     nullptr };
 
     const wchar_t** lists[3] = {
         language == 3 ? kJapanese : kChinese,
@@ -209,6 +213,13 @@ LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 // ---------------------------------------------------------------------------
 // Menu drawing
 // ---------------------------------------------------------------------------
+void Slider(const char* label, float* value, float minValue, float maxValue, const char* fmt, const char* key)
+{
+    ImGui::SliderFloat(label, value, minValue, maxValue, fmt);
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        settings::SetFloat(key, *value);
+}
+
 void DrawMenu()
 {
     using i18n::Key;
@@ -247,38 +258,28 @@ void DrawMenu()
 
     // Color ----------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::ColorSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f"))
-            settings::SetFloat("Exposure", g_settings.exposure);
-        if (ImGui::SliderFloat(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f"))
-            settings::SetFloat("Temperature", g_settings.temperature);
-        if (ImGui::SliderFloat(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f"))
-            settings::SetFloat("Tint", g_settings.tint);
-        if (ImGui::SliderFloat(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f"))
-            settings::SetFloat("Brightness", g_settings.brightness);
-        if (ImGui::SliderFloat(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f"))
-            settings::SetFloat("Contrast", g_settings.contrast);
-        if (ImGui::SliderFloat(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f"))
-            settings::SetFloat("Saturation", g_settings.saturation);
-        if (ImGui::SliderFloat(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f"))
-            settings::SetFloat("Gamma", g_settings.gamma);
+        Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
+        Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
+        Slider(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint");
+        Slider(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness");
+        Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f", "Contrast");
+        Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
+        Slider(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma");
     }
 
     // Sharpen ----------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::SharpenSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f"))
-            settings::SetFloat("SharpenAmount", g_settings.sharpenAmount);
-        if (ImGui::SliderFloat(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f"))
-            settings::SetFloat("SharpenRadius", g_settings.sharpenRadius);
+        Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 1.5f, "%.2f", "SharpenAmount");
+        Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius");
         ImGui::TextDisabled("%s", i18n::Tr(Key::SharpenTooltip));
     }
 
     // Vignette ----------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::VignetteSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f"))
-            settings::SetFloat("VignetteStrength", g_settings.vignetteStrength);
-        if (ImGui::SliderFloat(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f"))
-            settings::SetFloat("VignetteRadius", g_settings.vignetteRadius);
-        if (ImGui::ColorEdit3(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor)) {
+        Slider(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f", "VignetteStrength");
+        Slider(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f", "VignetteRadius");
+        ImGui::ColorEdit3(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor);
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
             settings::SetFloat("VignetteR", g_settings.vignetteColor[0]);
             settings::SetFloat("VignetteG", g_settings.vignetteColor[1]);
             settings::SetFloat("VignetteB", g_settings.vignetteColor[2]);
@@ -287,8 +288,7 @@ void DrawMenu()
 
     // Grain --------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::GrainSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f"))
-            settings::SetFloat("GrainAmount", g_settings.grainAmount);
+        Slider(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f", "GrainAmount");
         ImGui::TextDisabled("%s", i18n::Tr(Key::GrainTooltip));
     }
 
@@ -299,12 +299,9 @@ void DrawMenu()
             g_settings.bloomEnabled = b;
             settings::SetBool("BloomEnable", b);
         }
-        if (ImGui::SliderFloat(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f"))
-            settings::SetFloat("BloomThreshold", g_settings.bloomThreshold);
-        if (ImGui::SliderFloat(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f"))
-            settings::SetFloat("BloomIntensity", g_settings.bloomIntensity);
-        if (ImGui::SliderFloat(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f"))
-            settings::SetFloat("BloomRadius", g_settings.bloomRadius);
+        Slider(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f", "BloomThreshold");
+        Slider(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity");
+        Slider(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f", "BloomRadius");
     }
 
     // Depth of field -------------------------------------------------------------
@@ -314,36 +311,26 @@ void DrawMenu()
             g_settings.dofEnabled = b;
             settings::SetBool("DofEnable", b);
         }
-        if (ImGui::SliderFloat(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f"))
-            settings::SetFloat("DofStrength", g_settings.dofStrength);
-        if (ImGui::SliderFloat(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f"))
-            settings::SetFloat("DofFocusX", g_settings.dofFocusX);
-        if (ImGui::SliderFloat(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f"))
-            settings::SetFloat("DofFocusY", g_settings.dofFocusY);
-        if (ImGui::SliderFloat(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f"))
-            settings::SetFloat("DofFocusRadius", g_settings.dofFocusRadius);
-        if (ImGui::SliderFloat(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f"))
-            settings::SetFloat("DofBlurScale", g_settings.dofBlurScale);
+        Slider(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f", "DofStrength");
+        Slider(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f", "DofFocusX");
+        Slider(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f", "DofFocusY");
+        Slider(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f", "DofFocusRadius");
+        Slider(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f", "DofBlurScale");
         ImGui::TextDisabled("%s", i18n::Tr(Key::DofTooltip));
     }
 
     // HDR10 (PQ) tone mapping -------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr3("HDR (PQ)", "HDR (PQ)", "HDR (PQ)"), ImGuiTreeNodeFlags_DefaultOpen)) {
-        if (ImGui::SliderFloat(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
-                               &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f"))
-            settings::SetFloat("HdrPaperWhite", g_settings.hdrPaperWhite);
-        if (ImGui::SliderFloat(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"),
-                               &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f"))
-            settings::SetFloat("HdrPeakNits", g_settings.hdrPeakNits);
-        if (ImGui::SliderFloat(i18n::Tr3("Black point", "黑场", "黒レベル"),
-                               &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f"))
-            settings::SetFloat("HdrBlack", g_settings.hdrBlack);
-        if (ImGui::SliderFloat(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"),
-                               &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f"))
-            settings::SetFloat("HdrLocal", g_settings.hdrLocal);
-        if (ImGui::SliderFloat(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"),
-                               &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f"))
-            settings::SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
+        Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
+               &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
+        Slider(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"),
+               &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits");
+        Slider(i18n::Tr3("Black point", "黑场", "黒レベル"),
+               &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack");
+        Slider(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"),
+               &g_settings.hdrLocal, 0.0f, 1.0f, "%.2f", "HdrLocal");
+        Slider(i18n::Tr3("Local radius (px)", "局部半径 (像素)", "ローカル半径 (px)"),
+               &g_settings.hdrLocalRadius, 1.0f, 16.0f, "%.0f", "HdrLocalRadius");
         ImGui::TextDisabled("%s", i18n::Tr3("Only active on HDR10 (PQ) swap chains.",
                                             "仅在 HDR10 (PQ) 交换链上生效。",
                                             "HDR10 (PQ) スワップチェーンでのみ有効です。"));
@@ -560,6 +547,30 @@ void SetActiveBackend(RenderApi api)
     g_activeBackend = api;
 }
 
+void ClaimRendererBackend(void* owner, void (*shutdownFn)(void*))
+{
+    if (g_backendOwner && g_backendOwner != owner) {
+        void* prevOwner = g_backendOwner;
+        auto prevShutdown = g_backendShutdown;
+        g_backendOwner = nullptr;
+        g_backendShutdown = nullptr;
+        g_activeBackend = RenderApi::None;
+        if (prevShutdown)
+            prevShutdown(prevOwner);
+    }
+    g_backendOwner = owner;
+    g_backendShutdown = shutdownFn;
+}
+
+void ReleaseRendererBackend(void* owner)
+{
+    if (g_backendOwner == owner) {
+        g_backendOwner = nullptr;
+        g_backendShutdown = nullptr;
+        g_activeBackend = RenderApi::None;
+    }
+}
+
 void MakeCurrent()
 {
     if (g_ctx)
@@ -700,7 +711,11 @@ void LoadSettingsFromIni()
     // Clamp to the current (gentle) slider ranges. Older ini files may contain
     // values from the much wider ranges (e.g. Exposure=5), which would look
     // like a flashbang on the first frame otherwise.
-    auto clamp = [](float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); };
+    auto clamp = [](float v, float lo, float hi) {
+        if (!(v == v))
+            return lo;
+        return v < lo ? lo : (v > hi ? hi : v);
+    };
     g_settings.exposure = clamp(g_settings.exposure, -3.0f, 3.0f);
     g_settings.temperature = clamp(g_settings.temperature, -1.0f, 1.0f);
     g_settings.tint = clamp(g_settings.tint, -1.0f, 1.0f);
@@ -712,11 +727,16 @@ void LoadSettingsFromIni()
     g_settings.sharpenRadius = clamp(g_settings.sharpenRadius, 1.0f, 3.0f);
     g_settings.vignetteStrength = clamp(g_settings.vignetteStrength, 0.0f, 1.0f);
     g_settings.vignetteRadius = clamp(g_settings.vignetteRadius, 0.2f, 1.5f);
+    for (int i = 0; i < 3; ++i)
+        g_settings.vignetteColor[i] = clamp(g_settings.vignetteColor[i], 0.0f, 1.0f);
     g_settings.grainAmount = clamp(g_settings.grainAmount, 0.0f, 0.5f);
     g_settings.bloomThreshold = clamp(g_settings.bloomThreshold, 0.5f, 3.0f);
     g_settings.bloomIntensity = clamp(g_settings.bloomIntensity, 0.0f, 1.5f);
     g_settings.bloomRadius = clamp(g_settings.bloomRadius, 0.5f, 3.0f);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
+    g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
+    g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
+    g_settings.dofFocusRadius = clamp(g_settings.dofFocusRadius, 0.02f, 0.8f);
     g_settings.dofBlurScale = clamp(g_settings.dofBlurScale, 0.2f, 4.0f);
     g_settings.hdrPaperWhite = clamp(g_settings.hdrPaperWhite, 100.0f, 500.0f);
     g_settings.hdrPeakNits = clamp(g_settings.hdrPeakNits, 0.0f, 4000.0f);
