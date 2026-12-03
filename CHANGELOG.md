@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased — single-pass merge (post-2.0.0)
+## v2.0.1 — 2026-12-04
+
+Performance update: the grade and tone map are merged into one full-resolution
+pass on D3D11/D3D12.
 
 - **Single-pass display path**: when bloom, LUT, AutoHDR and HDR local tone
   mapping are off, the final pass now does grade + tone map + encode in one go;
