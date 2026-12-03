@@ -33,9 +33,9 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Presets | **5** (Warm, Cool, Cinematic, Vintage, Black & White) |
 | UI languages | **3** (English, 简体中文, 日本語) |
 | Shader passes | **2 full-res** + **3 half-res** (bloom only) |
-| Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 3-tap composite |
-| Shader taps | ~55 worst case; only enabled effects run |
-| Distribution | **one ASI, ~1.9 MB, no extra DLLs** |
+| Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
+| Shader taps | ~56 worst case; only enabled effects run |
+| Distribution | **one ASI, ~2.1 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
 | Offline tests | **10/10 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
@@ -49,7 +49,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Sharpen | Unsharp mask or CAS (contrast-adaptive sharpening) |
 | Deband | Edge-preserving 3×3 average for gradient banding |
 | Clarity | Local contrast |
-| Bloom | Threshold / intensity / radius + multi-scale (3-tap) glow |
+| Bloom | Threshold / intensity / radius + multi-scale (5-tap) glow |
 | Depth of field | Screen-space approximation (focus X/Y/radius, strength, blur scale) |
 | Vignette / grain | Strength, radius, color / animated noise |
 | LUT | 3D `.cube` files (ReShade-compatible) |
@@ -132,10 +132,12 @@ full HDR remaster.
 - A 1 ms same-back-buffer guard (**Filter once per frame**) prevents frame
   generation from paying the filter cost twice.
 - **Frame generation:** OptiScaler FG creates a secondary swap chain with its
-  own DIRECT queue. v1.1.2 tracks the queue per swap chain and filters the
-  active output swap chain, so it never submits on the FG queue (fixes the
-  Wuthering Waves `0x887A002B` device removal). If FG is active, the final FG
-  output is filtered; a separate login/UI swap chain may not be.
+  own DIRECT queue. v1.1.3 tracks the queue per swap chain and follows the
+  active output swap chain with a time window, so FG can start/stop/recreate
+  without locking the filter onto a dead swap chain. It never submits on the FG
+  queue (fixes the Wuthering Waves `0x887A002B` device removal). If FG is
+  active, the final FG output is filtered; a separate login/UI swap chain may
+  not be.
 - **Crash guard:** `FilterGuard=1` is armed before the first filtered frame and
   cleared after 300 stable frames. If a previous session died while filtering, the
   next launch starts with filters off so the game always boots.
@@ -155,7 +157,7 @@ per-effect render target and no per-frame pipeline creation. See
 | Half-resolution passes | 3 (bright + blurH + blurV), bloom only |
 | Worst-case texture taps | ~55 per pixel, only for enabled effects |
 | VRAM at 1440p, 8-byte HDR format | ~44 MB (D3D12/Vulkan), ~74 MB (D3D11 copy) |
-| Vulkan SPIR-V total | 71,168 bytes |
+| Vulkan SPIR-V total | 73,004 bytes |
 | Shader compile | ~0.4–0.5 s once at pipeline creation, never per frame |
 
 Reference cost on an RX 9070-class GPU (estimates; measure on your system):
@@ -178,6 +180,22 @@ Reference cost on an RX 9070-class GPU (estimates; measure on your system):
   Vulkan `bright.frag.spv` shrank from 14,928 to 10,160 bytes (−31.9%).
 - **Release builds define `NDEBUG`**, so an ImGui assertion cannot abort a game
   session; debug builds can still opt in.
+
+### v1.1.3 hardening (PR #1 by TheAutomatic)
+
+- **Vulkan** 3-slot fence/UBO ring, per-slot submission state, spec-correct
+  `initialLayout`, 2D dummy bloom view, swapchain-format rebuilds and cleanup.
+- **D3D12** ring-buffered CB, runtime DEFAULT-heap 3D LUT upload, menu-only
+  RTV/viewport/heap binding, `fgDedup` COM leak fix, `OnPreResize` GPU wait.
+- **D3D11** back-buffer RTV release + `Flush()` before resize, full GS/HS/DS and
+  16-viewport/scissor state restore.
+- **Hooks** moved DLL notification work off the loader lock, explicit
+  `QueryInterface` for extended DXGI vtable slots, atomic manual detours,
+  `SetColorSpace1` (10-bit SDR vs HDR10 PQ), clean shutdown.
+- **Shaders** scRGB bloom decode fix, 5-tap multi-scale bloom, sharpen on graded
+  `rt1`, CAS HDR headroom, composite grain, corrected DoF golden angle/bokeh.
+- **LUT/UI** `.cube` DOMAIN_MIN/MAX, C-locale parsing, CJK sentinel OOB fix,
+  debounced INI writes, runtime language switch.
 
 ## Build
 
@@ -249,7 +267,7 @@ Log: `<game>\CameraFilters.log`.
 Normal OptiScaler session:
 
 ```
-CameraFilters 1.1.2 loaded (init source: InitializeASI)
+CameraFilters 1.1.3 loaded (init source: InitializeASI)
 opti_menu: registered tab in the OptiScaler menu (API v3, ...)
 D3D12 command queue captured (..., same device)
 D3D12 pipeline ready (fmt=24 2560x1440, 4 command slots)
@@ -297,8 +315,10 @@ docs/                     Architecture and performance notes
 
 - **[OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) — TheAutomatic**:
   the OptiScaler.ini `UseHQFont` / `TTFFontPath` CJK-font workflow that made the
-  Chinese/Japanese UI possible. Only the approach was borrowed; OpenRR-ASI is
-  PolyForm Noncommercial and no code is included.
+  Chinese/Japanese UI possible. TheAutomatic also contributed the v1.1.3
+  review/hardening PR (#1: Vulkan synchronization, D3D12/D3D11 resource
+  lifetimes, HDR shaders, LUT, CJK OOB fix). Only the CJK approach was borrowed;
+  OpenRR-ASI is PolyForm Noncommercial and no OpenRR-ASI code is included.
 - **[ReShade](https://github.com/crosire/reshade) — crosire and contributors**:
   effect ordering, `.cube` LUT convention and preset UX (BSD-3-Clause).
 - **[OptiScaler](https://github.com/optiscaler/OptiScaler)** — host, plugin API

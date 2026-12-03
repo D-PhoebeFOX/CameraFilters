@@ -1,5 +1,53 @@
 # Changelog
 
+## v1.1.3 — 2026-12-03
+
+Merged review/hardening PR **#1 by TheAutomatic** (OpenRR-ASI), plus the
+frame-generation work from v1.1.2.
+
+### Stability / correctness
+- **Vulkan**: 3-slot fence/UBO ring buffer with per-slot submission state,
+  spec-correct `initialLayout`, 1×1 2D dummy bloom view, swapchain-format
+  rebuilds, and resource cleanup on `Destroy`/init failure.
+- **D3D12**: ring-buffered constant buffer, runtime DEFAULT-heap 3D LUT upload
+  via staging buffer + `CopyTextureRegion`, menu-only RTV/viewport/heap binding,
+  `fgDedup` COM leak fix, `ImGui NumFramesInFlight = kSlots`, and
+  `OnPreResize` GPU wait/teardown.
+- **D3D11**: release back-buffer RTVs and `Flush()` before `ResizeBuffers`,
+  save/restore GS/HS/DS and up to 16 viewports/scissors, menu-only RTV binding.
+- **Hooks/lifecycle**: DLL notification hooking moved off the loader lock,
+  explicit `QueryInterface` before extended DXGI vtable slots, atomic manual
+  detours with RX trampolines, `SetColorSpace1` to distinguish 10-bit SDR from
+  HDR10 PQ, clean `hooks::Shutdown`, Vulkan window/queue/color-space capture.
+- **Frame generation**: per-swapchain queues plus a time-windowed active-output
+  swapchain so FG can start/stop/recreate without locking the filter onto a
+  dead swapchain.
+
+### Shaders / HDR
+- Fixed scRGB bloom decoding; 5-tap 2D cross multi-scale bloom across SDR/HDR.
+- Sharpen moved onto the graded `rt1` in the composite pass; CAS preserves HDR
+  headroom.
+- Film grain moved to the composite pass with resolution-independent coordinates
+  and a wrapped frame counter.
+- DoF golden angle corrected to `2.39996323` rad with aspect-ratio-corrected
+  bokeh.
+- Recompiled and `spirv-val`-validated the Vulkan shaders.
+
+### LUT / settings / UI
+- `.cube` `DOMAIN_MIN` / `DOMAIN_MAX` resampling; C-locale `charconv` parsing and
+  formatting.
+- Shared `shaders::FillCB`; LUT dirty-flag TOCTOU replaced with monotonic
+  generation snapshots.
+- Missing null sentinels in `PickCjkFontW` (OOB read fix).
+- Debounced slider/color INI writes, clamped DoF/vignette settings, runtime
+  OptiScaler language switching.
+- Zero-overhead passthrough when the filter and menu are both inactive.
+
+### Verification
+- 10/10 offline tests pass.
+- Merged build verified in **Wuthering Waves** (XeFG on, 120 s stable) and
+  **Neverness To Everness**.
+
 ## v1.1.2 — 2026-12-03
 
 Frame-generation compatibility fix found while installing into Wuthering Waves.

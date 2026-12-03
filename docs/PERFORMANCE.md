@@ -34,10 +34,10 @@ render target and no per-effect draw call.
 | LUT | 1 | 3D texture |
 | Bloom brightpass | 1 | half-res |
 | Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
-| Bloom composite | 3 | multi-scale mode |
+| Bloom composite | 5 | multi-scale cross |
 | HDR local tone | 4 | only on PQ + `HdrLocal > 0` |
 
-Worst case (every optional effect on): roughly 55 texture reads per output
+Worst case (every optional effect on): roughly 56 texture reads per output
 pixel, spread over the final and composite passes. Most users run a much
 smaller subset.
 
@@ -59,7 +59,7 @@ depth buffer, history buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v1.1.2 `CameraFilters.asi` is **1,919,934 bytes** (~1.83 MiB). It statically
+The v1.1.3 `CameraFilters.asi` is **2,220,079 bytes** (~2.12 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
@@ -67,13 +67,13 @@ extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
 | Shader | Bytes |
 | --- | ---: |
-| `final.frag.spv` | 28,104 |
+| `final.frag.spv` | 25,884 |
 | `bright.frag.spv` | 10,160 |
-| `composite.frag.spv` | 20,920 |
+| `composite.frag.spv` | 24,976 |
 | `blurh.frag.spv` | 5,344 |
 | `blurv.frag.spv` | 5,344 |
 | `vs.vert.spv` | 1,296 |
-| **Total** | **71,168** |
+| **Total** | **73,004** |
 
 ## v1.1.1 optimizations (carried into v1.1.2)
 
@@ -94,16 +94,31 @@ extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
    lists, descriptor heaps, CBs and textures; only the resize path recreates
    targets.
 
-## v1.1.2 frame-generation compatibility
+## v1.1.3 frame-generation compatibility
 
 OptiScaler FG presents the final frame on a secondary swap chain with its own
-DIRECT queue. v1.1.2 captures the queue per swap chain and submits each filter
+DIRECT queue. v1.1.3 captures the queue per swap chain and submits each filter
 renderer on the queue that belongs to its swap chain. The filter follows the
-active output swap chain, so the FG output is filtered once (not twice) and the
-FG queue is never used for the game swap chain. This eliminates the
+active output swap chain with a time window (500 ms FG-active, 1500 ms
+primary-stale), so FG can start, stop or recreate at a new address without
+locking onto a dead swap chain. The FG output is filtered once (not twice) and
+the FG queue is never used for the game swap chain. This eliminates the
 `DXGI_ERROR_DEVICE_REMOVED` / `0x887A002B` seen in Wuthering Waves with XeFG on.
 
-## Test matrix (2026-12-03, v1.1.2)
+## v1.1.3 hardening (PR #1 by TheAutomatic)
+
+- Vulkan 3-slot fence/UBO ring, per-slot submission state, spec-correct
+  `initialLayout`, 2D dummy bloom view, swapchain-format rebuilds and cleanup.
+- D3D12 ring-buffered CB, runtime DEFAULT-heap 3D LUT upload, menu-only
+  RTV/viewport/heap binding, `fgDedup` COM leak fix, `OnPreResize` GPU wait.
+- D3D11 RTV release + `Flush()` before resize, full GS/HS/DS and 16-viewport
+  state restore.
+- Loader-lock-safe hook installation, explicit `QueryInterface` for extended
+  DXGI vtable slots, atomic manual detours.
+- HDR shader fixes: scRGB bloom decode, 5-tap multi-scale bloom, sharpen on
+  graded `rt1`, CAS headroom, composite grain, corrected DoF angle/bokeh.
+
+## Test matrix (2026-12-03, v1.1.3)
 
 `tools\run_tests.bat` builds the hosts and runs all ten checks:
 

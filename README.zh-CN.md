@@ -17,9 +17,9 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 预设 | **5** 个（暖阳、冷调、电影感、复古、黑白） |
 | 界面语言 | **3** 种（English、简体中文、日本語） |
 | 着色器 pass | **2 个全分辨率** + **3 个半分辨率**（仅泛光） |
-| 泛光 | 半分辨率 brightpass + 9-tap 可分离高斯 + 3-tap 合成 |
-| 最坏纹理采样 | 约 55 次/像素，只计算已启用的效果 |
-| 分发 | **单个 ASI，约 1.9 MB，无额外 DLL** |
+| 泛光 | 半分辨率 brightpass + 9-tap 可分离高斯 + 5-tap 合成 |
+| 最坏纹理采样 | 约 56 次/像素，只计算已启用的效果 |
+| 分发 | **单个 ASI，约 2.1 MB，无额外 DLL** |
 | 每帧分配 | **0** —— 管线、堆、纹理只在初始化和改分辨率时创建 |
 | 离线测试 | **10/10 PASS**（`tools\run_tests.bat`） |
 | 宿主集成 | OptiScaler **Plugin API v3** + 经典 ASI 回退 |
@@ -40,7 +40,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 锐化 | 非锐化掩膜 或 CAS |
 | 去色带 | Deband（边缘保护 3×3） |
 | 局部对比度 | Clarity |
-| 泛光 | 阈值/强度/半径 + 多尺度（3-tap） |
+| 泛光 | 阈值/强度/半径 + 多尺度（5-tap） |
 | 景深 | 屏幕空间近似 |
 | 暗角 / 颗粒 | 强度、半径、颜色 / 动态噪点 |
 | LUT | 3D `.cube` |
@@ -95,10 +95,10 @@ HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
 - 翻转模型多后缓冲用 `GetCurrentBackBufferIndex()`；
 - `ResizeBuffers` / `ResizeBuffers1` 都挂钩；
 - **Filter once per frame**：1 ms 内同一后缓冲重复 Present 时跳过；
-- **帧生成兼容**：OptiScaler FG 会创建带独立 DIRECT 队列的二级交换链。v1.1.2
-  按交换链记录队列，只过滤当前输出交换链，避免把滤镜提交到 FG 队列
-  （修复鸣潮 `0x887A002B` 设备移除）；FG 开启时最终 FG 输出会被过滤，独立的
-  登录/UI 交换链可能不在过滤范围内；
+- **帧生成兼容**：OptiScaler FG 会创建带独立 DIRECT 队列的二级交换链。v1.1.3
+  按交换链记录队列，并用时间窗跟踪当前输出交换链，FG 开关/重建不会把滤镜锁死
+  在旧交换链上，也避免把滤镜提交到 FG 队列（修复鸣潮 `0x887A002B` 设备移除）；
+  FG 开启时最终 FG 输出会被过滤，独立的登录/UI 交换链可能不在过滤范围内；
 - **崩溃保护**：首次绘制前 `FilterGuard=1`，稳定 300 帧后清除；上次崩溃则下次启动先关滤镜；
 - OptiScaler 路径只用标签页，不会启用 F12 菜单。
 
@@ -112,9 +112,9 @@ HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
 | --- | --- |
 | 全分辨率 pass | 2（final + composite） |
 | 半分辨率 pass | 3（bright + blurH + blurV，仅泛光） |
-| 最坏纹理采样 | 约 55 次/像素（只计算启用项） |
+| 最坏纹理采样 | 约 56 次/像素（只计算启用项） |
 | 1440p、8 字节 HDR 格式显存 | 约 44 MB（D3D12/Vulkan），约 74 MB（D3D11 含源拷贝） |
-| Vulkan SPIR-V 总计 | 71,168 字节 |
+| Vulkan SPIR-V 总计 | 73,004 字节 |
 | 着色器编译 | 管线创建时约 0.4–0.5 秒，仅一次，不逐帧 |
 
 RX 9070 级参考开销（估算，实际以你的显卡为准）：
@@ -135,6 +135,21 @@ RX 9070 级参考开销（估算，实际以你的显卡为准）：
 - **泛光 brightpass 不再二次调色**：`rt1` 已经调过色，现在只做解码 → 阈值 → 编码；
   Vulkan `bright.frag.spv` 从 14,928 字节降到 10,160 字节（−31.9%）。
 - **Release 构建定义 `NDEBUG`**：ImGui 断言不会在正式版里弹框或终止游戏。
+
+### v1.1.3 加固（TheAutomatic 的 PR #1）
+
+- **Vulkan**：3-slot fence/UBO 环、每 slot 提交状态、规范正确的 `initialLayout`、
+  1×1 2D dummy bloom view、交换链格式重建与资源清理。
+- **D3D12**：CB 环缓冲、DEFAULT 堆 3D LUT 运行时上传、仅菜单时的 RTV/viewport/heap
+  绑定、`fgDedup` COM 泄漏修复、`OnPreResize` GPU 等待。
+- **D3D11**：resize 前释放后缓冲 RTV 并 `Flush()`，完整保存/恢复 GS/HS/DS 和
+  最多 16 个 viewport/scissor。
+- **钩子**：DLL 通知移出 loader lock、扩展 DXGI vtable 前显式 `QueryInterface`、
+  原子 manual detour、`SetColorSpace1` 区分 10-bit SDR 与 HDR10 PQ、干净卸载。
+- **着色器**：scRGB 泛光解码修复、5-tap 多尺度泛光、锐化移到已调色的 `rt1`、
+  CAS 保留 HDR headroom、颗粒移到合成 pass、DoF 黄金角/宽高比修正。
+- **LUT/UI**：`.cube` DOMAIN_MIN/MAX、C locale 解析、CJK 字体数组越界修复、
+  INI 写入防抖、运行时语言切换。
 
 ## 构建
 
@@ -179,8 +194,10 @@ PASS: 10   FAIL: 0
 ## 致谢
 
 - **[OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) — TheAutomatic**：
-  通过 `OptiScaler.ini` 的 `UseHQFont` / `TTFFontPath` 实现 CJK 字体的思路。
-  本项目只借鉴做法，没有包含 OpenRR-ASI 代码（其许可证为 PolyForm Noncommercial）。
+  通过 `OptiScaler.ini` 的 `UseHQFont` / `TTFFontPath` 实现 CJK 字体的思路；
+  同时贡献了 v1.1.3 的审查/加固 PR #1（Vulkan 同步、D3D12/D3D11 资源生命周期、
+  HDR 着色器、LUT、CJK 越界修复）。本项目只借鉴 CJK 做法，没有包含 OpenRR-ASI
+  代码（其许可证为 PolyForm Noncommercial）。
 - **[ReShade](https://github.com/crosire/reshade)**：效果顺序、`.cube` LUT 约定、
   预设交互（BSD-3-Clause）。
 - **[OptiScaler](https://github.com/optiscaler/OptiScaler)**：宿主、插件 API 和

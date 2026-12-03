@@ -24,6 +24,12 @@ Only the approach and the OptiScaler.ini key names were reused; no OpenRR-ASI
 source code is included in CameraFilters. Thank you to TheAutomatic for
 documenting the host limitation and the workaround so clearly.
 
+TheAutomatic also contributed the **v1.1.3 review/hardening PR (#1)** to
+CameraFilters: Vulkan fence/UBO ring synchronization, D3D12/D3D11 resource
+lifetimes and resize safety, loader-lock-safe hooks, HDR/bloom/sharpen/grain/DoF
+shader fixes, `.cube` DOMAIN_MIN/MAX, C-locale settings and the CJK font
+sentinel out-of-bounds fix.
+
 ## Host and plugin API
 
 **OptiScaler — OptiScaler contributors**

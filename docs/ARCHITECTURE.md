@@ -32,7 +32,7 @@ game Present / QueuePresent
 | Brightpass | 1/2 | `rt1` | `bloom0` | decode + luma threshold + re-encode (no second grade) |
 | Blur H | 1/2 | `bloom0` | `bloom1` | 9-tap separable Gaussian |
 | Blur V | 1/2 | `bloom1` | `bloom0` | 9-tap separable Gaussian |
-| Composite | full | `rt1`, `bloom0` | back buffer | optional CAS (4 taps), clarity (4 taps), HDR local tone (4 taps), bloom (3 taps), tone map, encode |
+| Composite | full | `rt1`, `bloom0` | back buffer | optional CAS (4 taps), clarity (4 taps), HDR local tone (4 taps), bloom (5 taps), sharpen (4 taps), grain, tone map, encode |
 
 - **No bloom:** 2 full-resolution passes.
 - **Bloom:** 2 full-resolution + 3 half-resolution passes.
@@ -75,6 +75,24 @@ game Present / QueuePresent
   `bloom0` and `bloom1`.
 - Precompiled SPIR-V objects are linked into the ASI, so the plugin does not
   need a shader compiler at runtime.
+
+## v1.1.3 hardening (PR #1 by TheAutomatic)
+
+- **Vulkan**: 3-slot fence/UBO ring with per-slot submission state, spec-correct
+  `initialLayout`, 1×1 2D dummy bloom view, swapchain-format rebuilds, cleanup on
+  `Destroy`/init failure.
+- **D3D12**: ring-buffered CB (`kSlots`), runtime DEFAULT-heap 3D LUT upload via
+  staging + `CopyTextureRegion`, menu-only RTV/viewport/heap binding, `fgDedup`
+  COM leak fix, `ImGui NumFramesInFlight = kSlots`, `OnPreResize` GPU wait.
+- **D3D11**: release back-buffer RTVs and `Flush()` before `ResizeBuffers`, save
+  and restore GS/HS/DS plus up to 16 viewports/scissors.
+- **Hooks**: DLL notification work off the loader lock, explicit
+  `QueryInterface` for extended DXGI vtable slots, atomic manual detours with RX
+  trampolines, `SetColorSpace1` (10-bit SDR vs HDR10 PQ), clean `hooks::Shutdown`.
+- **Shaders**: scRGB bloom decode, 5-tap multi-scale bloom, sharpen on graded
+  `rt1`, CAS HDR headroom, composite grain, corrected DoF golden angle/bokeh.
+- **LUT/UI**: `.cube` DOMAIN_MIN/MAX, C-locale parsing, CJK font sentinel OOB
+  fix, debounced INI writes, runtime language switching.
 
 ## Safety
 
