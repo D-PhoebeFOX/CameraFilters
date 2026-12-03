@@ -36,10 +36,12 @@ render target and no per-effect draw call.
 | Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
 | Bloom composite | 5 | multi-scale cross |
 | HDR local tone | 4 | only on PQ + `HdrLocal > 0` |
+| HUD mask | 17 | 8 inner + 8 outer + centre, once per pass when any effect is active |
 
-Worst case (every optional effect on): roughly 56 texture reads per output
-pixel, spread over the final and composite passes. Most users run a much
-smaller subset.
+Worst case (every optional effect on): roughly 90 texture reads per output
+pixel, spread over the final and composite passes. The HUD mask is only built
+when `HudProtectEnable` is on and at least one effect is active; with it off the
+cost is unchanged.
 
 ## VRAM
 
@@ -118,9 +120,9 @@ the FG queue is never used for the game swap chain. This eliminates the
 - HDR shader fixes: scRGB bloom decode, 5-tap multi-scale bloom, sharpen on
   graded `rt1`, CAS headroom, composite grain, corrected DoF angle/bokeh.
 
-## Test matrix (2026-12-03, v1.1.3)
+## Test matrix (local `feature/autohdr`, 2026-12-03)
 
-`tools\run_tests.bat` builds the hosts and runs all ten checks:
+`tools\run_tests.bat` builds the hosts and runs all eighteen checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -129,8 +131,16 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
 | `pixels_dof` | DoF tap loop + single-grade path | PASS |
 | `pixels_bloom` | Brightpass/blur/composite chain | PASS |
+| `pixels_hud` | HUD mask protects a thin line, graders the background | PASS |
+| `pixels_gamut` | BT.709 → BT.2020 SDR-in-HDR conversion | PASS |
 | `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` | PASS |
 | `pixels_hdr-exp` | 0.5-stop exposure mapping | PASS |
+| `pixels_hdr-mode1` | Forced HDR10 PQ | PASS |
+| `pixels_hdr-sdr` | SDR content re-encoded into HDR | PASS |
+| `pixels_hdr-paper` | Paper-white control is visible | PASS |
+| `pixels_autohdr` | 100-nit input does not get darker | PASS |
+| `pixels_autohdr-dark` | 20-nit input is lifted | PASS |
+| `pixels_filmic` | Stable filmic shoulder | PASS |
 | `pixels_advanced` | Deband + CAS + clarity + vibrance + LGG + tone curve wiring | PASS |
 | `d3d12_host` | Queue capture + 6 Present calls | PASS |
 | `dup_host` | Duplicate-copy guard: only one tab | PASS |

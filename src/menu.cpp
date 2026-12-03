@@ -353,6 +353,8 @@ void DrawMenu()
                &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength");
         Slider(i18n::Tr3("AutoHDR target", "自动 HDR 目标亮度", "オート HDR ターゲット"),
                &g_settings.autoHdrTarget, 0.10f, 0.30f, "%.2f", "AutoHdrTarget");
+        Slider(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"),
+               &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap");
 
         const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
                                          "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
@@ -370,6 +372,23 @@ void DrawMenu()
                                  "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
                                  "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
         ImGui::TextDisabled("%s", modeNote);
+    }
+
+    // UI / HUD --------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("UI / HUD", "界面 / HUD", "UI / HUD"),
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        if (ImGui::Checkbox(i18n::Tr3("Protect HUD / UI", "保护 HUD / 界面", "HUD / UI を保護"),
+                            &g_settings.hudProtectEnabled))
+            settings::SetBool("HudProtectEnable", g_settings.hudProtectEnabled);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Keeps text, icons and the edge HUD out of grading/sharpening/grain/vignette/DoF.",
+                "让文字、图标和边缘 HUD 不参与调色、锐化、颗粒、暗角和景深。",
+                "文字・アイコン・端の HUD を調色・シャープ・グレイン・ビネット・DoF から除外します。"));
+        Slider(i18n::Tr3("HUD strength", "HUD 保护强度", "HUD 保護の強さ"),
+               &g_settings.hudProtect, 0.0f, 1.0f, "%.2f", "HudProtect");
+        Slider(i18n::Tr3("HUD edge band", "HUD 边缘带", "HUD エッジ帯"),
+               &g_settings.hudMargin, 0.0f, 0.25f, "%.2f", "HudMargin");
     }
 
     // LUT -------------------------------------------------------------------------
@@ -719,6 +738,10 @@ void LoadSettingsFromIni()
         g_settings.hdrMode = 0;
     g_settings.autoHdrStrength = GetFloat("AutoHdrStrength", 0.5f);
     g_settings.autoHdrTarget = GetFloat("AutoHdrTarget", 0.18f);
+    g_settings.gamutMap = GetFloat("GamutMap", 1.0f);
+    g_settings.hudProtectEnabled = GetBool("HudProtectEnable", true);
+    g_settings.hudProtect = GetFloat("HudProtect", 0.85f);
+    g_settings.hudMargin = GetFloat("HudMargin", 0.05f);
     g_settings.advancedColor = GetBool("AdvancedColor", false);
     g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
     g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
@@ -788,6 +811,9 @@ void LoadSettingsFromIni()
     g_settings.hdrLocalRadius = clamp(g_settings.hdrLocalRadius, 1.0f, 16.0f);
     g_settings.autoHdrStrength = clamp(g_settings.autoHdrStrength, 0.0f, 1.0f);
     g_settings.autoHdrTarget = clamp(g_settings.autoHdrTarget, 0.10f, 0.30f);
+    g_settings.gamutMap = clamp(g_settings.gamutMap, 0.0f, 1.0f);
+    g_settings.hudProtect = clamp(g_settings.hudProtect, 0.0f, 1.0f);
+    g_settings.hudMargin = clamp(g_settings.hudMargin, 0.0f, 0.25f);
     for (int i = 0; i < 3; ++i) {
         g_settings.lggLift[i] = clamp(g_settings.lggLift[i], -0.5f, 0.5f);
         g_settings.lggGamma[i] = clamp(g_settings.lggGamma[i], 0.2f, 3.0f);
@@ -855,6 +881,10 @@ void SaveSettingsToIni()
     SetBool("AutoHdr", g_settings.hdrMode == 2); // legacy key
     SetFloat("AutoHdrStrength", g_settings.autoHdrStrength);
     SetFloat("AutoHdrTarget", g_settings.autoHdrTarget);
+    SetFloat("GamutMap", g_settings.gamutMap);
+    SetBool("HudProtectEnable", g_settings.hudProtectEnabled);
+    SetFloat("HudProtect", g_settings.hudProtect);
+    SetFloat("HudMargin", g_settings.hudMargin);
     SetBool("AdvancedColor", g_settings.advancedColor);
     SetFloat("LggLiftR", g_settings.lggLift[0]);
     SetFloat("LggLiftG", g_settings.lggLift[1]);

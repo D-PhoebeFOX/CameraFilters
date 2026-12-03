@@ -27,12 +27,18 @@ void main()
     bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;
 
     vec3 raw = textureLod(tColor, vUv, 0.0).rgb;
+    float thin = HudThin(vUv);
+    float hudGrade = HudGradeLevel(thin);
+    float hudSpatial = HudSpatialLevel(thin, vUv);
+    vec3 sharpened = raw;
     if ((ubo.flags & FLAG_CAS) != 0)
-        raw = ApplyCAS(vUv, raw);
+        sharpened = ApplyCAS(vUv, sharpened);
     else if ((ubo.flags & FLAG_SHARPEN) != 0)
-        raw = ApplySharpen(vUv, raw);
+        sharpened = ApplySharpen(vUv, sharpened);
     if ((ubo.flags & FLAG_CLARITY) != 0)
-        raw = ApplyClarity(vUv, raw);
+        sharpened = ApplyClarity(vUv, sharpened);
+    // Keep HUD/UI crisp: no sharpening halos on text, icons or the edge band.
+    raw = mix(raw, sharpened, 1.0 - hudSpatial);
 
     vec3 c = DecodeToWorkLinear(raw);
 
@@ -71,7 +77,7 @@ void main()
             float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
             float blackGuard = smoothstep(0.0, 0.01, avg);
             gain = 1.0 + (gain - 1.0) * highlightGuard * blackGuard;
-            c *= mix(1.0, gain, strength);
+            c *= mix(1.0, gain, strength * (1.0 - hudGrade));
             // Slightly earlier shoulder so the added brightness stays in range.
             knee = mix(knee, peakRel * 0.75, strength * 0.25);
         }
@@ -84,7 +90,7 @@ void main()
         c *= pow(203.0 / max(ubo.hdrPaperWhite, 1.0), 0.5);
 
         if ((ubo.flags & FLAG_BLOOM) != 0)
-            c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity;
+            c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity * (1.0 - hudSpatial);
 
         c = ToneMapDisplayLinear(c, knee);
         c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
@@ -92,19 +98,19 @@ void main()
     else if (srgb)
     {
         if ((ubo.flags & FLAG_BLOOM) != 0)
-            c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity;
+            c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity * (1.0 - hudSpatial);
         c = LinearToSRGB(max(c, vec3(0.0)));
     }
     else if ((ubo.flags & FLAG_BLOOM) != 0)
     {
-        c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity;
+        c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity * (1.0 - hudSpatial);
     }
 
     if ((ubo.flags & FLAG_GRAIN) != 0)
     {
         vec2 p = gl_FragCoord.xy + vec2(5.588238) * mod(ubo.frame, 64.0);
         float n = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-        c += (n - 0.5) * ubo.grainAmount;
+        c += (n - 0.5) * ubo.grainAmount * (1.0 - hudSpatial);
     }
 
     outColor = vec4(FinishOutput(c), 1.0);

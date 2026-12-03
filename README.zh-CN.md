@@ -4,7 +4,8 @@
 
 ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时会在 OptiScaler 菜单里
 注册 **Camera Filters** 标签页（**Insert → PLUGINS → Camera Filters**），对最终画面做
-调色、锐化、去色带、泛光、景深、暗角、颗粒、LUT 和 HDR10 tone mapping。
+调色、锐化、去色带、泛光、景深、暗角、颗粒、LUT 和 HDR10 tone mapping，
+并可选 **色域映射** 与 **UI/HUD 保护**。
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
@@ -44,7 +45,9 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 景深 | 屏幕空间近似 |
 | 暗角 / 颗粒 | 强度、半径、颜色 / 动态噪点 |
 | LUT | 3D `.cube` |
-| HDR | HDR10 (PQ) 解码→线性调色→软肩 tone map→编码；scRGB；可选 sRGB 输入 |
+| HDR | HDR 模式 Auto / HDR10 PQ / AutoHDR / SDR；PQ 解码→线性调色→软肩 tone map→编码；scRGB；可选 sRGB 输入 |
+| 色域 | 保色相/保亮度的超色域压缩；SDR-in-HDR 做 BT.709 → BT.2020 |
+| UI / HUD | 纯屏幕空间、无时域的遮罩，让文字、图标和边缘 HUD 不参与调色与空间效果 |
 | 预设 | 暖阳 / 冷调 / 电影感 / 复古 / 黑白 |
 | 界面语言 | 英文 / 简体中文 / 日本語（自动跟随 Windows；CJK 需要 `OptiScaler.ini` 字体） |
 | 安全 | 有界安装等待、重复副本检测、崩溃保护、FG 去重 |
@@ -84,8 +87,9 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 `sRGB input` 只用于 `R8G8B8A8_UNORM` 但内容是 sRGB 编码的游戏。
 
 **这不是 RenoDX。** RenoDX 逐游戏替换 tonemapper、读取内部未 tonemap 的 HDR 信号；
-本插件只处理最终交换链画面，无法恢复游戏已裁掉的高光，也无法分离 UI。这里是
-HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
+本插件只处理最终交换链画面，无法恢复游戏已裁掉的高光。UI/HUD 保护是屏幕空间估计
+（细窄高对比细节 + 屏幕边缘柔光带），不是真正的 HUD-less 分离——OptiScaler 插件 API
+没有暴露 HUD-less 缓冲。这里是 HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
 
 ## 兼容性
 
@@ -172,12 +176,13 @@ Vulkan 着色器已预编译（`shaders/vk/*.o`）；修改 `.glsl` 后运行
 tools\run_tests.bat
 ```
 
-脚本会自动编译测试宿主、复制 ASI，并运行 **10 项检查**：OptiScaler 标签页（英文 /
-中文）、D3D12 像素读回（gray / dof / bloom / hdr / hdr-exp / advanced）、D3D12 队列
-捕获、重复副本保护。期望结尾：
+脚本会自动编译测试宿主、复制 ASI，并运行 **18 项检查**：OptiScaler 标签页（英文 /
+中文）、D3D12 像素读回（gray / dof / bloom / hud / gamut / hdr / hdr-exp /
+hdr-mode1 / hdr-sdr / hdr-paper / autohdr / autohdr-dark / filmic / advanced）、
+D3D12 队列捕获、重复副本保护。期望结尾：
 
 ```
-PASS: 10   FAIL: 0
+PASS: 18   FAIL: 0
 ```
 
 ## 排查

@@ -12,7 +12,7 @@ A ReShade-style camera filter plugin for Windows games, built as an **OptiScaler
 It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 (**Insert → PLUGINS → Camera Filters**) and applies color grading, sharpening,
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
-to the final frame.
+to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
@@ -53,7 +53,9 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Depth of field | Screen-space approximation (focus X/Y/radius, strength, blur scale) |
 | Vignette / grain | Strength, radius, color / animated noise |
 | LUT | 3D `.cube` files (ReShade-compatible) |
-| HDR | HDR10 (PQ) decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
+| HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
+| Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
+| UI / HUD | Screen-space, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
 | Presets | Warm, Cool, Cinematic, Vintage, Black & White |
 | UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |
@@ -114,9 +116,11 @@ toggle is only for `R8G8B8A8_UNORM` games whose output is actually sRGB-encoded.
 
 This is **not** RenoDX. RenoDX replaces per-game tonemapper shaders and reads the
 game's internal un-tonemapped HDR signal. This plugin only sees the final swap-chain
-image, so it cannot recover highlights the game already clipped and cannot separate
-UI from the scene. The HDR path here is HDR10-aware grading + tone mapping, not a
-full HDR remaster.
+image, so it cannot recover highlights the game already clipped. UI/HUD protection
+is a screen-space estimate (thin high-contrast detail + a soft edge band), not a
+true HUD-less separation — OptiScaler's plugin API does not expose the HUD-less
+buffer. The HDR path here is HDR10-aware grading + tone mapping, not a full HDR
+remaster.
 
 ## Compatibility
 
@@ -239,7 +243,7 @@ tools\run_tests.bat
 ```
 
 The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
-**10 checks**:
+**18 checks**:
 
 | Test | What it proves |
 | --- | --- |
@@ -248,8 +252,15 @@ The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
 | `pixels_gray` | the D3D12 filter really reaches the back buffer |
 | `pixels_dof` | DoF tap loop + single-grade path |
 | `pixels_bloom` | brightpass / blur / composite chain |
+| `pixels_hud` | UI/HUD mask protects a thin line, graders the background |
+| `pixels_gamut` | BT.709 → BT.2020 SDR-in-HDR conversion |
 | `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` |
 | `pixels_hdr-exp` | 0.5-stop exposure mapping |
+| `pixels_hdr-mode1` | forced HDR10 PQ |
+| `pixels_hdr-sdr` | SDR content re-encoded into HDR |
+| `pixels_hdr-paper` | paper-white control is visible |
+| `pixels_autohdr` / `pixels_autohdr-dark` | AutoHDR gain and lift |
+| `pixels_filmic` | stable filmic shoulder |
 | `pixels_advanced` | deband + CAS + clarity + vibrance + LGG + tone curve |
 | `d3d12_host` | queue capture + 6 Present calls |
 | `dup_host` | duplicate-copy guard: exactly one tab |
@@ -257,7 +268,7 @@ The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
 Expected tail:
 
 ```
-PASS: 10   FAIL: 0
+PASS: 18   FAIL: 0
 ```
 
 ## Troubleshooting

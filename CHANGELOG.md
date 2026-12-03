@@ -16,8 +16,8 @@
 - Fixed a double-decode bug in SDR-in-HDR: the final pass outputs PQ/scRGB, the
   composite now decodes rt1 natively instead of treating it as SDR again.
 - New tests: `pixels_hdr-mode1`, `pixels_hdr-sdr`, `pixels_hdr-paper`,
-  `pixels_filmic`, plus existing `pixels_autohdr` / `pixels_autohdr-dark`.
-  **16/16 offline tests pass.**
+  `pixels_filmic`, `pixels_hud`, `pixels_gamut`, plus existing
+  `pixels_autohdr` / `pixels_autohdr-dark`. **18/18 offline tests pass.**
 - Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
   `D3D12 filter stable after 300 frames`, no device removal.
 - Wuthering Waves: AutoHDR + XeFG stable.
@@ -39,8 +39,27 @@
 - Tests: `pixels_hdr-paper` (paper white 400 -> ~0.4744 PQ) and `pixels_filmic`
   (stable grey ~70) added.
 
-- Limitations: local analysis only; no histogram/global scene analysis, no
-  gamut mapping, no UI/HUD separation. See `docs/AUTOHDR.md`.
+### Gamut mapping + UI/HUD protection
+
+- **Gamut mapping** (`GamutMap`, 0..1, default 1):
+  - Hue/luma-preserving compression of out-of-gamut (negative) channels after
+    grading, so saturation/contrast no longer shift hue when clipped.
+  - SDR-in-HDR now converts **BT.709 -> BT.2020 primaries**; SDR content no
+    longer looks oversaturated in an HDR10 container. Pure BT.709 red ->
+    PQ (0.532, 0.327, 0.220) instead of (0.581, 0, 0).
+- **UI/HUD protection** (`HudProtectEnable`, `HudProtect`, `HudMargin`):
+  - Screen-space, temporal-free mask: thin high-contrast detail (text, numbers,
+    icons, crosshair) plus an optional soft screen-edge band.
+  - Protected pixels skip grading, LUT, gamut compression, sharpen/CAS,
+    clarity, bloom, grain, vignette, DoF and AutoHDR gain. No ghosting.
+  - Conservative by design; true HUD-less exclusion is not exposed by the
+    OptiScaler plugin API. See `docs/AUTOHDR.md`.
+- Tests: `pixels_hud` (thin red line stays red while the background is graded)
+  and `pixels_gamut` (BT.709 red conversion) added; **18/18 pass**.
+
+- Limitations: local analysis only; no histogram/global scene analysis; no
+  HDR10+ dynamic metadata; UI/HUD exclusion is screen-space heuristic (no
+  HUD-less buffer). See `docs/AUTOHDR.md`.
 
 ## v1.1.3 — 2026-12-03
 

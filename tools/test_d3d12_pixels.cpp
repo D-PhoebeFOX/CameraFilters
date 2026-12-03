@@ -25,6 +25,8 @@ const UINT kH = 64;
 const float kClear[4] = { 0.8f, 0.2f, 0.1f, 1.0f };
 const float kBlack[4] = { 0.0f, 0.0f, 0.0f, 1.0f };
 const float kWhite[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
+const float kGray[4] = { 0.5f, 0.5f, 0.5f, 1.0f };
+const float kRed[4] = { 1.0f, 0.0f, 0.0f, 1.0f };
 // PQ(100 nits) on an HDR10 swap chain (0.5092 in 0..1 PQ code space).
 const float kPq100[4] = { 0.5092f, 0.5092f, 0.5092f, 1.0f };
 // PQ(20 nits), used to verify that AutoHDR actually lifts a dark HDR input.
@@ -103,6 +105,30 @@ void WriteTestIni(const char* mode)
                 "Clarity=1\nClarityRadius=2\nVibranceMode=1\nAdvancedColor=1\n"
                 "ToneCurve=1\nCurveStrength=0\n"
                 "BloomEnable=0\nDofEnable=0\nLutPath=\n");
+    } else if (strcmp(mode, "hud") == 0) {
+        // A thin saturated line on a flat background: the HUD mask must keep
+        // the line coloured while the background still gets saturated to grey.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HudProtectEnable=1\nHudProtect=1\nHudMargin=0\nLutPath=\n");
+    } else if (strcmp(mode, "gamut") == 0) {
+        // SDR-in-HDR on a PQ swap chain with a pure BT.709 red frame. The
+        // BT.709 -> BT.2020 conversion must give PQ(127.4, 14.0, 3.3 nits),
+        // not the old per-channel PQ(203, 0, 0) = (0.5807, 0, 0).
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HdrPaperWhite=203\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\n"
+                "HdrMode=3\nGamutMap=1\nLutPath=\n");
     } else if (strcmp(mode, "filmic") == 0) {
         // Filmic tone curve on a uniform SDR image: saturation 0 produces a
         // 0.3203 grey, and the stable 1-exp(-c) curve maps it to ~0.274.
@@ -152,22 +178,29 @@ int main(int argc, char** argv)
     const bool hdrMode1 = strcmp(mode, "hdr-mode1") == 0;
     const bool hdrSdr = strcmp(mode, "hdr-sdr") == 0;
     const bool hdrPaper = strcmp(mode, "hdr-paper") == 0;
+    const bool gamut = strcmp(mode, "gamut") == 0;
+    const bool hud = strcmp(mode, "hud") == 0;
     const bool filmic = strcmp(mode, "filmic") == 0;
-    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr || hdrPaper;
+    const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr ||
+                     hdrPaper || gamut;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
-    printf("mode = %s\n", hdrExp ? "hdr-exp"
-                          : (autoHdrDark ? "autohdr-dark"
-                                         : (autoHdr ? "autohdr"
-                                                    : (hdrMode1 ? "hdr-mode1"
-                                                                : (hdrSdr ? "hdr-sdr"
-                                                                          : (hdrPaper ? "hdr-paper"
-                                                                                      : (hdr ? "hdr"
-                                                                                             : (bloom ? "bloom"
-                                                                                                      : (advanced ? "advanced"
-                                                                                                                  : (filmic ? "filmic"
-                                                                                                                            : (dof ? "dof" : "gray")))))))))));
+    const char* modeName = "gray";
+    if (hdrExp) modeName = "hdr-exp";
+    else if (autoHdrDark) modeName = "autohdr-dark";
+    else if (autoHdr) modeName = "autohdr";
+    else if (hdrMode1) modeName = "hdr-mode1";
+    else if (hdrSdr) modeName = "hdr-sdr";
+    else if (hdrPaper) modeName = "hdr-paper";
+    else if (gamut) modeName = "gamut";
+    else if (hdr) modeName = "hdr";
+    else if (bloom) modeName = "bloom";
+    else if (advanced) modeName = "advanced";
+    else if (filmic) modeName = "filmic";
+    else if (hud) modeName = "hud";
+    else if (dof) modeName = "dof";
+    printf("mode = %s\n", modeName);
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     printf("LoadLibraryW -> %p\n", module);
@@ -265,6 +298,14 @@ int main(int argc, char** argv)
         D3D12_RECT square = { static_cast<LONG>(kW / 2 - 8), static_cast<LONG>(kH / 2 - 8),
                               static_cast<LONG>(kW / 2 + 8), static_cast<LONG>(kH / 2 + 8) };
         list->ClearRenderTargetView(rtv, kWhite, 1, &square);
+    } else if (hud) {
+        list->ClearRenderTargetView(rtv, kGray, 0, nullptr);
+        // 2 px wide, 20 px tall saturated line, away from the screen edge.
+        D3D12_RECT line = { 16, 22, 18, 42 };
+        list->ClearRenderTargetView(rtv, kRed, 1, &line);
+    } else if (gamut) {
+        // Pure BT.709 red, fed to the SDR-in-HDR path.
+        list->ClearRenderTargetView(rtv, kRed, 0, nullptr);
     } else if (hdr) {
         list->ClearRenderTargetView(rtv, autoHdrDark ? kPq20 : kPq100, 0, nullptr);
     } else {
@@ -347,6 +388,15 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 19;
         }
+        if (gamut) {
+            printf("SDR-in-HDR red = (%.4f, %.4f, %.4f), expected ~(0.5325, 0.3270, 0.2201)\n", r, g, b);
+            // BT.709 -> BT.2020 converts (1,0,0) to (0.6274, 0.0691, 0.0164),
+            // which is PQ(127.4, 14.0, 3.3 nits) at paper white 203.
+            const bool ok = fabsf(r - 0.5325f) < 0.012f && fabsf(g - 0.3270f) < 0.012f &&
+                            fabsf(b - 0.2201f) < 0.012f;
+            printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+            return ok ? 0 : 21;
+        }
         const float expected = hdrExp ? 0.5380f : (hdrSdr ? 0.4307f : (hdrPaper ? 0.4744f : 0.5092f));
         printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
                hdrSdr ? "SDR-in-HDR" : (hdrPaper ? "HDR paper-400" : "HDR PQ"), r, g, b, expected);
@@ -356,6 +406,21 @@ int main(int argc, char** argv)
                         fabsf(b - expected) < 0.02f;
         printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 17;
+    }
+
+    if (hud) {
+        const BYTE* line = at(16, 32); // inside the thin red line
+        const BYTE* bg = at(44, 32);   // flat background, far from the line
+        const int lr = line[0], lg = line[1], lb = line[2];
+        const int xr = bg[0], xg = bg[1], xb = bg[2];
+        readback->Unmap(0, nullptr);
+        printf("hud line = (%d,%d,%d), background = (%d,%d,%d)\n", lr, lg, lb, xr, xg, xb);
+        // Saturation 0 must grey the scene but leave the thin line's colour.
+        const bool lineProtected = lr > 200 && lg < 60 && lb < 60;
+        const bool bgGraded = std::abs(xr - xg) <= 4 && std::abs(xr - xb) <= 4 && xr > 100 && xr < 160;
+        const bool ok = lineProtected && bgGraded;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 22;
     }
 
     if (advanced) {

@@ -602,6 +602,33 @@ void DrawGrainSection()
     TextDisabled(i18n::Tr(Key::GrainTooltip));
 }
 
+void DrawHudSection()
+{
+    Section(i18n::Tr3("UI / HUD", "界面 / HUD", "UI / HUD"));
+
+    CheckboxRow(i18n::Tr3("Protect HUD / UI", "保护 HUD / 界面", "HUD / UI を保護"),
+                &g_settings.hudProtectEnabled, "HudProtectEnable", true,
+                i18n::Tr3("Keeps text, icons and the edge HUD out of grading, sharpening, bloom, grain, vignette and DoF. Screen-space and temporal-free, so it cannot ghost or flicker.",
+                          "让文字、图标和边缘 HUD 不参与调色、锐化、泛光、颗粒、暗角和景深。纯屏幕空间、无时域信息，不会拖影或闪烁。",
+                          "文字・アイコン・端の HUD を調色・シャープ・ブルーム・グレイン・ビネット・DoF から除外します。スクリーンスペースのみで、残像やちらつきは出ません。"));
+
+    if (g_settings.hudProtectEnabled) {
+        SliderRow(i18n::Tr3("HUD strength", "HUD 保护强度", "HUD 保護の強さ"),
+                  &g_settings.hudProtect, 0.0f, 1.0f, "%.2f", "HudProtect", 0.85f,
+                  Help("How strongly protected pixels keep their original look. 1.0 = fully ungraded.",
+                       "受保护像素保留原始画面的程度。1.0 = 完全不调色。",
+                       "保護されたピクセルが元の見た目を保つ強さ。1.0 = 完全に未調色。"));
+        SliderRow(i18n::Tr3("HUD edge band", "HUD 边缘带", "HUD エッジ帯"),
+                  &g_settings.hudMargin, 0.0f, 0.25f, "%.2f", "HudMargin", 0.05f,
+                  Help("Soft band at the screen edges for health bars, minimaps and corner HUD. 0 = text/icon detection only.",
+                       "屏幕边缘的柔和保护带，用于血条、小地图和角落 HUD。0 = 只检测文字/图标。",
+                       "体力バー・ミニマップ・隅の HUD 用の画面端の柔らかい帯。0 = 文字/アイコン検出のみ。"));
+        TextDisabled(i18n::Tr3("Detection is screen-space and stable. If a bright scene detail loses the grade, lower HUD strength.",
+                               "检测基于屏幕空间且稳定。如果明亮场景细节也被保护，降低“HUD 保护强度”。",
+                               "検出はスクリーンスペースで安定しています。明るい風景まで保護される場合は強度を下げてください。"));
+    }
+}
+
 void DrawBloomSection()
 {
     Section(i18n::Tr(Key::BloomSection));
@@ -751,6 +778,10 @@ void DrawHdrSection()
               Help("Paper-white-relative target key for AutoHDR. 0.18 is a neutral middle gray.",
                    "AutoHDR 的目标纸白相对亮度。0.18 是中性中灰。",
                    "AutoHDR のペーパーホワイト相対ターゲット。0.18 はニュートラルなミドルグレー。"));
+    SliderRow(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"), &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap", 1.0f,
+              Help("Hue/luma-preserving compression of out-of-gamut colours. SDR-in-HDR also converts BT.709 to BT.2020, so SDR no longer looks oversaturated.",
+                   "对超出色域的颜色做保色相、保亮度压缩。SDR-in-HDR 还会把 BT.709 转到 BT.2020，SDR 不再过饱和。",
+                   "色域外の色を色相・輝度を保って圧縮します。SDR-in-HDR では BT.709 を BT.2020 に変換し、過飽和を防ぎます。"));
 
     const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
                                      "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
@@ -930,6 +961,7 @@ void DrawTab(void*)
         DrawDofSection();
         DrawVignetteSection();
         DrawGrainSection();
+        DrawHudSection();
         DrawLutSection();
         DrawOtherSection();
     } catch (...) {

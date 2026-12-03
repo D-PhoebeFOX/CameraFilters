@@ -73,6 +73,23 @@ struct Settings {
     float autoHdrStrength = 0.5f; // 0..1, used by mode 2
     float autoHdrTarget = 0.18f;  // paper-white-relative key, 0.10..0.30
 
+    // Gamut mapping: hue/luminance-preserving compression of out-of-gamut
+    // colours after grading (0 = off, 1 = full). SDR-in-HDR also converts
+    // BT.709 primaries to BT.2020 so SDR does not look oversaturated.
+    float gamutMap = 1.0f;
+
+    // UI/HUD protection. Builds a stable screen-space mask (thin high-contrast
+    // detail + optional soft edge band) and keeps those pixels out of grading,
+    // sharpen, clarity, bloom, grain, vignette and DoF. No temporal data, so it
+    // cannot ghost or flicker on its own.
+    bool hudProtectEnabled = true;
+    float hudProtect = 0.85f;  // 0..1 mask strength
+    // Soft screen-edge band, 0..0.25. It applies to the spatial effects
+    // (sharpen/clarity/bloom/grain/vignette/DoF) so edge HUD stays clean; the
+    // colour grade only skips detected text/icons, so the band never leaves an
+    // ungraded frame around the picture.
+    float hudMargin = 0.05f;
+
     // Advanced color
     bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels
     float lggLift[3] = { 0.0f, 0.0f, 0.0f };

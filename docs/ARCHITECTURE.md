@@ -40,6 +40,10 @@ game Present / QueuePresent
   buffers are usually not created with `D3D11_BIND_SHADER_RESOURCE`.
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled
   directly, so no source copy is needed.
+- **UI/HUD mask:** when active, both full-resolution passes compute one 17-tap
+  `thin` value. The grade/LUT use `thin` only, while sharpen/clarity/bloom/
+  grain/vignette/DoF use `max(thin, edge band)`, so the edge band never leaves
+  an ungraded frame around the picture.
 
 ## Backend notes
 

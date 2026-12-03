@@ -35,11 +35,50 @@ present.
 `HdrMode=3` is for **SDR content presented in an HDR10/scRGB container**:
 
 - Decode the frame as sRGB, not PQ/scRGB.
+- Convert **BT.709 -> BT.2020 primaries** (this is what stops SDR from looking
+  oversaturated; a pure BT.709 red becomes PQ ~(0.532, 0.327, 0.220) instead of
+  the old per-channel (0.581, 0, 0)).
 - Grade in linear.
 - Re-encode to the container's PQ/scRGB.
 
 For a native HDR game this will look wrong; use Auto / HDR10 PQ / AutoHDR instead.
 On a real UNORM SDR swap chain, SDR mode is the normal native SDR path.
+
+## Gamut mapping
+
+`GamutMap` (0..1, default 1) runs after grading in linear space:
+
+- Negative channels (the usual result of saturation/contrast) are pulled toward
+  the pixel's luminance until they reach zero. This preserves hue and luma where
+  per-channel clipping used to shift the colour.
+- It is a no-op for in-gamut colours, so neutral content is unchanged.
+- SDR-in-HDR additionally does the BT.709 -> BT.2020 primary conversion above.
+
+## UI / HUD protection
+
+The plugin only sees the final swap-chain image (UI already composited), and
+OptiScaler's plugin API does not expose a HUD-less buffer. `HudProtectEnable`
+therefore builds a **screen-space, temporal-free** mask with two cues:
+
+1. **Thin high-contrast detail on a flatter surround** — text, numbers, icons,
+   crosshair. A long step edge (horizon) is rejected because the centre is not
+   the local extreme.
+2. **Soft screen-edge band** (`HudMargin`, default **0.05**) — health bars,
+   minimap, corner HUD. The band is applied only to the **spatial** effects
+   (sharpen/CAS, clarity, bloom, grain, vignette, DoF), because applying it to
+   the colour grade would leave an ungraded frame around the picture. The colour
+   grade and LUT skip **detected text/icons** only.
+
+Protected pixels skip grading, gamut compression, LUT, sharpen/CAS, clarity,
+bloom, grain, vignette and DoF (and AutoHDR gain). Because there is no temporal
+accumulation, the mask cannot ghost; if a bright scene detail loses the grade,
+lower `HudProtect`.
+
+This is deliberately conservative: a false positive only makes a small scene
+area skip the grade, while a false negative looks like the old behaviour. Large
+flat HUD panels are only covered by the edge band (spatial effects), not by the
+thin-detail detector. True per-pixel HUD exclusion needs the engine's HUD-less
+colour or a UI mask, which the current OptiScaler API does not provide.
 
 ## Settings
 
@@ -48,6 +87,10 @@ On a real UNORM SDR swap chain, SDR mode is the normal native SDR path.
 HdrMode=0
 AutoHdrStrength=0.5
 AutoHdrTarget=0.18
+GamutMap=1
+HudProtectEnable=1
+HudProtect=0.85
+HudMargin=0.05
 ```
 
 ## UI
@@ -63,9 +106,12 @@ The standalone F12 menu has the same combo.
 - `pixels_hdr-sdr`: sRGB SDR in an HDR10 container -> ~0.4307 PQ.
 - `pixels_autohdr`: 100-nit input stays at 0.5092 (gain 1).
 - `pixels_autohdr-dark`: 20-nit input -> ~0.380 PQ at strength 0.5.
-- **16/16 offline tests pass**.
 - `pixels_hdr-paper`: paper white 400 -> ~0.4744 PQ.
 - `pixels_filmic`: stable filmic grey ~70.
+- `pixels_hud`: a thin red line stays (255,0,0) while the background is graded
+  to (128,128,128) — the mask protects the line only.
+- `pixels_gamut`: BT.709 red in SDR-in-HDR -> PQ (0.532, 0.327, 0.220).
+- **18/18 offline tests pass**.
 - Neverness To Everness: `HdrMode=2` and `HdrMode=3` both reach
   `D3D12 filter stable after 300 frames`, no device removal.
 - Wuthering Waves: AutoHDR + XeFG stable.
@@ -85,7 +131,10 @@ The standalone F12 menu has the same combo.
 
 - Local 9-tap analysis, not a histogram or global scene analysis.
 - No automatic choice of AutoHDR (Auto stays format-native).
-- No gamut mapping, HDR10+ / dynamic metadata, or UI/HUD separation.
+- No HDR10+ / dynamic metadata.
+- UI/HUD exclusion is screen-space and heuristic; true exclusion needs a
+  HUD-less buffer or UI mask, which the OptiScaler plugin API does not expose.
 - SDR mode assumes sRGB-encoded SDR content; it cannot detect it automatically.
 - 2.0 direction: low-res luminance histogram, auto exposure, SDR→HDR inverse
-  tone mapping, gamut mapping, UI exclusion and per-game HDR profiles.
+  tone mapping, per-game HDR profiles, and (if OptiScaler exposes it) a real
+  HUD-less/UI-mask source.

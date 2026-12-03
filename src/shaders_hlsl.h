@@ -35,6 +35,7 @@ enum {
     FLAG_SCRGB = 32768,
     FLAG_AUTOHDR = 65536,
     FLAG_SDR_IN_HDR = 131072,
+    FLAG_HUD_PROTECT = 262144,
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.
@@ -83,12 +84,12 @@ struct CB {
     float hdrPad2;
     // Advanced color: lift/gamma/gain (RGB), levels, tone curve, clarity,
     // deband and multi-scale bloom.
-    float lggLiftR, lggLiftG, lggLiftB, lggPad0;
+    float lggLiftR, lggLiftG, lggLiftB, gamutMap;
     float lggGammaR, lggGammaG, lggGammaB, lggPad1;
     float lggGainR, lggGainG, lggGainB, lggPad2;
     float levelBlack, levelWhite, levelMid, curveStrength;
     float toneCurve, clarityStrength, clarityRadius, debandThreshold;
-    float debandRadius, multiScaleBloom, advancedPad0, advancedPad1;
+    float debandRadius, multiScaleBloom, hudProtect, hudMargin;
 };
 static_assert(sizeof(CB) == 256, "CB layout must match the HLSL cbuffer");
 

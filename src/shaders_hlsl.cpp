@@ -58,12 +58,12 @@ cbuffer CBFilters : register(b10)
     float autoHdrStrength;
     float autoHdrTarget;
     float hdrPad2;
-    float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
+    float lggLiftR; float lggLiftG; float lggLiftB; float gamutMap;
     float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
     float lggGainR; float lggGainG; float lggGainB; float lggPad2;
     float levelBlack; float levelWhite; float levelMid; float curveStrength;
     float toneCurve; float clarityStrength; float clarityRadius; float debandThreshold;
-    float debandRadius; float multiScaleBloom; float advancedPad0; float advancedPad1;
+    float debandRadius; float multiScaleBloom; float hudProtect; float hudMargin;
 };
 
 #define FLAG_SHARPEN   1
@@ -84,6 +84,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_SCRGB     32768
 #define FLAG_AUTOHDR   65536
 #define FLAG_SDR_IN_HDR 131072
+#define FLAG_HUD_PROTECT 262144
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -325,13 +326,114 @@ float3 FinishOutput(float3 c)
         c = saturate(c);
     return c;
 }
+
+// --- Gamut mapping ---------------------------------------------------------
+// BT.709/sRGB primaries -> BT.2020 primaries in linear light. Every row sums
+// to 1, so neutral greys stay neutral. Prevents SDR content from looking
+// oversaturated when it is re-encoded into an HDR10 (BT.2020) container.
+float3 BT709ToBT2020(float3 c)
+{
+    return float3(dot(c, float3(0.6274, 0.3293, 0.0433)),
+                  dot(c, float3(0.0691, 0.9195, 0.0114)),
+                  dot(c, float3(0.0164, 0.0880, 0.8956)));
+}
+
+// Hue- and luminance-preserving out-of-gamut compression. Negative channels
+// (the usual result of saturation/contrast) are pulled toward the pixel's
+// luminance until they reach zero, so per-channel clipping no longer shifts the
+// hue. amt = 0 leaves the colour untouched.
+float3 GamutMapLinear(float3 c, float amt)
+{
+    amt = saturate(amt);
+    if (amt <= 0.001)
+        return c;
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float mn = min(min(c.r, c.g), c.b);
+    if (mn >= 0.0)
+        return c;
+    float t = saturate(l / max(l - mn, 1e-6));
+    float3 mapped = lerp(float3(l, l, l), c, t);
+    return lerp(c, mapped, amt);
+}
+
+// --- UI/HUD protection mask ------------------------------------------------
+float SampleLuma(float2 uv)
+{
+    return dot(tColor.SampleLevel(sLinear, uv, 0.0).rgb, float3(0.2126, 0.7152, 0.0722));
+}
+
+// Screen-space, temporal-free estimate of "this pixel is HUD/UI". Two cues:
+//  * thin high-contrast detail on a wider, flatter surround (text, icons,
+//    crosshair, numbers),
+//  * an optional soft screen-edge band (health bars, minimap, corner HUD).
+// Avoiding false positives matters more than catching every HUD pixel: a false
+// positive only makes a small scene area skip the grade, a false negative just
+// looks like the old behaviour.
+float HudThin(float2 uv)
+{
+    if ((flags & FLAG_HUD_PROTECT) == 0)
+        return 0.0;
+
+    float2 t = texelSize;
+    float c0 = SampleLuma(uv);
+    float mn = c0, mx = c0;
+    float v;
+    v = SampleLuma(uv + float2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2(-1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2( 1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + float2(-1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
+
+    float sumOut = 0.0;
+    sumOut += SampleLuma(uv + float2( 6.0,  0.0) * t);
+    sumOut += SampleLuma(uv + float2(-6.0,  0.0) * t);
+    sumOut += SampleLuma(uv + float2( 0.0,  6.0) * t);
+    sumOut += SampleLuma(uv + float2( 0.0, -6.0) * t);
+    sumOut += SampleLuma(uv + float2( 4.243,  4.243) * t);
+    sumOut += SampleLuma(uv + float2(-4.243,  4.243) * t);
+    sumOut += SampleLuma(uv + float2( 4.243, -4.243) * t);
+    sumOut += SampleLuma(uv + float2(-4.243, -4.243) * t);
+    float outerAvg = sumOut * 0.125;
+    float range = mx - mn;
+    // 1 when the centre is the local extreme (thin stroke), ~0.5 on a plain
+    // step edge (horizon), so long edges are not treated as text.
+    float ext = max(c0 - mn, mx - c0) / max(range, 1e-4);
+    return smoothstep(0.06, 0.22, abs(c0 - outerAvg)) *
+           smoothstep(0.10, 0.28, range) *
+           smoothstep(0.72, 0.94, ext);
+}
+
+// Soft screen-edge band (health bars, minimap, corner HUD).
+float HudEdgeBand(float2 uv)
+{
+    if ((flags & FLAG_HUD_PROTECT) == 0 || hudMargin <= 0.001)
+        return 0.0;
+    float2 e = abs(uv - 0.5);
+    return smoothstep(0.5 - hudMargin, 0.5 - hudMargin * 0.5, max(e.x, e.y));
+}
+
+// Text/icons only, for the colour grade and LUT: a wide edge band here would
+// leave an ungraded frame, which is visible with a strong grade.
+float HudGradeLevel(float thin)
+{
+    return saturate(thin * saturate(hudProtect));
+}
+
+// Text/icons + edge band, for sharpen, clarity, bloom, grain, vignette and DoF.
+float HudSpatialLevel(float thin, float2 uv)
+{
+    return saturate(max(thin, HudEdgeBand(uv)) * saturate(hudProtect));
+}
 )HLSL";
 
 // Final grade pass (full res) -----------------------------------------------
 static const std::string s_psFinal = std::string(kPsHeader) + R"HLSL(
 // Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
 // use the same function, so both take exactly the same colour path.
-float3 GradeRaw(float3 raw)
+float3 GradeRaw(float3 raw, float hud)
 {
     const bool pq = (flags & FLAG_PQ) != 0;
     const bool srgb = (flags & FLAG_SRGB) != 0;
@@ -340,14 +442,19 @@ float3 GradeRaw(float3 raw)
     const bool linearSpace = pq || srgb || scrgb;
 
     float3 c = raw;
-    if (sdrInHdr)
-        c = SRGBToLinear(raw);
-    else if (pq)
+    if (sdrInHdr) {
+        // SDR content is BT.709; the HDR10 container is BT.2020. Convert the
+        // primaries (not just the transfer function) or SDR looks oversaturated.
+        c = BT709ToBT2020(SRGBToLinear(raw));
+    } else if (pq)
         c = ToDisplayLinear(raw);
     else if (srgb)
         c = SRGBToLinear(raw);
     else if (scrgb)
         c = ToDisplayLinearSCRGB(raw);
+
+    // Ungraded reference for HUD/UI pixels (still in the correct primaries).
+    float3 base = c;
 
     if (flags & FLAG_LGG)
         c = ApplyLGG(c);
@@ -355,8 +462,13 @@ float3 GradeRaw(float3 raw)
         c = ApplyLevels(c);
 
     c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
+    if (linearSpace)
+        c = GamutMapLinear(c, gamutMap);
     if (toneCurve > 0.5)
         c = ApplyToneCurve(c);
+
+    // Keep HUD/UI out of the grade (and out of the gamut compression).
+    c = lerp(c, base, saturate(hud));
 
     if (sdrInHdr)
         c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
@@ -371,7 +483,7 @@ float3 GradeRaw(float3 raw)
 
 // Screen-space DoF: average the 24 raw taps first and run the colour pipeline
 // once. Uses true golden-angle spiral and aspect-corrected circular bokeh.
-float3 ApplyDoF(float2 uv, float3 rawCenter)
+float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
 {
     float aspect = texelSize.y > 0.0 ? (texelSize.y / max(texelSize.x, 1e-6)) : 1.0;
     float2 delta = uv - float2(dofFocusX, dofFocusY);
@@ -379,7 +491,7 @@ float3 ApplyDoF(float2 uv, float3 rawCenter)
     float d = length(delta);
     float f = smoothstep(dofFocusRadius, dofFocusRadius * 2.0, d) * dofStrength;
     if (f <= 0.001)
-        return GradeRaw(rawCenter);
+        return GradeRaw(rawCenter, hudGrade);
 
     float3 acc = rawCenter;
     float r = f * dofBlurScale * 0.012;
@@ -392,28 +504,36 @@ float3 ApplyDoF(float2 uv, float3 rawCenter)
         acc += tColor.SampleLevel(sLinear, uv + off, 0.0).rgb;
         acc += tColor.SampleLevel(sLinear, uv - off * 0.7, 0.0).rgb;
     }
-    return GradeRaw(acc / 25.0);
+    // HUD/UI stays sharp: blend back to the centre sample before grading.
+    float3 avg = lerp(acc / 25.0, rawCenter, saturate(hudSpatial));
+    return GradeRaw(avg, hudGrade);
 }
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
+    float thin = HudThin(uv);
+    float hudGrade = HudGradeLevel(thin);
+    float hudSpatial = HudSpatialLevel(thin, uv);
     if (flags & FLAG_DEBAND)
         raw = ApplyDeband(uv, raw);
 
-    float3 c = (flags & FLAG_DOF) ? ApplyDoF(uv, raw) : GradeRaw(raw);
+    float3 c = (flags & FLAG_DOF) ? ApplyDoF(uv, raw, hudGrade, hudSpatial) : GradeRaw(raw, hudGrade);
 
     if (flags & FLAG_LUT)
     {
+        float3 beforeLut = c;
         float3 lc = clamp(c, 0.0, 1.0);
         float3 uvw = lc * ((lutSize - 1.0) / lutSize) + (0.5 / lutSize);
         c = tLut.SampleLevel(sLinear, uvw, 0.0).rgb;
+        c = lerp(c, beforeLut, hudGrade);
     }
 
     if (flags & FLAG_VIGNETTE)
     {
         float d = distance(uv, float2(0.5, 0.5));
         float f = smoothstep(vignetteRadius * 0.25, vignetteRadius, d) * vignetteStrength;
+        f *= (1.0 - hudSpatial);
         c = lerp(c, vignetteColor.rgb, saturate(f));
     }
 
@@ -507,12 +627,18 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
 
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
+    float thin = HudThin(uv);
+    float hudGrade = HudGradeLevel(thin);
+    float hudSpatial = HudSpatialLevel(thin, uv);
+    float3 sharpened = raw;
     if (flags & FLAG_CAS)
-        raw = ApplyCAS(uv, raw);
+        sharpened = ApplyCAS(uv, sharpened);
     else if (flags & FLAG_SHARPEN)
-        raw = ApplySharpen(uv, raw);
+        sharpened = ApplySharpen(uv, sharpened);
     if (flags & FLAG_CLARITY)
-        raw = ApplyClarity(uv, raw);
+        sharpened = ApplyClarity(uv, sharpened);
+    // Keep HUD/UI crisp: no sharpening halos on text, icons or the edge band.
+    raw = lerp(raw, sharpened, 1.0 - hudSpatial);
 
     float3 c = DecodeToWorkLinear(raw);
 
@@ -555,7 +681,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
             float blackGuard = smoothstep(0.0, 0.01, avg);
             gain = 1.0 + (gain - 1.0) * highlightGuard * blackGuard;
-            c *= lerp(1.0, gain, strength);
+            c *= lerp(1.0, gain, strength * (1.0 - hudGrade));
             // Slightly earlier shoulder so the added brightness stays in range.
             knee = lerp(knee, peakRel * 0.75, strength * 0.25);
         }
@@ -569,7 +695,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         c *= pow(203.0 / max(hdrPaperWhite, 1.0), 0.5);
 
         if (flags & FLAG_BLOOM)
-            c += SampleBloomWorkLinear(uv) * bloomIntensity;
+            c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
 
         c = ToneMapDisplayLinear(c, knee);
         c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
@@ -577,19 +703,19 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     else if (srgb)
     {
         if (flags & FLAG_BLOOM)
-            c += SampleBloomWorkLinear(uv) * bloomIntensity;
+            c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
         c = LinearToSRGB(max(c, 0.0));
     }
     else if (flags & FLAG_BLOOM)
     {
-        c += SampleBloomWorkLinear(uv) * bloomIntensity;
+        c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
     }
 
     if (flags & FLAG_GRAIN)
     {
         float2 p = pos.xy + float2(5.588238, 5.588238) * fmod(frame, 64.0);
         float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
-        c += (n - 0.5) * grainAmount;
+        c += (n - 0.5) * grainAmount * (1.0 - hudSpatial);
     }
 
     return float4(FinishOutput(c), 1.0);
@@ -648,6 +774,16 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
         cb.flags |= FLAG_VIBRANCE;
     if (s.advancedColor)
         cb.flags |= FLAG_LGG | FLAG_LEVELS;
+    const bool anyGrade = s.exposure != 0.0f || s.temperature != 0.0f || s.tint != 0.0f ||
+                          s.brightness != 0.0f || s.contrast != 1.0f || s.saturation != 1.0f ||
+                          s.gamma != 1.0f || s.advancedColor || lutSize > 0 || s.toneCurve != 0;
+    const bool anySpatial = s.sharpenAmount > 0.001f || s.clarity > 0.001f ||
+                            s.grainAmount > 0.001f || s.vignetteStrength > 0.001f ||
+                            (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
+                            (s.dofEnabled && s.dofStrength > 0.001f) ||
+                            s.debandEnabled || hdrMode == 2;
+    if (s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial))
+        cb.flags |= FLAG_HUD_PROTECT;
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
     cb.exposure = TuneExposure(s.exposure);
@@ -684,6 +820,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.autoHdrStrength = s.autoHdrStrength;
     cb.autoHdrTarget = s.autoHdrTarget;
     cb.hdrPad2 = 0.0f;
+    cb.gamutMap = s.gamutMap;
     cb.lggLiftR = s.lggLift[0];
     cb.lggLiftG = s.lggLift[1];
     cb.lggLiftB = s.lggLift[2];
@@ -693,7 +830,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.lggGainR = s.lggGain[0];
     cb.lggGainG = s.lggGain[1];
     cb.lggGainB = s.lggGain[2];
-    cb.lggPad0 = cb.lggPad1 = cb.lggPad2 = 0.0f;
+    cb.lggPad1 = cb.lggPad2 = 0.0f;
     cb.levelBlack = s.levelBlack;
     cb.levelWhite = s.levelWhite;
     cb.levelMid = s.levelMid;
@@ -704,7 +841,8 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.debandThreshold = s.debandThreshold;
     cb.debandRadius = s.debandRadius;
     cb.multiScaleBloom = s.multiScaleBloom ? 1.0f : 0.0f;
-    cb.advancedPad0 = cb.advancedPad1 = 0.0f;
+    cb.hudProtect = s.hudProtectEnabled ? s.hudProtect : 0.0f;
+    cb.hudMargin = s.hudMargin;
 }
 
 } // namespace shaders

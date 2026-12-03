@@ -35,12 +35,12 @@ layout(binding = 0, std140) uniform CBFilters
     float autoHdrStrength;
     float autoHdrTarget;
     float hdrPad2;
-    float lggLiftR; float lggLiftG; float lggLiftB; float lggPad0;
+    float lggLiftR; float lggLiftG; float lggLiftB; float gamutMap;
     float lggGammaR; float lggGammaG; float lggGammaB; float lggPad1;
     float lggGainR; float lggGainG; float lggGainB; float lggPad2;
     float levelBlack; float levelWhite; float levelMid; float curveStrength;
     float toneCurve; float clarityStrength; float clarityRadius; float debandThreshold;
-    float debandRadius; float multiScaleBloom; float advancedPad0; float advancedPad1;
+    float debandRadius; float multiScaleBloom; float hudProtect; float hudMargin;
 } ubo;
 
 layout(binding = 1) uniform sampler2D tColor;
@@ -65,6 +65,7 @@ layout(binding = 3) uniform sampler2D tBloom;
 #define FLAG_SCRGB     32768
 #define FLAG_AUTOHDR   65536
 #define FLAG_SDR_IN_HDR 131072
+#define FLAG_HUD_PROTECT 262144
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 vec3 PQToLinear(vec3 p)
@@ -295,4 +296,101 @@ vec3 FinishOutput(vec3 c)
     else
         c = clamp(c, 0.0, 1.0);
     return c;
+}
+
+// --- Gamut mapping ---------------------------------------------------------
+// BT.709/sRGB primaries -> BT.2020 primaries in linear light. Every row sums
+// to 1, so neutral greys stay neutral. Prevents SDR content from looking
+// oversaturated when it is re-encoded into an HDR10 (BT.2020) container.
+vec3 BT709ToBT2020(vec3 c)
+{
+    return vec3(dot(c, vec3(0.6274, 0.3293, 0.0433)),
+                dot(c, vec3(0.0691, 0.9195, 0.0114)),
+                dot(c, vec3(0.0164, 0.0880, 0.8956)));
+}
+
+// Hue- and luminance-preserving out-of-gamut compression. Negative channels
+// (the usual result of saturation/contrast) are pulled toward the pixel's
+// luminance until they reach zero, so per-channel clipping no longer shifts the
+// hue. amt = 0 leaves the colour untouched.
+vec3 GamutMapLinear(vec3 c, float amt)
+{
+    amt = clamp(amt, 0.0, 1.0);
+    if (amt <= 0.001)
+        return c;
+    float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+    float mn = min(min(c.r, c.g), c.b);
+    if (mn >= 0.0)
+        return c;
+    float t = clamp(l / max(l - mn, 1e-6), 0.0, 1.0);
+    vec3 mapped = mix(vec3(l), c, t);
+    return mix(c, mapped, amt);
+}
+
+// --- UI/HUD protection mask ------------------------------------------------
+float SampleLuma(vec2 uv)
+{
+    return dot(textureLod(tColor, uv, 0.0).rgb, vec3(0.2126, 0.7152, 0.0722));
+}
+
+// Thin high-contrast detail on a wider, flatter surround: text, numbers, icons
+// and the crosshair. Returns 0..1 before the strength slider.
+float HudThin(vec2 uv)
+{
+    if ((ubo.flags & FLAG_HUD_PROTECT) == 0)
+        return 0.0;
+
+    vec2 t = ubo.texelSize;
+    float c0 = SampleLuma(uv);
+    float mn = c0;
+    float mx = c0;
+    float v;
+    v = SampleLuma(uv + vec2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2( 1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2(-1.414,  1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2( 1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
+    v = SampleLuma(uv + vec2(-1.414, -1.414) * t); mn = min(mn, v); mx = max(mx, v);
+
+    float sumOut = 0.0;
+    sumOut += SampleLuma(uv + vec2( 6.0,  0.0) * t);
+    sumOut += SampleLuma(uv + vec2(-6.0,  0.0) * t);
+    sumOut += SampleLuma(uv + vec2( 0.0,  6.0) * t);
+    sumOut += SampleLuma(uv + vec2( 0.0, -6.0) * t);
+    sumOut += SampleLuma(uv + vec2( 4.243,  4.243) * t);
+    sumOut += SampleLuma(uv + vec2(-4.243,  4.243) * t);
+    sumOut += SampleLuma(uv + vec2( 4.243, -4.243) * t);
+    sumOut += SampleLuma(uv + vec2(-4.243, -4.243) * t);
+    float outerAvg = sumOut * 0.125;
+    float range = mx - mn;
+    // 1 when the centre is the local extreme (thin stroke), ~0.5 on a plain
+    // step edge (horizon), so long edges are not treated as text.
+    float ext = max(c0 - mn, mx - c0) / max(range, 1e-4);
+    return smoothstep(0.06, 0.22, abs(c0 - outerAvg)) *
+           smoothstep(0.10, 0.28, range) *
+           smoothstep(0.72, 0.94, ext);
+}
+
+// Soft screen-edge band (health bars, minimap, corner HUD).
+float HudEdgeBand(vec2 uv)
+{
+    if ((ubo.flags & FLAG_HUD_PROTECT) == 0 || ubo.hudMargin <= 0.001)
+        return 0.0;
+    vec2 e = abs(uv - vec2(0.5));
+    return smoothstep(0.5 - ubo.hudMargin, 0.5 - ubo.hudMargin * 0.5, max(e.x, e.y));
+}
+
+// Text/icons only, for the colour grade and LUT: a wide edge band here would
+// leave an ungraded frame, which is visible with a strong grade.
+float HudGradeLevel(float thin)
+{
+    return clamp(thin * clamp(ubo.hudProtect, 0.0, 1.0), 0.0, 1.0);
+}
+
+// Text/icons + edge band, for sharpen, clarity, bloom, grain, vignette and DoF.
+float HudSpatialLevel(float thin, vec2 uv)
+{
+    return clamp(max(thin, HudEdgeBand(uv)) * clamp(ubo.hudProtect, 0.0, 1.0), 0.0, 1.0);
 }
