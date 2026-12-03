@@ -1,5 +1,7 @@
 // CameraFilters - shared 3D .cube LUT parser (API independent).
 // Renderers poll GetParsedLut() and rebuild their texture when dirty.
+// The .cube text format is ReShade-compatible; this parser is an independent
+// CameraFilters implementation. No ReShade source code is included.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif

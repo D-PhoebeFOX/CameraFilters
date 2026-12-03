@@ -1,34 +1,52 @@
 # Third-party notices
 
-CameraFilters bundles or links the following third-party components. Their
-licenses apply to those parts; see the upstream projects for the full texts.
+CameraFilters itself is **MIT-licensed**; see [`LICENSE`](LICENSE).
+Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 
-| Component | Version / path | License |
-| --- | --- | --- |
-| Dear ImGui | `3rdparty/imgui` | MIT |
-| MinHook | `3rdparty/minhook` | BSD 2-Clause |
-| DirectX-Headers | `3rdparty/directx` | MIT |
-| Vulkan-Headers | `3rdparty/vulkan` | Apache-2.0 |
-| OptiScaler Plugin SDK header | `include/optiscaler_plugin.h` | MIT (SPDX header) |
+## Bundled / vendored components
 
-- Dear ImGui: https://github.com/ocornut/imgui
-- MinHook: https://github.com/TsudaKageyu/minhook
-- DirectX-Headers: https://github.com/microsoft/DirectX-Headers
-- Vulkan-Headers: https://github.com/KhronosGroup/Vulkan-Headers
-- OptiScaler: https://github.com/optiscaler/OptiScaler
+| Component | Path | License | Full text |
+| --- | --- | --- | --- |
+| Dear ImGui | `3rdparty/imgui` | MIT | `LICENSES/MIT-ImGui.txt` |
+| MinHook | `3rdparty/minhook` | BSD-2-Clause | `LICENSES/BSD-2-Clause-MinHook.txt`, `LICENSES/MinHook-AUTHORS.txt` |
+| Microsoft DirectX-Headers | `3rdparty/directx` | MIT | `LICENSES/MIT-DirectX-Headers.txt` |
+| Khronos Vulkan-Headers | `3rdparty/vulkan`, `3rdparty/vk_video` | Apache-2.0 OR MIT | `LICENSES/Apache-2.0.txt`, `LICENSES/MIT-Vulkan-Headers.txt`, `LICENSES/Vulkan-Headers-NOTICE.md` |
+| OptiScaler Plugin SDK header | `include/optiscaler_plugin.h` | MIT | `LICENSES/MIT-OptiScaler-Plugin-SDK.txt` |
+
+The vendored folders also contain their upstream `LICENSE` / `LICENSE.txt`
+copies.
+
+## License scope (what is and is not included)
+
+- **CameraFilters original code**: MIT (`LICENSE`).
+- **OptiScaler**: the application is GPL-3.0, but **no GPL code is included**.
+  Only the separately MIT-licensed Plugin SDK header is vendored, with its
+  `SPDX-License-Identifier: MIT` and copyright notice retained.
+- **OpenRR-ASI** (PolyForm Noncommercial 1.0.0): **no code is included**. The
+  `OptiScaler.ini [Menu] UseHQFont / TTFFontPath` CJK font workflow was used as a
+  design reference; `src/opti_menu.cpp` and `src/menu.cpp` are independent
+  implementations written for CameraFilters.
+- **ReShade** (BSD-3-Clause): **no code is included**. Effect ordering, the
+  `.cube` LUT convention and preset UX are design references; `src/lut.cpp` and
+  the shaders are CameraFilters implementations.
+- **AMD FidelityFX CAS** (MIT): **no FidelityFX code is included**. The CAS
+  shader is an independent, simplified 5-tap cross implementation; the project is
+  credited for the concept only.
+- **Krzysztof Narkowicz**: the ACES filmic tone-curve fit constants are
+  attributed in `src/shaders_hlsl.cpp` and `shaders/vk/cbuffer.glsl`.
+- **TheAutomatic / PR #1**: directly contributed code is included under the
+  project's MIT license (inbound contribution); copyright remains with the
+  contributor. See `CONTRIBUTORS.md`.
+- **glslang**: build-time SPIR-V compiler only; it is not distributed in the
+  repository or in the ASI.
 
 ## Design references (no code bundled)
 
-The following projects inspired ideas or workflows but are **not** included in
-this repository or in the released ASI:
-
 | Project | License | What was borrowed |
 | --- | --- | --- |
-| [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) | PolyForm Noncommercial 1.0.0 | The OptiScaler.ini `UseHQFont` / `TTFFontPath` CJK font workflow (approach only) |
+| [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) | PolyForm Noncommercial 1.0.0 | OptiScaler.ini `UseHQFont` / `TTFFontPath` CJK workflow (approach only) |
 | [ReShade](https://github.com/crosire/reshade) | BSD-3-Clause | Effect ordering, `.cube` LUT convention, preset UX |
 | [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT | Contrast-adaptive sharpening concept |
-| Krzysztof Narkowicz (ACES fit) | — | The ACES filmic tone-curve constants |
+| Krzysztof Narkowicz (ACES fit) | — | ACES filmic tone-curve constants |
 
 See `CREDITS.md` for the full acknowledgements.
-
-The plugin's own code is MIT; see `LICENSE`.

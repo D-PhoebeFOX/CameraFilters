@@ -50,8 +50,10 @@ CameraFilters.example.ini
 README.md
 README.zh-CN.md
 CREDITS.md
+CONTRIBUTORS.md
 LICENSE
 THIRD_PARTY_NOTICES.md
+LICENSES/
 docs/ARCHITECTURE.md
 docs/PERFORMANCE.md
 ```

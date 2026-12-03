@@ -50,6 +50,10 @@ using i18n::Key;
 // nightly ImGui backend loads CJK glyphs on demand, so pointing TTFFontPath at
 // a system CJK font and restarting makes the tab render Chinese/Japanese.
 // We never inject fonts ourselves; we only make sure the config is present.
+//
+// Design note: this workflow was inspired by OpenRR-ASI (TheAutomatic,
+// PolyForm Noncommercial 1.0.0). The implementation below is original to
+// CameraFilters; no OpenRR-ASI source code is included. See LICENSES/README.md.
 // ---------------------------------------------------------------------------
 bool g_optiFontReadyAtLaunch = false;
 bool g_fontConfiguredPendingRestart = false;

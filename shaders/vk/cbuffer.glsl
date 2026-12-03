@@ -146,6 +146,7 @@ vec3 ApplyLevels(vec3 c)
     return pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.levelMid, 1e-3)));
 }
 
+// ACES fit constants: Krzysztof Narkowicz, "ACES Filmic Tone Mapping Curve".
 vec3 ApplyToneCurve(vec3 c)
 {
     vec3 t = c;
@@ -250,6 +251,8 @@ vec3 ApplySharpen(vec2 uv, vec3 c)
     return c + (c - blur) * ubo.sharpenAmount;
 }
 
+// Independent CameraFilters implementation inspired by AMD FidelityFX CAS
+// (MIT); no FidelityFX source code is included.
 vec3 ApplyCAS(vec2 uv, vec3 c)
 {
     vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 1.0);

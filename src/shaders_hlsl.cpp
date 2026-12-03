@@ -169,6 +169,7 @@ float3 ApplyLevels(float3 c)
     return pow(max(c, 0.0), 1.0 / max(levelMid, 1e-3));
 }
 
+// ACES fit constants: Krzysztof Narkowicz, "ACES Filmic Tone Mapping Curve".
 float3 ApplyToneCurve(float3 c)
 {
     float3 t = c;
@@ -277,6 +278,8 @@ float3 ApplySharpen(float2 uv, float3 c)
 }
 
 // Simplified contrast-adaptive sharpening (cross, 5 taps), HDR-headroom safe.
+// Independent CameraFilters implementation inspired by AMD FidelityFX CAS
+// (MIT); no FidelityFX source code is included.
 float3 ApplyCAS(float2 uv, float3 c)
 {
     float2 o = texelSize * max(sharpenRadius, 1.0);

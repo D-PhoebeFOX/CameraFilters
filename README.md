@@ -336,7 +336,19 @@ See [`CREDITS.md`](CREDITS.md) for the full acknowledgements and
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+CameraFilters is **MIT**; see [LICENSE](LICENSE).
+
+Bundled components keep their own licenses: Dear ImGui (MIT), MinHook
+(BSD-2-Clause), Microsoft DirectX-Headers (MIT), Khronos Vulkan-Headers
+(Apache-2.0/MIT), and the OptiScaler Plugin SDK header (MIT). Full texts are in
+[`LICENSES/`](LICENSES/README.md).
+
+No GPL OptiScaler application code, OpenRR-ASI code, ReShade code, or FidelityFX
+CAS code is included. OpenRR-ASI, ReShade and FidelityFX CAS are design
+references only; the CJK font workflow, effect ordering and CAS shader are
+independent CameraFilters implementations. See
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
+[`CONTRIBUTORS.md`](CONTRIBUTORS.md).
 
 ## Disclaimer
 

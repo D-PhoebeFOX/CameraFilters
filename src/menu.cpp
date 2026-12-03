@@ -122,6 +122,8 @@ bool FileExistsW(const wchar_t* path)
 }
 
 // Pick a system CJK font matching the selected language.
+// Independent CameraFilters implementation; the OptiScaler.ini font workflow is
+// inspired by OpenRR-ASI (no OpenRR-ASI code is included).
 std::wstring PickCjkFontW(int language)
 {
     wchar_t winDir[MAX_PATH] = {};

@@ -211,7 +211,18 @@ PASS: 10   FAIL: 0
 
 ## 许可
 
-MIT，见 `LICENSE`。第三方组件见 `THIRD_PARTY_NOTICES.md`。
+CameraFilters 本体是 **MIT**，见 [`LICENSE`](LICENSE)。
+
+随附组件保留各自许可证：Dear ImGui（MIT）、MinHook（BSD-2-Clause）、
+Microsoft DirectX-Headers（MIT）、Khronos Vulkan-Headers（Apache-2.0/MIT）、
+OptiScaler Plugin SDK 头文件（MIT）。完整文本在
+[`LICENSES/`](LICENSES/README.md)。
+
+**没有包含** OptiScaler 应用的 GPL 代码、OpenRR-ASI 代码、ReShade 代码或
+FidelityFX CAS 代码。OpenRR-ASI、ReShade、FidelityFX CAS 只作为设计参考；
+CJK 字体流程、效果顺序和 CAS shader 都是 CameraFilters 的独立实现。详见
+[`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 和
+[`CONTRIBUTORS.md`](CONTRIBUTORS.md)。
 
 ## 免责声明
 

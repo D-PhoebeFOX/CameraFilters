@@ -49,6 +49,23 @@ time window (500 ms FG-active / 1500 ms primary-stale), and never submits on the
 FG queue. This fixes the Wuthering Waves `0x887A002B` device removal and allows
 FG to start/stop/recreate without locking the filter onto a dead swap chain.
 
+### License compliance
+
+The v1.1.3 distribution includes full third-party license texts in `LICENSES/`:
+
+- Dear ImGui (MIT), MinHook (BSD-2-Clause), Microsoft DirectX-Headers (MIT),
+  Khronos Vulkan-Headers (Apache-2.0/MIT), OptiScaler Plugin SDK header (MIT).
+- **No GPL OptiScaler application code** is included; only the MIT-licensed
+  Plugin SDK header.
+- **No OpenRR-ASI, ReShade or FidelityFX CAS code** is included. Those projects
+  are design references only; the CJK font workflow, effect ordering and CAS
+  shader are independent CameraFilters implementations.
+- TheAutomatic's PR #1 is included under the project's MIT license; copyright
+  remains with the contributor.
+
+The ASI was rebuilt after adding source attribution comments; behavior is
+unchanged.
+
 ### Verification
 
 - **10/10 offline tests pass**.
@@ -93,8 +110,8 @@ See `CREDITS.md` and `THIRD_PARTY_NOTICES.md`.
 ### SHA-256
 
 ```
-CameraFilters.asi               6C1D2512EA22D11BB218EE429BD0440A435AC0D47D1E7AD9287D52A953118396
-CameraFilters-v1.1.3-win64.zip  07813F09532D29494EC9FA430CC70CC2493B100EE29169B9CDE589CCDC479E67
+CameraFilters.asi               1D836CC02FEAAE13CB9A865C7C0AA1961100BB84FAD3BC9A4B88DC6048D81577
+CameraFilters-v1.1.3-win64.zip  4173EE8F5F41E73A485876EF0BFF5D6643B4B85DBB49331C382A9CFAFE3B237F
 ```
 
 See `README.md` for build, tests and troubleshooting.
