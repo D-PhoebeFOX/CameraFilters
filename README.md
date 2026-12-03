@@ -27,7 +27,9 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 - **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
   gentler contrast and saturation controls.
 - **Performance**: HUD mask 42 → 13 taps, DoF 24 → 12, deband 8 → 4,
-  HDR local 9 → 5, bloom 5 → 1 PQ decode.
+  HDR local 9 → 5, bloom 5 → 1 PQ decode. On D3D11/D3D12 the grade and tone
+  map are merged into one full-resolution pass when bloom/LUT/AutoHDR/local tone
+  are off (Vulkan keeps the two-pass path).
 
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
