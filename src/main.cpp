@@ -170,7 +170,15 @@ extern "C" __declspec(dllexport) void InitializeASI()
 // our own overlay; the filter hooks stay active either way.
 extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, OptiPlugin* plugin)
 {
-    EnsureInit("OptiPluginInit");
+    // Keep this loader-lock safe. With the dxgi/winmm proxy, OptiScaler loads
+    // ASI plugins from its own DllMain; file I/O, waiting for the hook worker or
+    // installing hooks here can deadlock/crash, and OptiScaler then discards the
+    // pending tab (its log says "Crashed in OptiPluginInit, its tabs are
+    // removed"). Only schedule the worker and register the tab here.
+    ScheduleInstall();
+    if (InterlockedCompareExchange(&g_hintLogged, 1, 0) == 0)
+        cfx::logg::Write("note: the OptiScaler menu tab requires OptiScaler v0.9.5+ (or a nightly built after "
+                         "2026-11-03, when its plugin API landed). F12 always opens the standalone menu.");
 
     if (!api || !plugin)
         return false;
@@ -183,13 +191,22 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
         return false;
     }
 
+    // settings::Load() only resolves the INI path; it is cheap and lets the
+    // StandaloneMenu fallback be honoured even before the worker loads values.
+    cfx::settings::Load();
+
     if (cfx::opti_menu::Register(api, plugin)) {
-        // The OptiScaler path uses the tab only. The legacy F12 overlay is kept
-        // for non-OptiScaler ASI loaders; never enable it here.
-        cfx::menu::SetStandaloneEnabled(false);
+        // Default: the OptiScaler path uses the tab only. StandaloneMenu=1 keeps
+        // our own F12 overlay as a fallback for OptiScaler builds/menus that do
+        // not render plugin tabs.
+        const bool forceStandalone = cfx::settings::GetBool("StandaloneMenu", false);
+        cfx::menu::SetStandaloneEnabled(forceStandalone);
+        if (forceStandalone)
+            cfx::logg::Write("menu: standalone overlay forced by StandaloneMenu=1");
         if (api->Log)
             api->Log(plugin, OptiLog_Info,
                      "Camera Filters registered in the OptiScaler menu (PLUGINS -> Camera Filters, Insert key).");
+        cfx::logg::Write("opti_menu: OptiPluginInit done");
         return true;
     }
 
@@ -197,6 +214,7 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
         api->Log(plugin, OptiLog_Warn,
                  "Camera Filters could not register a menu tab (OptiScaler Plugin API too old); "
                  "keeping the standalone F12 overlay.");
+    cfx::logg::Write("opti_menu: OptiPluginInit done (tab registration failed)");
     return true;
 }
 
