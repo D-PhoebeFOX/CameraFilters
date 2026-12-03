@@ -31,7 +31,7 @@ namespace render {
 
 namespace {
 
-std::mutex g_mutex;
+std::recursive_mutex g_mutex;
 
 // Crash-loop guard (same idea as the D3D12 renderer): armed before the first
 // filtered frame, cleared after a few hundred successful frames. If a previous
@@ -118,6 +118,12 @@ private:
     void DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
                     const D3D11_TEXTURE2D_DESC& bd);
     void EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx);
+    void ShutdownImGui();
+    static void ShutdownImGuiCb(void* p)
+    {
+        if (p)
+            static_cast<D3D11Renderer*>(p)->ShutdownImGui();
+    }
     void DestroyAll();
 
     ID3D11Device* dev_ = nullptr;
@@ -167,7 +173,7 @@ private:
 
 void D3D11Renderer::OnPreResize(IDXGISwapChain*)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     for (int i = 0; i < kMaxBuffers; ++i) {
         ReleaseIf(bbRtv_[i]);
         bbForRtv_[i] = nullptr;
@@ -178,8 +184,23 @@ void D3D11Renderer::OnPreResize(IDXGISwapChain*)
     }
 }
 
+void D3D11Renderer::ShutdownImGui()
+{
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    if (!imguiInited_)
+        return;
+    ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+    menu::MakeCurrent();
+    ImGui_ImplDX11_Shutdown();
+    ImGui::SetCurrentContext(prevCtx);
+    imguiInited_ = false;
+    menu::ReleaseRendererBackend(this);
+}
+
 void D3D11Renderer::DestroyAll()
 {
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    ShutdownImGui();
     ReleaseIf(srcSrv_);
     ReleaseIf(srcTex_);
     ReleaseIf(rt1Srv_);
@@ -367,11 +388,13 @@ void D3D11Renderer::EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx)
     if (imguiInited_)
         return;
     menu::MakeCurrent();
+    menu::ClaimRendererBackend(this, &D3D11Renderer::ShutdownImGuiCb);
     if (ImGui_ImplDX11_Init(dev, ctx)) {
         imguiInited_ = true;
         menu::SetActiveBackend(RenderApi::D3D11);
         logg::Write("ImGui backend initialized (D3D11)");
     } else {
+        menu::ReleaseRendererBackend(this);
         logg::Write("ImGui_ImplDX11_Init FAILED");
     }
 }
@@ -575,7 +598,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
 
 void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!swapChain)
         return;
 

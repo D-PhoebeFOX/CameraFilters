@@ -178,6 +178,12 @@ bool IsOpen();
 // Selects which render backend NewFrame() drives (set by the active renderer).
 void SetActiveBackend(RenderApi api);
 
+// Claims / releases ownership of the shared ImGui renderer backend. Claiming
+// automatically shuts down any previously active renderer's ImGui backend first
+// so switching between primary and FG swap chains never double-initializes ImGui.
+void ClaimRendererBackend(void* owner, void (*shutdownFn)(void*));
+void ReleaseRendererBackend(void* owner);
+
 // Starts a frame, draws the menu, and calls ImGui::Render().
 // Must be followed by the active backend's RenderDrawData on the same thread.
 void NewFrame();

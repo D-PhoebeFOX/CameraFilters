@@ -43,6 +43,8 @@ bool g_open = false;
 bool g_standaloneEnabled = true;
 ImGuiContext* g_ctx = nullptr;
 RenderApi g_activeBackend = RenderApi::None;
+void* g_backendOwner = nullptr;
+void (*g_backendShutdown)(void*) = nullptr;
 WNDPROC g_origWndProc = nullptr;
 char g_lutStatus[512] = { 0 };
 // True when SetupFonts merged a CJK font into the standalone atlas. The
@@ -543,6 +545,30 @@ bool StandaloneEnabled()
 void SetActiveBackend(RenderApi api)
 {
     g_activeBackend = api;
+}
+
+void ClaimRendererBackend(void* owner, void (*shutdownFn)(void*))
+{
+    if (g_backendOwner && g_backendOwner != owner) {
+        void* prevOwner = g_backendOwner;
+        auto prevShutdown = g_backendShutdown;
+        g_backendOwner = nullptr;
+        g_backendShutdown = nullptr;
+        g_activeBackend = RenderApi::None;
+        if (prevShutdown)
+            prevShutdown(prevOwner);
+    }
+    g_backendOwner = owner;
+    g_backendShutdown = shutdownFn;
+}
+
+void ReleaseRendererBackend(void* owner)
+{
+    if (g_backendOwner == owner) {
+        g_backendOwner = nullptr;
+        g_backendShutdown = nullptr;
+        g_activeBackend = RenderApi::None;
+    }
 }
 
 void MakeCurrent()

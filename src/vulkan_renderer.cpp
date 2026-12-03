@@ -54,7 +54,7 @@ namespace render {
 
 namespace {
 
-std::mutex g_mutex;
+std::recursive_mutex g_mutex;
 
 // ImGui function loader callback (defined at the bottom of this namespace).
 PFN_vkVoidFunction ImGuiLoaderCb(const char* name, void* userData);
@@ -1210,13 +1210,16 @@ PFN_vkVoidFunction ImGuiLoaderCb(const char* name, void* userData)
 
 void VkRenderer::ShutdownImGui()
 {
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!imguiInited_)
         return;
+    WaitAllSlots();
     ImGuiContext* prevCtx = ImGui::GetCurrentContext();
     menu::MakeCurrent();
     ImGui_ImplVulkan_Shutdown();
     ImGui::SetCurrentContext(prevCtx);
     imguiInited_ = false;
+    menu::ReleaseRendererBackend(this);
 }
 
 void VkRenderer::EnsureImGui()
@@ -1224,6 +1227,10 @@ void VkRenderer::EnsureImGui()
     if (imguiInited_)
         return;
     menu::MakeCurrent();
+    menu::ClaimRendererBackend(this, [](void* p) {
+        if (p)
+            static_cast<VkRenderer*>(p)->ShutdownImGui();
+    });
     ImGui_ImplVulkan_LoadFunctions(VK_API_VERSION_1_0, ImGuiLoaderCb, this);
     ImGui_ImplVulkan_InitInfo info = {};
     info.ApiVersion = VK_API_VERSION_1_0;
@@ -1243,13 +1250,14 @@ void VkRenderer::EnsureImGui()
         menu::SetActiveBackend(RenderApi::Vulkan);
         logg::Write("ImGui backend initialized (Vulkan)");
     } else {
+        menu::ReleaseRendererBackend(this);
         logg::Write("ImGui_ImplVulkan_Init FAILED");
     }
 }
 
 bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice device, uint32_t family, VkQueue queue)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (ready_)
         return true;
     instance_ = instance;
@@ -1283,7 +1291,7 @@ bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice devic
 
 VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vkQueuePresentKHR original)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!ready_ || !info || info->swapchainCount == 0)
         return original(queue, info);
 
@@ -1410,7 +1418,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
 void VkRenderer::Destroy()
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!device_ || !vk.DestroyImage)
         return;
     WaitAllSlots();

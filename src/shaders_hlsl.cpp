@@ -358,7 +358,7 @@ float3 GradeRaw(float3 raw)
 
 // Screen-space DoF: average the 24 raw taps first and run the colour pipeline
 // once. Uses true golden-angle spiral and aspect-corrected circular bokeh.
-float3 ApplyDoF(float2 uv, float3 rawCenter, float3 gradedCenter)
+float3 ApplyDoF(float2 uv, float3 rawCenter)
 {
     float aspect = texelSize.y > 0.0 ? (texelSize.y / max(texelSize.x, 1e-6)) : 1.0;
     float2 delta = uv - float2(dofFocusX, dofFocusY);
@@ -366,7 +366,7 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float3 gradedCenter)
     float d = length(delta);
     float f = smoothstep(dofFocusRadius, dofFocusRadius * 2.0, d) * dofStrength;
     if (f <= 0.001)
-        return gradedCenter;
+        return GradeRaw(rawCenter);
 
     float3 acc = rawCenter;
     float r = f * dofBlurScale * 0.012;
@@ -388,10 +388,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     if (flags & FLAG_DEBAND)
         raw = ApplyDeband(uv, raw);
 
-    float3 c = GradeRaw(raw);
-
-    if (flags & FLAG_DOF)
-        c = ApplyDoF(uv, raw, c);
+    float3 c = (flags & FLAG_DOF) ? ApplyDoF(uv, raw) : GradeRaw(raw);
 
     if (flags & FLAG_LUT)
     {

@@ -42,7 +42,7 @@ vec3 GradeRaw(vec3 rawCol)
 
 // Screen-space DoF: average the 24 raw taps first and run the colour pipeline
 // once. Uses true golden-angle spiral and aspect-corrected circular bokeh.
-vec3 ApplyDoF(vec2 uv, vec3 rawCenter, vec3 gradedCenter)
+vec3 ApplyDoF(vec2 uv, vec3 rawCenter)
 {
     float aspect = ubo.texelSize.y > 0.0 ? (ubo.texelSize.y / max(ubo.texelSize.x, 1e-6)) : 1.0;
     vec2 delta = uv - vec2(ubo.dofFocusX, ubo.dofFocusY);
@@ -50,7 +50,7 @@ vec3 ApplyDoF(vec2 uv, vec3 rawCenter, vec3 gradedCenter)
     float d = length(delta);
     float f = smoothstep(ubo.dofFocusRadius, ubo.dofFocusRadius * 2.0, d) * ubo.dofStrength;
     if (f <= 0.001)
-        return gradedCenter;
+        return GradeRaw(rawCenter);
 
     vec3 acc = rawCenter;
     float r = f * ubo.dofBlurScale * 0.012;
@@ -71,10 +71,7 @@ void main()
     if ((ubo.flags & FLAG_DEBAND) != 0)
         raw = ApplyDeband(vUv, raw);
 
-    vec3 c = GradeRaw(raw);
-
-    if ((ubo.flags & FLAG_DOF) != 0)
-        c = ApplyDoF(vUv, raw, c);
+    vec3 c = ((ubo.flags & FLAG_DOF) != 0) ? ApplyDoF(vUv, raw) : GradeRaw(raw);
 
     if ((ubo.flags & FLAG_LUT) != 0)
     {

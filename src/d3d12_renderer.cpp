@@ -35,7 +35,7 @@ namespace render {
 
 namespace {
 
-std::mutex g_mutex;
+std::recursive_mutex g_mutex;
 
 // Crash-loop guard state (see menu.cpp LoadSettingsFromIni). Armed before the
 // first filtered frame, cleared once the filter has survived a few hundred
@@ -257,6 +257,12 @@ private:
         *cpu = { base.ptr + i * static_cast<UINT64>(self->srvInc_) };
         *gpu = { gbase.ptr + i * static_cast<UINT64>(self->srvInc_) };
     }
+    static void ShutdownImGuiCb(void* p)
+    {
+        if (p)
+            static_cast<D3D12Renderer*>(p)->ShutdownImGui();
+    }
+    void ShutdownImGui();
     static void SrvFree(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE) {}
 };
 
@@ -268,15 +274,24 @@ void D3D12Renderer::WaitGpuIdle()
     }
 }
 
+void D3D12Renderer::ShutdownImGui()
+{
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    if (!imguiInited_)
+        return;
+    WaitGpuIdle();
+    ImGuiContext* prevCtx = ImGui::GetCurrentContext();
+    menu::MakeCurrent();
+    ImGui_ImplDX12_Shutdown();
+    ImGui::SetCurrentContext(prevCtx);
+    imguiInited_ = false;
+    imguiSrvIndex_ = static_cast<int>(kSrvImGuiFirst);
+    menu::ReleaseRendererBackend(this);
+}
+
 void D3D12Renderer::DestroyAll()
 {
-    if (imguiInited_) {
-        ImGuiContext* prevCtx = ImGui::GetCurrentContext();
-        menu::MakeCurrent();
-        ImGui_ImplDX12_Shutdown();
-        ImGui::SetCurrentContext(prevCtx);
-    }
-    imguiInited_ = false;
+    ShutdownImGui();
     if (cbMap_) {
         cbUpload_->Unmap(0, nullptr);
         cbMap_ = nullptr;
@@ -623,6 +638,7 @@ void D3D12Renderer::EnsureImGui(ID3D12Device* dev)
     if (imguiInited_)
         return;
     menu::MakeCurrent();
+    menu::ClaimRendererBackend(this, &D3D12Renderer::ShutdownImGuiCb);
     ImGui_ImplDX12_InitInfo info;
     info.Device = dev;
     info.CommandQueue = queue_;
@@ -638,6 +654,7 @@ void D3D12Renderer::EnsureImGui(ID3D12Device* dev)
         menu::SetActiveBackend(RenderApi::D3D12);
         logg::Write("ImGui backend initialized (D3D12)");
     } else {
+        menu::ReleaseRendererBackend(this);
         logg::Write("ImGui_ImplDX12_Init FAILED");
     }
 }
@@ -769,7 +786,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 
 void D3D12Renderer::OnPreResize(IDXGISwapChain*)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     WaitGpuIdle();
     DestroyAll();
     failed_ = false;
@@ -777,13 +794,13 @@ void D3D12Renderer::OnPreResize(IDXGISwapChain*)
 
 void D3D12Renderer::OnResize(IDXGISwapChain*)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     failed_ = false;
 }
 
 void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
 {
-    std::lock_guard<std::mutex> lk(g_mutex);
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!swapChain)
         return;
 

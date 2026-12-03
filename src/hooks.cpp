@@ -94,11 +94,16 @@ std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_swapChainColorSpace
 
 // The first presenting swap chain is the game's main one. Frame-generation
 // plugins (OptiScaler FG, XeFG, FSR FG) create a secondary swap chain with
-// their own DIRECT queue and present the final image there. Once that secondary
-// starts presenting we filter only it: the primary is the FG input, and
-// filtering both would apply the grade twice.
+// their own DIRECT queue and present the final image there. While a secondary
+// swap chain is actively presenting (within kFgActiveWindowMs), we filter only
+// it so the grade is not applied twice; if FG is turned off or recreated at a
+// new address, filtering automatically falls back to primary or follows the new
+// secondary swap chain.
+constexpr ULONGLONG kFgActiveWindowMs = 500;
+constexpr ULONGLONG kPrimaryStaleWindowMs = 1500;
 IDXGISwapChain* g_primarySwapChain = nullptr;
 IDXGISwapChain* g_filterSwapChain = nullptr;
+std::unordered_map<IDXGISwapChain*, ULONGLONG> g_swapChainLastPresentMs;
 
 // Queue captured for each swap chain. FG's queue must be used for FG's
 // swap chain; mixing the two removes the device (WuWa 0x887A002B).
@@ -146,12 +151,30 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
     bool skip = false;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        if (!g_primarySwapChain)
+        const ULONGLONG now = GetTickCount64();
+        g_swapChainLastPresentMs[sc] = now;
+
+        if (!g_primarySwapChain) {
             g_primarySwapChain = sc;
-        // The first *secondary* swap chain that presents is the frame
-        // generation output; from then on it is the only one we filter.
-        if (sc != g_primarySwapChain && !g_filterSwapChain)
-            g_filterSwapChain = sc;
+        } else if (sc != g_primarySwapChain) {
+            auto pit = g_swapChainLastPresentMs.find(g_primarySwapChain);
+            if (pit == g_swapChainLastPresentMs.end() || (now - pit->second) > kPrimaryStaleWindowMs) {
+                // Primary swap chain stopped presenting (e.g., destroyed & recreated on mode change).
+                g_primarySwapChain = sc;
+                if (g_filterSwapChain == sc)
+                    g_filterSwapChain = nullptr;
+            } else {
+                // Secondary (FG) swap chain is presenting alongside primary: follow the latest active one.
+                g_filterSwapChain = sc;
+            }
+        }
+
+        if (g_filterSwapChain) {
+            auto fit = g_swapChainLastPresentMs.find(g_filterSwapChain);
+            if (fit == g_swapChainLastPresentMs.end() || (now - fit->second) > kFgActiveWindowMs)
+                g_filterSwapChain = nullptr;
+        }
+
         const IDXGISwapChain* active = g_filterSwapChain ? g_filterSwapChain : g_primarySwapChain;
         skip = sc != active;
         if (!skip) {
@@ -277,6 +300,101 @@ HRESULT STDMETHODCALLTYPE SetColorSpace1Hook(IDXGISwapChain* This, DXGI_COLOR_SP
     return hr;
 }
 
+// Clear any stale per-swapchain maps when DXGI allocates a new swap chain at a
+// recycled address (after a previous swap chain was destroyed).
+void ResetSwapChainState(IDXGISwapChain* sc)
+{
+    if (!sc)
+        return;
+    render::Renderer* staleRenderer = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        auto rit = g_renderers.find(sc);
+        if (rit != g_renderers.end()) {
+            staleRenderer = rit->second;
+            g_renderers.erase(rit);
+        }
+        g_d3d12Queues.erase(sc);
+        g_swapChainColorSpaces.erase(sc);
+        g_swapChainLastPresentMs.erase(sc);
+        if (g_filterSwapChain == sc)
+            g_filterSwapChain = nullptr;
+        if (g_primarySwapChain == sc)
+            g_primarySwapChain = nullptr;
+    }
+    delete staleRenderer;
+}
+
+// Shared D3D12 device + per-swapchain queue capture used by both
+// IDXGIFactory::CreateSwapChain and IDXGIFactory2::CreateSwapChainForHwnd.
+// Per DXGI spec, D3D12 passes an ID3D12CommandQueue* as pDevice to BOTH APIs.
+void CaptureD3D12SwapChain(IUnknown* pDevice, IDXGISwapChain* sc, const char* tag)
+{
+    if (!pDevice)
+        return;
+    ID3D12Device* d12 = nullptr;
+    ID3D12CommandQueue* q12 = nullptr;
+    bool fromQueue = false;
+    if (FAILED(pDevice->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&d12)))) {
+        if (SUCCEEDED(pDevice->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&q12)))) {
+            q12->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&d12));
+            fromQueue = true;
+        }
+    }
+    if (fromQueue && q12 && sc) {
+        // Remember which queue this swap chain presents on. FG's secondary swap
+        // chain gets its own queue; the renderer must submit there, not on the
+        // game's primary queue.
+        D3D12_COMMAND_QUEUE_DESC qd = {};
+        q12->GetDesc(&qd);
+        if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+            std::lock_guard<std::mutex> lk(g_mutex);
+            g_d3d12Queues[sc] = q12;
+        } else {
+            logg::Write("swap chain queue is not DIRECT (type=%d); the filter will not use it",
+                        static_cast<int>(qd.Type));
+        }
+    }
+    if (d12) {
+        bool stored = false;
+        {
+            std::lock_guard<std::mutex> lk(g_mutex);
+            if (!g_d3d12.device) {
+                g_d3d12.device = d12; // keep the reference
+                stored = true;
+                if (fromQueue && q12) {
+                    // Only a DIRECT queue can take our graphics command list.
+                    D3D12_COMMAND_QUEUE_DESC qd = {};
+                    q12->GetDesc(&qd);
+                    if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+                        g_d3d12.queue = q12; // borrowed: owned by the swap chain
+                        g_d3d12QueueCaptured.store(true, std::memory_order_release);
+                    } else {
+                        logg::Write("D3D12 swap chain queue is not DIRECT (type=%d); not used for the filter",
+                                    static_cast<int>(qd.Type));
+                    }
+                }
+            }
+        }
+        if (stored) {
+            logg::Write("D3D12 device captured from %s (%p)%s", tag, d12,
+                        fromQueue ? ", swap chain queue captured too" : "");
+            if (fromQueue && q12)
+                HookD3D12QueueMethods(q12);
+            EnsureD3D12QueueHooks();
+        } else {
+            // Frame-generation / helper swap chains must never replace the
+            // game's primary device/queue reference.
+            d12->Release();
+            logg::Write("D3D12 secondary swap chain ignored for device/queue capture (first one kept)");
+        }
+        if (fromQueue && q12)
+            q12->Release(); // g_d3d12.queue is borrowed, no AddRef
+    } else if (q12) {
+        q12->Release();
+    }
+}
+
 HRESULT STDMETHODCALLTYPE FactoryCreateSwapChainHook(IDXGIFactory* This, IUnknown* pDevice, DXGI_SWAP_CHAIN_DESC* pDesc,
                                                      IDXGISwapChain** ppSwapChain)
 {
@@ -286,31 +404,11 @@ HRESULT STDMETHODCALLTYPE FactoryCreateSwapChainHook(IDXGIFactory* This, IUnknow
     if (SUCCEEDED(hr)) {
         if (pDesc && pDesc->OutputWindow)
             menu::Init(pDesc->OutputWindow);
-        // Capture the D3D12 device without ever patching d3d12.dll.
-        if (pDevice) {
-            ID3D12Device* d12 = nullptr;
-            if (SUCCEEDED(pDevice->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&d12)))) {
-                bool stored = false;
-                {
-                    std::lock_guard<std::mutex> lk(g_mutex);
-                    if (!g_d3d12.device) {
-                        g_d3d12.device = d12; // keep the reference
-                        stored = true;
-                    }
-                }
-                if (stored) {
-                    logg::Write("D3D12 device captured from CreateSwapChain (%p)", d12);
-                    // Now that a real device is known, hook its command queue.
-                    EnsureD3D12QueueHooks();
-                } else {
-                    // A frame-generation/helper swap chain must never replace
-                    // the game's device reference.
-                    d12->Release();
-                }
-            }
-        }
-        if (ppSwapChain && *ppSwapChain)
-            HookSwapChainMethods(*ppSwapChain);
+        IDXGISwapChain* sc = (ppSwapChain && *ppSwapChain) ? *ppSwapChain : nullptr;
+        ResetSwapChainState(sc);
+        CaptureD3D12SwapChain(pDevice, sc, "CreateSwapChain");
+        if (sc)
+            HookSwapChainMethods(sc);
     }
     return hr;
 }
@@ -327,86 +425,11 @@ HRESULT STDMETHODCALLTYPE FactoryCreateSwapChainForHwndHook(IDXGIFactory* This, 
     if (SUCCEEDED(hr)) {
         if (hWnd)
             menu::Init(hWnd);
-        // Capture the D3D12 device without ever patching d3d12.dll.
-        // CreateSwapChainForHwnd passes the COMMAND QUEUE as pDevice (unlike
-        // CreateSwapChain, which passes the device), so fall back to
-        // ID3D12CommandQueue::GetDevice.
-        //
-        // The queue passed here is THE queue the swap chain presents on. It is
-        // the only queue our filter may submit to: other DIRECT queues created
-        // later belong to frame-gen/NR plugins and may even live on another
-        // device. Capturing it here avoids guessing in CreateCommandQueue.
-        if (pDevice) {
-            ID3D12Device* d12 = nullptr;
-            ID3D12CommandQueue* q12 = nullptr;
-            bool fromQueue = false;
-            if (FAILED(pDevice->QueryInterface(__uuidof(ID3D12Device), reinterpret_cast<void**>(&d12)))) {
-                if (SUCCEEDED(pDevice->QueryInterface(__uuidof(ID3D12CommandQueue), reinterpret_cast<void**>(&q12)))) {
-                    q12->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&d12));
-                    fromQueue = true;
-                }
-            }
-            if (fromQueue && q12 && ppSwapChain && *ppSwapChain) {
-                // Remember which queue this swap chain presents on. FG's
-                // secondary swap chain gets its own queue; the renderer must
-                // submit there, not on the game's primary queue.
-                D3D12_COMMAND_QUEUE_DESC qd = {};
-                q12->GetDesc(&qd);
-                if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-                    std::lock_guard<std::mutex> lk(g_mutex);
-                    g_d3d12Queues[static_cast<IDXGISwapChain*>(*ppSwapChain)] = q12;
-                } else {
-                    logg::Write("swap chain queue is not DIRECT (type=%d); the filter will not use it",
-                                static_cast<int>(qd.Type));
-                }
-            }
-            if (d12) {
-                bool stored = false;
-                {
-                    std::lock_guard<std::mutex> lk(g_mutex);
-                    if (!g_d3d12.device) {
-                        g_d3d12.device = d12; // keep the reference
-                        stored = true;
-                        if (fromQueue && q12) {
-                            // Only a DIRECT queue can take our graphics command
-                            // list. (Exotic compute-queue swap chains fall back
-                            // to the ExecuteCommandLists capture.)
-                            D3D12_COMMAND_QUEUE_DESC qd = {};
-                            q12->GetDesc(&qd);
-                            if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
-                                g_d3d12.queue = q12; // borrowed: owned by the swap chain
-                                g_d3d12QueueCaptured.store(true, std::memory_order_release);
-                            } else {
-                                logg::Write("D3D12 swap chain queue is not DIRECT (type=%d); not used for the filter",
-                                            static_cast<int>(qd.Type));
-                            }
-                        }
-                    }
-                }
-                if (stored) {
-                    logg::Write("D3D12 device captured from CreateSwapChainForHwnd (%p)%s", d12,
-                                fromQueue ? ", swap chain queue captured too" : "");
-                    if (fromQueue && q12) {
-                        // The exact queue is known: hook ExecuteCommandLists on
-                        // it directly. The old probe-queue trick is not needed.
-                        HookD3D12QueueMethods(q12);
-                    }
-                    EnsureD3D12QueueHooks();
-                } else {
-                    // Frame-generation swap chains can pass their own queue.
-                    // Keeping the first (game) device/queue is what prevents
-                    // the filter from submitting on the FG queue.
-                    d12->Release();
-                    logg::Write("D3D12 secondary swap chain ignored for device/queue capture (first one kept)");
-                }
-                if (fromQueue && q12)
-                    q12->Release(); // g_d3d12.queue is borrowed, no AddRef
-            } else if (q12) {
-                q12->Release();
-            }
-        }
-        if (ppSwapChain && *ppSwapChain)
-            HookSwapChainMethods(static_cast<IDXGISwapChain*>(*ppSwapChain));
+        IDXGISwapChain* sc = (ppSwapChain && *ppSwapChain) ? static_cast<IDXGISwapChain*>(*ppSwapChain) : nullptr;
+        ResetSwapChainState(sc);
+        CaptureD3D12SwapChain(pDevice, sc, "CreateSwapChainForHwnd");
+        if (sc)
+            HookSwapChainMethods(sc);
     }
     return hr;
 }
@@ -429,8 +452,10 @@ HRESULT WINAPI MyD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     if (SUCCEEDED(hr)) {
         if (pSwapChainDesc && pSwapChainDesc->OutputWindow)
             menu::Init(pSwapChainDesc->OutputWindow);
-        if (ppSwapChain && *ppSwapChain)
+        if (ppSwapChain && *ppSwapChain) {
+            ResetSwapChainState(*ppSwapChain);
             HookSwapChainMethods(*ppSwapChain);
+        }
     }
     return hr;
 }
@@ -1370,6 +1395,14 @@ void Shutdown()
     g_dllWorkerStop.store(true);
     if (g_dllHookEvent)
         SetEvent(g_dllHookEvent);
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        g_d3d12Queues.clear();
+        g_swapChainColorSpaces.clear();
+        g_swapChainLastPresentMs.clear();
+        g_primarySwapChain = nullptr;
+        g_filterSwapChain = nullptr;
+    }
 }
 
 long HookedSwapChainCount()
