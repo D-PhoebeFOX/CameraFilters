@@ -34,8 +34,12 @@ game Present / QueuePresent
 | Blur V | 1/2 | `bloom1` | `bloom0` | 9-tap separable Gaussian |
 | Composite | full | `rt1`, `bloom0` | back buffer | optional CAS (4 taps), clarity (4 taps), HDR local tone (4 taps), bloom (5 taps), sharpen (4 taps), grain, tone map, encode |
 
-- **No bloom:** 2 full-resolution passes.
-- **Bloom:** 2 full-resolution + 3 half-resolution passes.
+- **Merged path** (no bloom / LUT / AutoHDR / HDR local tone): **1 full-resolution
+  pass** that also tone maps and encodes for display, plus one full-res copy
+  (`rt1` → back buffer) on D3D12/Vulkan. D3D11 writes the back buffer directly.
+- **Two-pass fallback** (bloom / LUT / AutoHDR / HDR local tone): 2 full-resolution
+  passes, plus 3 half-resolution passes when bloom is on. Vulkan currently always
+  uses this path.
 - **D3D11:** one extra full-resolution `CopyResource`, because flip-model back
   buffers are usually not created with `D3D11_BIND_SHADER_RESOURCE`.
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled

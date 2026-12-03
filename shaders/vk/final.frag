@@ -7,7 +7,7 @@ layout(location = 0) out vec4 outColor;
 
 // Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
 // use the same function, so both take exactly the same colour path.
-vec3 GradeRaw(vec3 rawCol, float hud)
+vec3 GradeWork(vec3 rawCol, float hud)
 {
     bool pq = (ubo.flags & FLAG_PQ) != 0;
     bool srgb = (ubo.flags & FLAG_SRGB) != 0;
@@ -41,15 +41,24 @@ vec3 GradeRaw(vec3 rawCol, float hud)
 
     // Keep HUD/UI out of the grade (and out of the gamut compression).
     c = mix(c, base, clamp(hud, 0.0, 1.0));
+    return c; // linear for HDR/sRGB, encoded for plain UNORM SDR
+}
 
+// Encode a work colour back into the container (two-pass final -> rt1).
+vec3 EncodeWork(vec3 c)
+{
+    bool pq = (ubo.flags & FLAG_PQ) != 0;
+    bool srgb = (ubo.flags & FLAG_SRGB) != 0;
+    bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;
+    bool sdrInHdr = (ubo.flags & FLAG_SDR_IN_HDR) != 0;
     if (sdrInHdr)
-        c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
-    else if (pq)
-        c = FromDisplayLinear(c);
-    else if (srgb)
-        c = LinearToSRGB(max(c, vec3(0.0)));
-    else if (scrgb)
-        c = FromDisplayLinearSCRGB(c);
+        return pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
+    if (pq)
+        return FromDisplayLinear(c);
+    if (srgb)
+        return LinearToSRGB(max(c, vec3(0.0)));
+    if (scrgb)
+        return FromDisplayLinearSCRGB(c);
     return c;
 }
 
@@ -63,7 +72,7 @@ vec3 ApplyDoF(vec2 uv, vec3 rawCenter, float hudGrade, float hudSpatial)
     float d = length(delta);
     float f = smoothstep(ubo.dofFocusRadius, ubo.dofFocusRadius * 2.0, d) * ubo.dofStrength;
     if (f <= 0.001)
-        return GradeRaw(rawCenter, hudGrade);
+        return GradeWork(rawCenter, hudGrade);
 
     vec3 acc = rawCenter;
     float r = f * ubo.dofBlurScale * 0.012;
@@ -77,7 +86,7 @@ vec3 ApplyDoF(vec2 uv, vec3 rawCenter, float hudGrade, float hudSpatial)
     }
     // HUD/UI stays sharp: blend back to the centre sample before grading.
     vec3 avg = mix(acc / 13.0, rawCenter, hudSpatial);
-    return GradeRaw(avg, hudGrade);
+    return GradeWork(avg, hudGrade);
 }
 
 void main()
@@ -89,8 +98,45 @@ void main()
     if ((ubo.flags & FLAG_DEBAND) != 0)
         raw = ApplyDeband(vUv, raw);
 
-    vec3 c = ((ubo.flags & FLAG_DOF) != 0) ? ApplyDoF(vUv, raw, hudGrade, hudSpatial)
-                                          : GradeRaw(raw, hudGrade);
+    // Single-pass display path: sharpen/clarity run on the raw frame (the
+    // composite is skipped), then grade + tone map + encode below.
+    if ((ubo.flags & FLAG_MERGED) != 0)
+    {
+        vec3 rawOrig = raw;
+        if ((ubo.flags & FLAG_CAS) != 0)
+            raw = ApplyCAS(vUv, raw);
+        else if ((ubo.flags & FLAG_SHARPEN) != 0)
+            raw = ApplySharpen(vUv, raw);
+        if ((ubo.flags & FLAG_CLARITY) != 0)
+            raw = ApplyClarity(vUv, raw);
+        raw = mix(rawOrig, raw, 1.0 - hudSpatial);
+    }
+
+    vec3 work = ((ubo.flags & FLAG_DOF) != 0) ? ApplyDoF(vUv, raw, hudGrade, hudSpatial)
+                                              : GradeWork(raw, hudGrade);
+
+    vec3 c;
+    if ((ubo.flags & FLAG_MERGED) != 0)
+    {
+        c = work;
+        if ((ubo.flags & FLAG_HDR) != 0)
+        {
+            float peakRel = max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
+            peakRel = max(peakRel, 1.0);
+            float knee = peakRel * 0.85;
+            c *= pow(203.0 / max(ubo.hdrPaperWhite, 1.0), 0.5);
+            c = ToneMapDisplayLinear(c, knee);
+            c = ((ubo.flags & FLAG_PQ) != 0) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
+        }
+        else if ((ubo.flags & FLAG_SRGB) != 0)
+        {
+            c = LinearToSRGB(max(c, vec3(0.0)));
+        }
+    }
+    else
+    {
+        c = EncodeWork(work);
+    }
 
     if ((ubo.flags & FLAG_LUT) != 0)
     {

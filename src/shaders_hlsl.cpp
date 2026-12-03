@@ -86,6 +86,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_SDR_IN_HDR 131072
 #define FLAG_HUD_PROTECT 262144
 #define FLAG_HUD_GRADE_EDGES 524288
+#define FLAG_MERGED 1048576
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -439,7 +440,7 @@ float HudSpatialLevel(float thin, float2 uv)
 static const std::string s_psFinal = std::string(kPsHeader) + R"HLSL(
 // Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
 // use the same function, so both take exactly the same colour path.
-float3 GradeRaw(float3 raw, float hud)
+float3 GradeWork(float3 raw, float hud)
 {
     const bool pq = (flags & FLAG_PQ) != 0;
     const bool srgb = (flags & FLAG_SRGB) != 0;
@@ -475,16 +476,26 @@ float3 GradeRaw(float3 raw, float hud)
 
     // Keep HUD/UI out of the grade (and out of the gamut compression).
     c = lerp(c, base, saturate(hud));
+    return c; // linear for HDR/sRGB, encoded for plain UNORM SDR
+}
 
-    if (sdrInHdr)
-        c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
-    else if (pq)
-        c = FromDisplayLinear(c);
-    else if (srgb)
-        c = LinearToSRGB(max(c, 0.0));
-    else if (scrgb)
-        c = FromDisplayLinearSCRGB(c);
+// Encode a work colour back into the container (two-pass final -> rt1).
+float3 EncodeWork(float3 c)
+{
+    if (flags & FLAG_SDR_IN_HDR)
+        return (flags & FLAG_PQ) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
+    if (flags & FLAG_PQ)
+        return FromDisplayLinear(c);
+    if (flags & FLAG_SRGB)
+        return LinearToSRGB(max(c, 0.0));
+    if (flags & FLAG_SCRGB)
+        return FromDisplayLinearSCRGB(c);
     return c;
+}
+
+float3 GradeRaw(float3 raw, float hud)
+{
+    return EncodeWork(GradeWork(raw, hud));
 }
 
 // Screen-space DoF: average the 24 raw taps first and run the colour pipeline
@@ -497,7 +508,7 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
     float d = length(delta);
     float f = smoothstep(dofFocusRadius, dofFocusRadius * 2.0, d) * dofStrength;
     if (f <= 0.001)
-        return GradeRaw(rawCenter, hudGrade);
+        return GradeWork(rawCenter, hudGrade);
 
     float3 acc = rawCenter;
     float r = f * dofBlurScale * 0.012;
@@ -512,7 +523,7 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
     }
     // HUD/UI stays sharp: blend back to the centre sample before grading.
     float3 avg = lerp(acc / 13.0, rawCenter, saturate(hudSpatial));
-    return GradeRaw(avg, hudGrade);
+    return GradeWork(avg, hudGrade);
 }
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
@@ -524,7 +535,44 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     if (flags & FLAG_DEBAND)
         raw = ApplyDeband(uv, raw);
 
-    float3 c = (flags & FLAG_DOF) ? ApplyDoF(uv, raw, hudGrade, hudSpatial) : GradeRaw(raw, hudGrade);
+    // Single-pass display path: sharpen/clarity run on the raw frame (the
+    // composite is skipped), then grade + tone map + encode below.
+    if (flags & FLAG_MERGED)
+    {
+        float3 rawOrig = raw;
+        if (flags & FLAG_CAS)
+            raw = ApplyCAS(uv, raw);
+        else if (flags & FLAG_SHARPEN)
+            raw = ApplySharpen(uv, raw);
+        if (flags & FLAG_CLARITY)
+            raw = ApplyClarity(uv, raw);
+        raw = lerp(rawOrig, raw, 1.0 - hudSpatial);
+    }
+
+    float3 work = (flags & FLAG_DOF) ? ApplyDoF(uv, raw, hudGrade, hudSpatial) : GradeWork(raw, hudGrade);
+
+    float3 c;
+    if (flags & FLAG_MERGED)
+    {
+        c = work;
+        if (flags & FLAG_HDR)
+        {
+            float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
+            peakRel = max(peakRel, 1.0);
+            float knee = peakRel * 0.85;
+            c *= pow(203.0 / max(hdrPaperWhite, 1.0), 0.5);
+            c = ToneMapDisplayLinear(c, knee);
+            c = (flags & FLAG_PQ) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
+        }
+        else if (flags & FLAG_SRGB)
+        {
+            c = LinearToSRGB(max(c, 0.0));
+        }
+    }
+    else
+    {
+        c = EncodeWork(work);
+    }
 
     if (flags & FLAG_LUT)
     {
@@ -795,6 +843,12 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
         if (s.hudGradeEdges && s.hudMargin > 0.001f)
             cb.flags |= FLAG_HUD_GRADE_EDGES;
     }
+    // Single-pass display path. Bloom needs the graded half-res source, a LUT
+    // is applied on the graded encoded value, and AutoHDR/local tone map analyse
+    // the graded image, so those keep the two-pass pipeline.
+    if (fmtFlags.allowMerged && !(cb.flags & FLAG_BLOOM) && lutSize == 0 &&
+        !(cb.flags & FLAG_AUTOHDR) && s.hdrLocal <= 0.001f)
+        cb.flags |= FLAG_MERGED;
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
     cb.exposure = TuneExposure(s.exposure);

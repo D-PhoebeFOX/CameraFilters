@@ -100,6 +100,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     } else if (fmt == DXGI_FORMAT_R8G8B8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
         f.isSrgbUnorm = true;
     }
+    f.allowMerged = true; // single-pass path writes the back buffer directly
     return f;
 }
 
@@ -442,6 +443,12 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
     shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, peakNits_, fmtFlags);
     const bool bloomOn = (cb.flags & shaders::FLAG_BLOOM) != 0;
+    const bool merged = (cb.flags & shaders::FLAG_MERGED) != 0;
+    static bool loggedPath = false;
+    if (!loggedPath) {
+        loggedPath = true;
+        logg::Write("D3D11 path: %s", merged ? "single-pass (merged)" : "two-pass");
+    }
 
     // --- save state ----------------------------------------------------------
     ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
@@ -510,13 +517,15 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
 
     // pass 1: grade -> rt1
     ctx->UpdateSubresource(cb_, 0, nullptr, &cb, 0, 0);
-    ctx->OMSetRenderTargets(1, &rt1Rtv_, nullptr);
+    // Merged: write the back buffer directly (srcSrv_ is a copy, so this is safe).
+    ctx->OMSetRenderTargets(1, merged ? &bbRtv : &rt1Rtv_, nullptr);
     ctx->RSSetViewports(1, &fullVp);
     ctx->PSSetShader(psFinal_, nullptr, 0);
     ctx->PSSetShaderResources(10, 1, &srcSrv_);
     ctx->PSSetShaderResources(11, 1, &lutSrv);
     ctx->Draw(3, 0);
 
+    if (!merged) {
     if (bloomOn) {
         // pass 2: brightpass rt1 -> bloom[0] (half res)
         ctx->OMSetRenderTargets(1, &bloomRtv_[0], nullptr);
@@ -552,6 +561,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     // bloom is off). Never bind the 3D white dummy here.
     ctx->PSSetShaderResources(12, 1, &bloomSrv_[0]);
     ctx->Draw(3, 0);
+    } // !merged
 
     // Clear our SRV bindings before restoring to prevent D3D11 RTV/SRV hazards.
     ID3D11ShaderResourceView* nullSrvs[3] = {};

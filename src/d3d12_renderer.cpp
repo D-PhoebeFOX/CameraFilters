@@ -125,6 +125,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     } else if (fmt == DXGI_FORMAT_R8G8B8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
         f.isSrgbUnorm = true;
     }
+    f.allowMerged = true; // single-pass path is implemented on D3D12
     return f;
 }
 
@@ -674,6 +675,12 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
                     fmtFlags.isScRgb ? 1 : 0, fmtFlags.isSrgbUnorm ? 1 : 0, peakNits_);
     }
     shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, peakNits_, fmtFlags);
+    static bool loggedPath = false;
+    if (!loggedPath) {
+        loggedPath = true;
+        logg::Write("D3D12 path: %s", (cbFull.flags & shaders::FLAG_MERGED) ? "single-pass (merged)"
+                                                                          : "two-pass");
+    }
     const bool bloomOn = (cbFull.flags & shaders::FLAG_BLOOM) != 0;
 
     const UINT fullSlice = static_cast<UINT>(slot) * kCbSlicesPerSlot;
@@ -716,6 +723,25 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     cl->RSSetScissorRects(1, &fullSc);
     cl->SetPipelineState(psoFinal_);
     cl->DrawInstanced(3, 1, 0, 0);
+
+    if (cbFull.flags & shaders::FLAG_MERGED) {
+        // The final pass already tone mapped/encoded. Copy rt1 to the back
+        // buffer and skip bright/blur/composite (bloom is off in this path).
+        auto m0 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                       D3D12_RESOURCE_STATE_COPY_SOURCE);
+        auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                       D3D12_RESOURCE_STATE_COPY_DEST);
+        D3D12_RESOURCE_BARRIER m01[] = { m0, m1 };
+        cl->ResourceBarrier(2, m01);
+        cl->CopyResource(backbuffer, rt1_);
+        auto m2 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto m3 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+        D3D12_RESOURCE_BARRIER m23[] = { m2, m3 };
+        cl->ResourceBarrier(2, m23);
+        return;
+    }
 
     // rt1: RT -> SRV
     auto b1 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_RENDER_TARGET,

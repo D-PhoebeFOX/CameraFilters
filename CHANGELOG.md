@@ -1,5 +1,23 @@
 # Changelog
 
+## Unreleased — single-pass merge (post-2.0.0)
+
+- **Single-pass display path**: when bloom, LUT, AutoHDR and HDR local tone
+  mapping are off, the final pass now does grade + tone map + encode in one go;
+  the renderer copies `rt1` to the back buffer and skips the composite. DoF,
+  deband, sharpen/CAS, clarity, vignette, grain and HUD protection stay in that
+  pass.
+- D3D12: `rt1` -> `CopyResource` -> back buffer. D3D11: the final pass writes the
+  back buffer directly (`srcTex_` is already a copy). Vulkan keeps the two-pass
+  path for now.
+- The two-pass path remains for bloom (needs the graded half-res source), LUT
+  (applied on the graded encoded value), AutoHDR and HDR local tone (analyse the
+  graded image).
+- In-game (Neverness To Everness, D3D12 HDR10) with Saturation=1.1 /
+  Contrast=1.3 / Sharpen=0.2: ~188 FPS on the title screen (the two-pass build
+  with a similar look was ~175).
+- 19/19 offline tests pass; most pixel tests now exercise the merged path.
+
 ## v2.0.0 — 2026-12-04
 
 CameraFilters 2.0 is the HDR + UI/HUD update: AutoHDR, gamut mapping, UI/HUD

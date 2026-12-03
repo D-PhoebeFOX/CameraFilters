@@ -12,14 +12,16 @@ capture on your hardware.
 
 | Case | Full-res passes | Half-res passes | Full-res copies |
 | --- | ---: | ---: | ---: |
-| Color only (no bloom) | 2 (final + composite) | 0 | 1 on D3D11, 0 on D3D12/Vulkan |
-| Bloom on | 2 | 3 (bright + blurH + blurV) | same |
-| HDR10 / scRGB | 2 | 0–3 | same |
+| Grade / sharpen / DoF (no bloom, LUT, AutoHDR, local tone) | **1 (merged)** | 0 | 1 on D3D12/Vulkan (rt1 → back buffer), 0 on D3D11 |
+| Bloom / LUT / AutoHDR / HDR local tone | 2 (final + composite) | 0–3 | 1 on D3D11, 0 on D3D12/Vulkan |
+| HDR10 / scRGB | 1 or 2 | 0–3 | same |
 
-The final pass fuses decode, deband, LGG/Levels, grading, tone curve, encode,
-sharpen, DoF, LUT, vignette and grain. The composite pass fuses CAS, clarity,
-HDR local tone mapping, bloom and the final tone map. There is no per-effect
-render target and no per-effect draw call.
+The merged path fuses decode, deband, sharpen/CAS, clarity, DoF, LGG/Levels,
+grading, tone curve, HDR tone map, encode, vignette and grain into one full-res
+pass; the renderer then copies `rt1` to the back buffer. The two-pass fallback
+is used when bloom, a LUT, AutoHDR or HDR local tone mapping is active (those
+need the graded half-res source / graded analysis). Vulkan currently always uses
+the two-pass path.
 
 ## Texture taps per pixel
 
@@ -28,8 +30,8 @@ render target and no per-effect draw call.
 | Base color | 1 | always |
 | Deband | 4 | axis cross; only when enabled |
 | Unsharp mask | 4 | cross |
-| CAS | 4 | cross; runs in composite |
-| Clarity | 4 | cross; runs in composite |
+| CAS | 4 | cross; merged: final, fallback: composite |
+| Clarity | 4 | cross; merged: final, fallback: composite |
 | DoF | 12 | 6 golden-angle pairs + centre; graded once |
 | LUT | 1 | 3D texture |
 | Bloom brightpass | 1 | half-res |
@@ -38,11 +40,12 @@ render target and no per-effect draw call.
 | HDR local tone | 5 | axis cross; only on PQ + `HdrLocal > 0` |
 | HUD mask | 13 | 8 inner axis + 4 outer axis + centre, **final pass only** |
 
-Worst case (every optional effect on): roughly 68 texture reads per output
-pixel, spread over the final and composite passes. The HUD mask is built once in
-the final pass; the composite reuses only the cheap edge band (no taps), and
-grain moved into the final pass. With `HudProtectEnable` off the 13 taps are
-skipped entirely.
+Merged path worst case (deband + CAS + clarity + DoF + HUD): roughly 38 texture
+reads per output pixel in one full-res pass. The two-pass fallback (bloom / LUT /
+AutoHDR / HDR local) is roughly 68 reads spread over both passes. The HUD mask is
+built once in the final pass; the composite reuses only the cheap edge band (no
+taps), and grain moved into the final pass. With `HudProtectEnable` off the 13
+taps are skipped entirely.
 
 ## VRAM
 

@@ -37,6 +37,9 @@ enum {
     FLAG_SDR_IN_HDR = 131072,
     FLAG_HUD_PROTECT = 262144,
     FLAG_HUD_GRADE_EDGES = 524288,
+    // Single-pass path: the final pass also tone maps and encodes for display,
+    // so the composite is skipped (renderer copies rt1 to the back buffer).
+    FLAG_MERGED = 1048576,
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.
@@ -141,6 +144,9 @@ struct CBFormatFlags {
     bool isPq = false;
     bool isScRgb = false;
     bool isSrgbUnorm = false;
+    // Renderer supports the single-pass display path (final writes rt1, then a
+    // cheap copy to the back buffer). Vulkan stays two-pass for now.
+    bool allowMerged = false;
 };
 
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.
