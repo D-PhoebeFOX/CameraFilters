@@ -67,7 +67,7 @@ vec3 ApplyDoF(vec2 uv, vec3 rawCenter, float hudGrade, float hudSpatial)
 
     vec3 acc = rawCenter;
     float r = f * ubo.dofBlurScale * 0.012;
-    for (int i = 0; i < 12; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         float a = float(i) * 2.39996323; // golden angle (~137.5 deg)
         float w = 1.0 + 0.5 * float(i & 1);
@@ -76,7 +76,7 @@ vec3 ApplyDoF(vec2 uv, vec3 rawCenter, float hudGrade, float hudSpatial)
         acc += textureLod(tColor, uv - off * 0.7, 0.0).rgb;
     }
     // HUD/UI stays sharp: blend back to the centre sample before grading.
-    vec3 avg = mix(acc / 25.0, rawCenter, hudSpatial);
+    vec3 avg = mix(acc / 13.0, rawCenter, hudSpatial);
     return GradeRaw(avg, hudGrade);
 }
 

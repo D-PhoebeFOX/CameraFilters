@@ -110,7 +110,9 @@ inline float TuneBrightness(float v)
 // receives a gentler value so a small drag does not distort the image.
 inline float TuneContrast(float v)
 {
-    return 1.0f + (v - 1.0f) * 0.5f; // 0.5..1.5 -> 0.75..1.25
+    // UI 0..2 now covers only +-10% contrast, so a 1.0 -> 1.1 drag is ~1%
+    // instead of ~5% and no longer crushes the midtones.
+    return 1.0f + (v - 1.0f) * 0.10f; // 0..2 -> 0.90..1.10
 }
 inline float TuneHdrBlack(float v)
 {

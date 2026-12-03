@@ -44,6 +44,14 @@ present.
 For a native HDR game this will look wrong; use Auto / HDR10 PQ / AutoHDR instead.
 On a real UNORM SDR swap chain, SDR mode is the normal native SDR path.
 
+## Peak nits
+
+`HdrPeakNits` defaults to **1000**. `0` means the display peak
+(`IDXGIOutput6::MaxLuminance`, fallback 1000); the tab shows the resolved value
+("Auto: 418 nits"). The CB builder clamps any resolved peak below 100 to 1000, so
+a failed display query can no longer make the tone map collapse to
+peak = paper white (which looked like "0 nits").
+
 ## Gamut mapping
 
 `GamutMap` (0..1, default 1) runs after grading in linear space:
@@ -99,6 +107,7 @@ colour or a UI mask, which the current OptiScaler API does not provide.
 ```ini
 [CameraFilters]
 HdrMode=0
+HdrPeakNits=1000
 AutoHdrStrength=0.5
 AutoHdrTarget=0.18
 GamutMap=1

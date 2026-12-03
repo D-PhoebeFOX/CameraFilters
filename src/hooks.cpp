@@ -1415,6 +1415,11 @@ void InvalidateDisplayPeakNits()
     g_cachedPeakNits.store(0.0f);
 }
 
+float CachedDisplayPeakNits()
+{
+    return g_cachedPeakNits.load();
+}
+
 bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace)
 {
     if (!swapChain || !outColorSpace)

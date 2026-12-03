@@ -26,19 +26,19 @@ render target and no per-effect draw call.
 | Effect | Taps | Notes |
 | --- | ---: | --- |
 | Base color | 1 | always |
-| Deband | 8 | 3×3 minus centre; only when enabled |
+| Deband | 4 | axis cross; only when enabled |
 | Unsharp mask | 4 | cross |
 | CAS | 4 | cross; runs in composite |
 | Clarity | 4 | cross; runs in composite |
-| DoF | 24 | 12 golden-angle pairs + centre; graded once |
+| DoF | 12 | 6 golden-angle pairs + centre; graded once |
 | LUT | 1 | 3D texture |
 | Bloom brightpass | 1 | half-res |
 | Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
-| Bloom composite | 5 | multi-scale cross |
-| HDR local tone | 4 | only on PQ + `HdrLocal > 0` |
+| Bloom composite | 5 taps / 1 decode | encoded taps blended, PQ decoded once |
+| HDR local tone | 5 | axis cross; only on PQ + `HdrLocal > 0` |
 | HUD mask | 13 | 8 inner axis + 4 outer axis + centre, **final pass only** |
 
-Worst case (every optional effect on): roughly 88 texture reads per output
+Worst case (every optional effect on): roughly 68 texture reads per output
 pixel, spread over the final and composite passes. The HUD mask is built once in
 the final pass; the composite reuses only the cheap edge band (no taps), and
 grain moved into the final pass. With `HudProtectEnable` off the 13 taps are

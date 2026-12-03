@@ -62,6 +62,21 @@
 - **Preset crossfade**: applying a preset eases the live values over ~220 ms
   instead of snapping (INI is written with the final target immediately).
 
+### Contrast, peak nits and per-effect cost
+
+- **Contrast is much gentler**: the UI range is now `0..2` and maps to only
+  `0.90..1.10` in the shader, so `1.0 -> 1.1` is ~1% instead of ~5% and no
+  longer crushes midtones. Presets were re-balanced to the new scale.
+- **Peak nits**: the default is now **1000** (was 0). `0` still means display
+  peak; the tab shows the resolved value (e.g. "Auto: 418 nits"). Values below
+  100 are clamped to 1000 so a failed display query can no longer collapse the
+  tone map to peak = paper white.
+- Per-effect cost:
+  - DoF: 24 -> 12 taps.
+  - Deband: 8 -> 4 taps.
+  - HDR local / AutoHDR analysis: 9 -> 5 taps (and 9 PQ decodes -> 5).
+  - Bloom composite: 5 PQ decodes -> 1 (taps are blended encoded, then decoded).
+
 ### Performance: HUD mask is nearly free
 
 - The thin HUD mask was computed in **both** full-resolution passes (21 taps

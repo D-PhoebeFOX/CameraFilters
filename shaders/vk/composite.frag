@@ -7,17 +7,18 @@ layout(location = 0) out vec4 outColor;
 
 vec3 SampleBloomWorkLinear(vec2 uv)
 {
-    vec3 c0 = DecodeToWorkLinear(textureLod(tBloom, uv, 0.0).rgb);
+    // Blend the encoded taps first and decode once: 1 PQ decode instead of 5.
+    vec3 e0 = textureLod(tBloom, uv, 0.0).rgb;
     if (ubo.multiScaleBloom > 0.5)
     {
         vec2 o = ubo.texelSize * 6.0;
-        vec3 cx1 = DecodeToWorkLinear(textureLod(tBloom, uv + vec2(o.x, 0.0), 0.0).rgb);
-        vec3 cx2 = DecodeToWorkLinear(textureLod(tBloom, uv - vec2(o.x, 0.0), 0.0).rgb);
-        vec3 cy1 = DecodeToWorkLinear(textureLod(tBloom, uv + vec2(0.0, o.y), 0.0).rgb);
-        vec3 cy2 = DecodeToWorkLinear(textureLod(tBloom, uv - vec2(0.0, o.y), 0.0).rgb);
-        return c0 * 0.4 + (cx1 + cx2 + cy1 + cy2) * 0.15;
+        vec3 ex1 = textureLod(tBloom, uv + vec2(o.x, 0.0), 0.0).rgb;
+        vec3 ex2 = textureLod(tBloom, uv - vec2(o.x, 0.0), 0.0).rgb;
+        vec3 ey1 = textureLod(tBloom, uv + vec2(0.0, o.y), 0.0).rgb;
+        vec3 ey2 = textureLod(tBloom, uv - vec2(0.0, o.y), 0.0).rgb;
+        return DecodeToWorkLinear(e0 * 0.4 + (ex1 + ex2 + ey1 + ey2) * 0.15);
     }
-    return c0;
+    return DecodeToWorkLinear(e0);
 }
 
 void main()
@@ -55,16 +56,14 @@ void main()
             float radius = autoHdr ? max(ubo.hdrLocalRadius, 24.0) : ubo.hdrLocalRadius;
             vec2 o = ubo.texelSize * max(radius, 1.0);
             const vec3 lumaW = vec3(0.2126, 0.7152, 0.0722);
+            // 5-tap cross: enough for a local average at a 24 px radius and much
+            // cheaper than decoding 9 PQ taps.
             float sum = dot(c, lumaW);
             sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, 0.0), 0.0).rgb), lumaW);
             sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(o.x, 0.0), 0.0).rgb), lumaW);
             sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(0.0, o.y), 0.0).rgb), lumaW);
             sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv - vec2(0.0, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(o.x, -o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(-o.x, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(textureLod(tColor, vUv + vec2(-o.x, -o.y), 0.0).rgb), lumaW);
-            avg = sum / 9.0;
+            avg = sum / 5.0;
         }
 
         if (autoHdr)

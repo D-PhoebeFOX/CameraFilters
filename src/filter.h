@@ -61,7 +61,9 @@ struct Settings {
     // HDR10 (PQ) tone mapping. Only active on R10G10B10A2 / A2R10G10B10
     // swap chains (FLAG_PQ). paperWhite/peakNits are in nits.
     float hdrPaperWhite = 203.0f;
-    float hdrPeakNits = 0.0f;     // 0 = auto (display peak, fallback 1000)
+    // 0 = display peak (auto); otherwise a manual peak. 1000 is a safe HDR
+    // default so a fresh config does not inherit a dim display peak.
+    float hdrPeakNits = 1000.0f;
     float hdrBlack = 0.0f;        // 0..0.1 paper-white-relative black point
     float hdrLocal = 0.0f;        // 0..1 local adaptation (0 = neutral)
     float hdrLocalRadius = 4.0f;  // pixels

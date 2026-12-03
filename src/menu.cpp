@@ -67,11 +67,11 @@ const Preset kPresets[] = {
     { i18n::Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
     // Cinematic: lift the light a little (exposure, not heavy contrast) and add
     // a soft vignette. Contrast stays near the old, already-gentle value.
-    { i18n::Key::PresetWarm, 0.35f, 0.05f, 0.00f, 0.00f, 1.12f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
+    { i18n::Key::PresetWarm, 0.35f, 0.05f, 0.00f, 0.00f, 1.40f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
     // Natural: a little more vivid and crisp, neutral white balance.
-    { i18n::Key::PresetCool, 0.05f, 0.02f, 0.00f, 0.00f, 1.05f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
+    { i18n::Key::PresetCool, 0.05f, 0.02f, 0.00f, 0.00f, 1.20f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
     // Realistic: slightly desaturated and clean.
-    { i18n::Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.02f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
+    { i18n::Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
 };
 
 void ApplyPreset(const Preset& p)
@@ -269,7 +269,7 @@ void DrawMenu()
         Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
         Slider(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint");
         Slider(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness");
-        Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f", "Contrast");
+        Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast");
         Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
         Slider(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma");
     }
@@ -740,7 +740,7 @@ void LoadSettingsFromIni()
     g_settings.dofFocusRadius = GetFloat("DofFocusRadius", 0.25f);
     g_settings.dofBlurScale = GetFloat("DofBlurScale", 1.0f);
     g_settings.hdrPaperWhite = GetFloat("HdrPaperWhite", 203.0f);
-    g_settings.hdrPeakNits = GetFloat("HdrPeakNits", 0.0f);
+    g_settings.hdrPeakNits = GetFloat("HdrPeakNits", 1000.0f);
     g_settings.hdrBlack = GetFloat("HdrBlack", 0.0f);
     g_settings.hdrLocal = GetFloat("HdrLocal", 0.0f);
     g_settings.hdrLocalRadius = GetFloat("HdrLocalRadius", 4.0f);
@@ -800,7 +800,7 @@ void LoadSettingsFromIni()
     g_settings.temperature = clamp(g_settings.temperature, -1.0f, 1.0f);
     g_settings.tint = clamp(g_settings.tint, -1.0f, 1.0f);
     g_settings.brightness = clamp(g_settings.brightness, -1.0f, 1.0f);
-    g_settings.contrast = clamp(g_settings.contrast, 0.5f, 1.5f);
+    g_settings.contrast = clamp(g_settings.contrast, 0.0f, 2.0f);
     g_settings.saturation = clamp(g_settings.saturation, 0.0f, 2.0f);
     g_settings.gamma = clamp(g_settings.gamma, 0.5f, 2.0f);
     g_settings.sharpenAmount = clamp(g_settings.sharpenAmount, 0.0f, 5.0f);
@@ -939,6 +939,7 @@ void ResetToDefaults()
     g_settings.lutPath[0] = '\0';
     settings::SetString("LutPath", g_settings.lutPath);
 }
+
 
 } // namespace filter
 } // namespace cfx

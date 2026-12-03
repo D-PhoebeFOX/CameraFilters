@@ -179,7 +179,8 @@ vec3 ApplyColorGradingLinear(vec3 c)
         float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
         c = mix(vec3(l), c, ubo.saturation);
     }
-    c = pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.gamma, 1e-4)));
+    if (abs(ubo.gamma - 1.0) > 1e-4)
+        c = pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.gamma, 1e-4)));
     return max(c, vec3(0.0));
 }
 
@@ -223,27 +224,25 @@ vec3 ApplyColorGrading(vec3 c)
         float luma = dot(c, vec3(0.2126, 0.7152, 0.0722));
         c = mix(vec3(luma), c, ubo.saturation);
     }
-    c = pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.gamma, 1e-4)));
+    if (abs(ubo.gamma - 1.0) > 1e-4)
+        c = pow(max(c, vec3(0.0)), vec3(1.0 / max(ubo.gamma, 1e-4)));
     return c;
 }
 
 vec3 ApplyDeband(vec2 uv, vec3 c)
 {
-    vec3 sum = vec3(0.0);
-    float wsum = 0.0;
-    for (int y = -1; y <= 1; ++y)
-    {
-        for (int x = -1; x <= 1; ++x)
-        {
-            if (x == 0 && y == 0)
-                continue;
-            vec3 s = textureLod(tColor, uv + vec2(x, y) * ubo.texelSize * max(ubo.debandRadius, 1.0), 0.0).rgb;
-            float d = dot(abs(s - c), vec3(0.3333333));
-            float w = d < ubo.debandThreshold ? 1.0 : 0.0;
-            sum += s * w;
-            wsum += w;
-        }
-    }
+    vec2 o = ubo.texelSize * max(ubo.debandRadius, 1.0);
+    vec3 s0 = textureLod(tColor, uv + vec2(o.x, 0.0), 0.0).rgb;
+    vec3 s1 = textureLod(tColor, uv - vec2(o.x, 0.0), 0.0).rgb;
+    vec3 s2 = textureLod(tColor, uv + vec2(0.0, o.y), 0.0).rgb;
+    vec3 s3 = textureLod(tColor, uv - vec2(0.0, o.y), 0.0).rgb;
+    vec3 d3 = vec3(0.3333333);
+    float w0 = dot(abs(s0 - c), d3) < ubo.debandThreshold ? 1.0 : 0.0;
+    float w1 = dot(abs(s1 - c), d3) < ubo.debandThreshold ? 1.0 : 0.0;
+    float w2 = dot(abs(s2 - c), d3) < ubo.debandThreshold ? 1.0 : 0.0;
+    float w3 = dot(abs(s3 - c), d3) < ubo.debandThreshold ? 1.0 : 0.0;
+    vec3 sum = s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3;
+    float wsum = w0 + w1 + w2 + w3;
     return wsum > 0.0 ? mix(c, sum / wsum, 0.5) : c;
 }
 

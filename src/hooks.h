@@ -33,6 +33,10 @@ float QueryDisplayPeakNits(IDXGISwapChain* swapChain);
 // Invalidates the cached display peak luminance (called on resize / display change).
 void InvalidateDisplayPeakNits();
 
+// Cached display peak without touching a swap chain (0 = not queried yet).
+// Used by the menu to show what "0 = auto" resolves to.
+float CachedDisplayPeakNits();
+
 // Returns true if IDXGISwapChain3::SetColorSpace1 was explicitly called on
 // `swapChain`, writing the recorded color space to `outColorSpace`.
 bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace);

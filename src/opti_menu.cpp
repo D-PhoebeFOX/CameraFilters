@@ -213,11 +213,11 @@ const Preset kPresets[] = {
     { Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
     // Cinematic: lift the light a little (exposure, not heavy contrast) and add
     // a soft vignette. Contrast stays near the old, already-gentle value.
-    { Key::PresetWarm, 0.35f, 0.05f, 0.00f, 0.00f, 1.12f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
+    { Key::PresetWarm, 0.35f, 0.05f, 0.00f, 0.00f, 1.40f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
     // Natural: a little more vivid and crisp, neutral white balance.
-    { Key::PresetCool, 0.05f, 0.02f, 0.00f, 0.00f, 1.05f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
+    { Key::PresetCool, 0.05f, 0.02f, 0.00f, 0.00f, 1.20f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
     // Realistic: slightly desaturated and clean.
-    { Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.02f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
+    { Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
 };
 
 // Preset changes crossfade over ~220 ms instead of snapping, so switching a
@@ -497,10 +497,10 @@ void DrawColorSection()
               Help("Green/magenta balance. 0 = neutral.", "绿/品红平衡。0 = 中性。", "緑/マゼンタのバランス。0 = ニュートラル。"));
     SliderRow(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness", 0.0f,
               Help("Midtone lift. 0 = neutral.", "中间调提亮。0 = 中性。", "中間調の持ち上げ。0 = ニュートラル。"));
-    SliderRow(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.5f, 1.5f, "%.2f", "Contrast", 1.0f,
-              Help("Contrast around mid-gray. Smoothed so small moves stay gentle.",
-                   "以中灰为中心的对比度。已做平滑，小幅滑动不会过度。",
-                   "中間グレー中心のコントラスト。小さな操作で強くなりすぎないよう平滑化済み。"));
+    SliderRow(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast", 1.0f,
+              Help("Contrast around mid-gray. Eased: 0..2 covers only +-10%, so 1.0 -> 1.1 is ~1%.",
+                   "以中灰为中心的对比度。已平滑：0..2 只对应 ±10%，1.0 → 1.1 约 1%。",
+                   "中間グレー中心のコントラスト。0..2 で ±10% のみ、1.0 → 1.1 は約 1% です。"));
     SliderRow(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation", 1.0f,
               Help("Color intensity. Eased so small moves stay subtle; 0 = grayscale, 1 = neutral.",
                    "颜色强度。已做平滑，小幅滑动更柔和；0 = 灰度，1 = 中性。",
@@ -838,10 +838,21 @@ void DrawHdrSection()
               Help("HDR reference white in nits. Also applies a mild exposure compensation; 203 = neutral.",
                    "HDR 参考白（尼特）。同时带轻微曝光补偿；203 = 中性。",
                    "HDR 基準白（nit）。軽い露出補正も兼ねます。203 = ニュートラル。"));
-    SliderRow(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"), &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits", 0.0f,
-              Help("Display peak used by the tone map. 0 = read the display peak automatically.",
-                   "色调映射使用的显示峰值。0 = 自动读取显示器峰值。",
-                   "トーンマップに使う表示ピーク。0 = 自動取得。"));
+    SliderRow(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"), &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits", 1000.0f,
+              Help("Peak used by the tone map. 0 = display peak (auto); 1000 is the default HDR target.",
+                   "色调映射使用的峰值。0 = 显示器峰值（自动）；1000 是默认 HDR 目标。",
+                   "トーンマップのピーク。0 = 表示ピーク（自動）、1000 が既定の HDR ターゲットです。"));
+    if (g_settings.hdrPeakNits <= 0.0f) {
+        float peak = hooks::CachedDisplayPeakNits();
+        char buf[96];
+        if (peak >= 100.0f)
+            snprintf(buf, sizeof(buf), i18n::Tr3("Auto: %.0f nits (display peak)", "自动：%.0f 尼特（显示器峰值）",
+                                                 "自動：%.0f nit（表示ピーク）"),
+                     peak);
+        else
+            snprintf(buf, sizeof(buf), "%s", i18n::Tr3("Auto: display peak", "自动：显示器峰值", "自動：表示ピーク"));
+        TextDisabled(buf);
+    }
     SliderRow(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack", 0.0f,
               Help("HDR black lift/compression. Smoothed so small moves stay gentle.",
                    "HDR 黑场提升/压缩。已平滑，小幅滑动不会过度。",

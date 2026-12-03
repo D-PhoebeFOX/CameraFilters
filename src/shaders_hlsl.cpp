@@ -202,7 +202,10 @@ float3 ApplyColorGradingLinear(float3 c)
         float l = dot(c, float3(0.2126, 0.7152, 0.0722));
         c = lerp(float3(l, l, l), c, saturation);
     }
-    c = pow(max(c, 0.0), 1.0 / max(gamma, 1e-4));
+    // gamma is a uniform, so this branch is coherent and skips the pow chain
+    // for the common gamma = 1 case.
+    if (abs(gamma - 1.0) > 1e-4)
+        c = pow(max(c, 0.0), 1.0 / max(gamma, 1e-4));
     return max(c, 0.0);
 }
 
@@ -248,29 +251,30 @@ float3 ApplyColorGrading(float3 c)
         float luma = dot(c, float3(0.2126, 0.7152, 0.0722));
         c = lerp(float3(luma, luma, luma), c, saturation);
     }
-    c = pow(max(c, 0.0), 1.0 / max(gamma, 1e-4));
+    if (abs(gamma - 1.0) > 1e-4)
+        c = pow(max(c, 0.0), 1.0 / max(gamma, 1e-4));
     return c;
 }
 
-// Edge-preserving 3x3 average: only pixels within debandThreshold of the
-// centre are averaged, so real edges survive.
+// Edge-preserving average: only neighbours within debandThreshold of the
+// centre are averaged, so real edges survive. A 4-tap cross is enough for
+// gradient banding and halves the sample count.
 float3 ApplyDeband(float2 uv, float3 c)
 {
+    float2 o = texelSize * max(debandRadius, 1.0);
+    float3 s0 = tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb;
+    float3 s1 = tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb;
+    float3 s2 = tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb;
+    float3 s3 = tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb;
     float3 sum = 0.0;
     float wsum = 0.0;
-    [unroll]
-    for (int y = -1; y <= 1; ++y) {
-        [unroll]
-        for (int x = -1; x <= 1; ++x) {
-            if (x == 0 && y == 0)
-                continue;
-            float3 s = tColor.SampleLevel(sLinear, uv + float2(x, y) * texelSize * max(debandRadius, 1.0), 0.0).rgb;
-            float d = dot(abs(s - c), float3(0.3333333, 0.3333333, 0.3333333));
-            float w = d < debandThreshold ? 1.0 : 0.0;
-            sum += s * w;
-            wsum += w;
-        }
-    }
+    float3 d3 = float3(0.3333333, 0.3333333, 0.3333333);
+    float w0 = dot(abs(s0 - c), d3) < debandThreshold ? 1.0 : 0.0;
+    float w1 = dot(abs(s1 - c), d3) < debandThreshold ? 1.0 : 0.0;
+    float w2 = dot(abs(s2 - c), d3) < debandThreshold ? 1.0 : 0.0;
+    float w3 = dot(abs(s3 - c), d3) < debandThreshold ? 1.0 : 0.0;
+    sum = s0 * w0 + s1 * w1 + s2 * w2 + s3 * w3;
+    wsum = w0 + w1 + w2 + w3;
     return wsum > 0.0 ? lerp(c, sum / wsum, 0.5) : c;
 }
 
@@ -498,7 +502,7 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
     float3 acc = rawCenter;
     float r = f * dofBlurScale * 0.012;
     [unroll]
-    for (int i = 0; i < 12; ++i)
+    for (int i = 0; i < 6; ++i)
     {
         float a = float(i) * 2.39996323; // golden angle (~137.5 deg)
         float w = 1.0 + 0.5 * float(i & 1);
@@ -507,7 +511,7 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
         acc += tColor.SampleLevel(sLinear, uv - off * 0.7, 0.0).rgb;
     }
     // HUD/UI stays sharp: blend back to the centre sample before grading.
-    float3 avg = lerp(acc / 25.0, rawCenter, saturate(hudSpatial));
+    float3 avg = lerp(acc / 13.0, rawCenter, saturate(hudSpatial));
     return GradeRaw(avg, hudGrade);
 }
 
@@ -618,17 +622,18 @@ const char* kPsBlurV = s_psBlurV.c_str();
 static const std::string s_psComposite = std::string(kPsHeader) + R"HLSL(
 float3 SampleBloomWorkLinear(float2 uv)
 {
-    float3 c0 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv, 0.0).rgb);
+    // Blend the encoded taps first and decode once: 1 PQ decode instead of 5.
+    float3 e0 = tBloom.SampleLevel(sLinear, uv, 0.0).rgb;
     if (multiScaleBloom > 0.5)
     {
         float2 o = texelSize * 6.0;
-        float3 cx1 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb);
-        float3 cx2 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb);
-        float3 cy1 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb);
-        float3 cy2 = DecodeToWorkLinear(tBloom.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb);
-        return c0 * 0.4 + (cx1 + cx2 + cy1 + cy2) * 0.15;
+        float3 ex1 = tBloom.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb;
+        float3 ex2 = tBloom.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb;
+        float3 ey1 = tBloom.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb;
+        float3 ey2 = tBloom.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb;
+        return DecodeToWorkLinear(e0 * 0.4 + (ex1 + ex2 + ey1 + ey2) * 0.15);
     }
-    return c0;
+    return DecodeToWorkLinear(e0);
 }
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
@@ -668,16 +673,14 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             float radius = autoHdr ? max(hdrLocalRadius, 24.0) : hdrLocalRadius;
             float2 o = texelSize * max(radius, 1.0);
             const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+            // 5-tap cross: enough for a local average at a 24 px radius and much
+            // cheaper than decoding 9 PQ taps.
             float sum = dot(c, lumaW);
             sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb), lumaW);
             sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb), lumaW);
             sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb), lumaW);
             sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, -o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(-o.x, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(-o.x, -o.y), 0.0).rgb), lumaW);
-            avg = sum / 9.0;
+            avg = sum / 5.0;
         }
 
         if (autoHdr)
@@ -821,7 +824,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.dofFocusRadius = s.dofFocusRadius;
     cb.dofBlurScale = s.dofBlurScale;
     cb.hdrPaperWhite = s.hdrPaperWhite;
-    cb.hdrPeakNits = peakNits;
+    // Never hand the shader a degenerate peak: 0 would make peakRel == 1 and
+    // clip HDR highlights. Failed display queries fall back to 1000 nits.
+    cb.hdrPeakNits = peakNits >= 100.0f ? peakNits : 1000.0f;
     cb.hdrBlack = TuneHdrBlack(s.hdrBlack);
     cb.hdrLocal = s.hdrLocal;
     cb.hdrLocalRadius = s.hdrLocalRadius;

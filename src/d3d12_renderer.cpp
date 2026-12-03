@@ -667,6 +667,12 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 
     shaders::CB cbFull = {};
     const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
+    static bool loggedFlags = false;
+    if (!loggedFlags) {
+        loggedFlags = true;
+        logg::Write("D3D12 HDR: pq=%d scrgb=%d srgbUnorm=%d peak=%.0f nits", fmtFlags.isPq ? 1 : 0,
+                    fmtFlags.isScRgb ? 1 : 0, fmtFlags.isSrgbUnorm ? 1 : 0, peakNits_);
+    }
     shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, peakNits_, fmtFlags);
     const bool bloomOn = (cbFull.flags & shaders::FLAG_BLOOM) != 0;
 
