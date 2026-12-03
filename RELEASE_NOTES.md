@@ -6,6 +6,16 @@ OptiScaler's in-game menu (Insert → PLUGINS → Camera Filters).
 This release merges the **review/hardening PR #1 by TheAutomatic** (author of
 OpenRR-ASI) and keeps the v1.1.2 frame-generation fix.
 
+### Special thanks
+
+Thank you to **TheAutomatic** ([@TheAutomatic](https://github.com/TheAutomatic),
+author of [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI)) for the
+v1.1.3 review/hardening PR #1. His work on Vulkan synchronization, D3D12/D3D11
+resource lifetimes, HDR shaders, LUT handling and the CJK font out-of-bounds fix
+made this release significantly more solid. The multilingual UI also exists
+because of the OptiScaler.ini font approach he documented in OpenRR-ASI. Really
+appreciate the time and effort.
+
 ### PR #1: stability, HDR and performance hardening
 
 - **Vulkan**: 3-slot fence/UBO ring with per-slot submission state, spec-correct
