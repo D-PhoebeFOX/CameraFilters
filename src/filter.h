@@ -139,6 +139,10 @@ void LoadSettingsFromIni();
 void SaveSettingsToIni();
 // Resets to defaults and persists.
 void ResetToDefaults();
+// True when the crash guard disabled the filter at startup because the previous
+// session ended while it was still filtering. The tab shows a warning so the
+// user knows why the image is unchanged.
+bool GuardTripped();
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);

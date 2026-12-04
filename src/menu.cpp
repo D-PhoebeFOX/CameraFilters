@@ -248,6 +248,13 @@ void DrawMenu()
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", i18n::Tr(Key::EnableTooltip));
+    if (!g_settings.enabled && filter::GuardTripped())
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.10f, 1.0f), "%s",
+                           i18n::Tr3("Filters were turned off because the previous session ended while they "
+                                     "were active. Enable them again.",
+                                     "上次会话在滤镜开启时结束，已自动关闭滤镜。请重新勾选“启用相机滤镜”。",
+                                     "前回のセッションがフィルター有効のまま終了したため、自動でオフになりました。"
+                                     "もう一度有効にしてください。"));
 
     // Presets --------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -696,18 +703,22 @@ void SetStatus(const char* text)
 // ---------------------------------------------------------------------------
 namespace filter {
 
+namespace {
+bool g_guardTripped = false;
+}
+
 void LoadSettingsFromIni()
 {
     using namespace cfx::settings;
     g_settings.enabled = GetBool("Enable", true);
 
     // Crash-loop guard. The renderer arms FilterGuard=1 just before its first
-    // filtered frame and clears it after a few hundred successful frames. If a
-    // previous session ended while it was still armed, the filter is started
-    // disabled for one launch so the game always boots; the tab can re-enable
-    // it (which re-arms the guard).
+    // filtered frame and clears it after a few successful frames. If a previous
+    // session ended while it was still armed, the filter is started disabled
+    // for one launch so the game always boots; the tab can re-enable it.
     if (GetInt("FilterGuard", 0) != 0) {
         g_settings.enabled = false;
+        g_guardTripped = true;
         SetInt("FilterGuard", 0);
         logg::Write("CameraFilters: previous session ended while the filter was active; starting with filters "
                     "OFF (enable them in the tab to try again)");
@@ -938,6 +949,11 @@ void ResetToDefaults()
     filter::ClearLut();
     g_settings.lutPath[0] = '\0';
     settings::SetString("LutPath", g_settings.lutPath);
+}
+
+bool GuardTripped()
+{
+    return g_guardTripped;
 }
 
 

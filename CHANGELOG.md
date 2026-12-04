@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased — post-2.0.2
+
+- **Crash guard false positives**: the filter could start disabled after a
+  normal exit because `FilterGuard` was only cleared after 300 filtered frames
+  and stayed armed if the user turned the filter off. It now clears after 60
+  frames, clears when the filter is disabled, and the tab shows a warning when
+  the guard turned it off (`Filters were turned off because the previous session
+  ended while they were active`).
+
 ## v2.0.2 — 2026-12-04
 
 Bug-fix + performance update over 2.0.1: the OptiScaler tab now appears with the

@@ -614,6 +614,12 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
 
     const bool wantFilter = g_settings.enabled;
     const bool wantMenu = menu::IsOpen();
+    // Turning the filter off is not a crash: clear the guard so the next launch
+    // does not start disabled.
+    if (!wantFilter && g_guardArmed) {
+        g_guardArmed = false;
+        settings::SetInt("FilterGuard", 0);
+    }
     if (!wantFilter && !wantMenu)
         return;
 
@@ -674,7 +680,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             }
             ctx->CopyResource(srcTex_, bb);
             DrawPasses(ctx, swapChain, bbRtv_[bbIndex], bd);
-            if (!g_guardStable && ++g_guardFrames >= 300) {
+            if (!g_guardStable && ++g_guardFrames >= 60) {
                 g_guardStable = true;
                 settings::SetInt("FilterGuard", 0);
                 logg::Write("D3D11 filter stable after %u frames; crash guard cleared", g_guardFrames);

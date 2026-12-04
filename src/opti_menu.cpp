@@ -1016,6 +1016,14 @@ void DrawTab(void*)
 
         CheckboxRow(i18n::Tr(Key::EnableFilters), &g_settings.enabled, "Enable", true,
                     i18n::Tr(Key::EnableTooltip));
+        if (!g_settings.enabled && filter::GuardTripped()) {
+            TextColored(1.0f, 0.65f, 0.10f, 1.0f,
+                        i18n::Tr3("Filters were turned off because the previous session ended while they were "
+                                  "active. Enable them again.",
+                                  "上次会话在滤镜开启时结束，已自动关闭滤镜。请重新勾选“启用相机滤镜”。",
+                                  "前回のセッションがフィルター有効のまま終了したため、自動でオフになりました。"
+                                  "もう一度有効にしてください。"));
+        }
 
         // Presets ----------------------------------------------------------
         Section(i18n::Tr(Key::PresetSection));
