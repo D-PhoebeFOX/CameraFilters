@@ -347,14 +347,17 @@ void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
         return;
     D3D11_QUERY_DESC d = {};
     d.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
-    if (FAILED(dev->CreateQuery(&d, &timestampDisjoint_)))
+    if (FAILED(dev->CreateQuery(&d, &timestampDisjoint_))) {
+        filter::SetGpuTimingSupported(false);
         return;
+    }
     d.Query = D3D11_QUERY_TIMESTAMP;
     if (FAILED(dev->CreateQuery(&d, &timestampStart_)) ||
         FAILED(dev->CreateQuery(&d, &timestampEnd_))) {
         ReleaseIf(timestampDisjoint_);
         ReleaseIf(timestampStart_);
         ReleaseIf(timestampEnd_);
+        filter::SetGpuTimingSupported(false);
     }
 }
 
@@ -790,6 +793,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
 // ---------------------------------------------------------------------------
 Renderer* CreateD3D11Renderer(IDXGISwapChain* swapChain, ID3D11Device*)
 {
+    filter::SetGpuTimingSupported(true);
     return new D3D11Renderer();
 }
 

@@ -1,3 +1,16 @@
+## CameraFilters v2.2.1
+
+Small follow-up to v2.2.0.
+
+### Fixes / improvements
+
+- **HUD half-rate mask is now cheaper**: 9 taps (1 centre + 4 inner + 4 outer)
+  instead of spacing the full 13-tap pattern. The debug view shows the half-rate
+  result.
+- **GPU timing shows N/A** on backends without support (Vulkan) and disables
+  itself if query creation fails, instead of showing "waiting" forever.
+- Docs/version sync.
+
 ## CameraFilters v2.2.0
 
 Performance, profiling and workflow update over v2.1.1.

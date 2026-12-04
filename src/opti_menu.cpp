@@ -1069,7 +1069,11 @@ void DrawOtherSection()
     {
         char gpu[96];
         const float gpuMs = filter::GpuTimingMs();
-        if (gpuMs > 0.0f)
+        if (!filter::GpuTimingSupported())
+            snprintf(gpu, sizeof(gpu), "%s",
+                     i18n::Tr3("GPU timing: N/A on this backend", "GPU 计时：此渲染后端不支持",
+                               "GPU タイミング：このバックエンドでは未対応"));
+        else if (gpuMs > 0.0f)
             snprintf(gpu, sizeof(gpu), "GPU: %.2f ms", gpuMs);
         else
             snprintf(gpu, sizeof(gpu), "%s",

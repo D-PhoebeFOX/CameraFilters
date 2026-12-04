@@ -39,7 +39,7 @@ composite pass becomes a blit into the swapchain.
 | Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
 | Bloom composite | 5 taps / 1 decode | encoded taps blended, PQ decoded once |
 | HDR local tone | 5 | axis cross; only on PQ + `HdrLocal > 0` |
-| HUD mask | 13 | 8 inner axis + 4 outer axis + centre, **final pass only** |
+| HUD mask | 13 (9 half-rate) | 8 inner axis + 4 outer axis + centre, **final pass only** |
 
 Merged path worst case (deband + CAS + clarity + DoF + HUD): roughly 38 texture
 reads per output pixel in one full-res pass. The two-pass fallback (bloom /
@@ -66,7 +66,7 @@ depth buffer, history buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v2.2.0 `CameraFilters.asi` is **2,307,042 bytes** (~2.20 MiB). It statically
+The v2.2.1 `CameraFilters.asi` is **2,309,310 bytes** (~2.20 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 

@@ -353,16 +353,23 @@ float HudThin(vec2 uv)
     float mn = c0;
     float mx = c0;
     float v;
-    // Inner detail along the axes at 2 px and 5 px. Axis-only keeps the tap
-    // count low; diagonal strokes are still crossed by one of the axes.
-    v = SampleLuma(uv + vec2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2(-5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 0.0,  5.0) * t); mn = min(mn, v); mx = max(mx, v);
-    v = SampleLuma(uv + vec2( 0.0, -5.0) * t); mn = min(mn, v); mx = max(mx, v);
+    if ((ubo.flags & FLAG_HUD_HALF) != 0) {
+        // Half-rate: four inner taps on the 2x grid (9 taps total, down from 13).
+        v = SampleLuma(uv + vec2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
+    } else {
+        // Full-rate: inner detail along the axes at 2 px and 5 px.
+        v = SampleLuma(uv + vec2( 2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2(-2.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 0.0,  2.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 0.0, -2.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2(-5.0,  0.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 0.0,  5.0) * t); mn = min(mn, v); mx = max(mx, v);
+        v = SampleLuma(uv + vec2( 0.0, -5.0) * t); mn = min(mn, v); mx = max(mx, v);
+    }
 
     // Outer ring at 12 px (axes only): flat = short glyph, high-contrast = long edge.
     float o0 = SampleLuma(uv + vec2( 12.0,  0.0) * t);

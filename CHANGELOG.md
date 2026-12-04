@@ -1,5 +1,15 @@
 # Changelog
 
+## v2.2.1 — 2026-12-05
+
+- **HUD half-rate mask is now actually cheaper**: it uses 9 taps (1 centre + 4
+  inner + 4 outer) instead of spacing the full 13-tap pattern. The debug view
+  reflects the half-rate result.
+- **GPU timing shows N/A** on backends without support (currently Vulkan) and
+  marks itself unavailable if query creation fails, instead of showing
+  "waiting" forever.
+- Version/docs sync for the 2.2.x line.
+
 ## v2.2.0 — 2026-12-05
 
 - **GPU timestamp timing (D3D11/D3D12)**: total filter time in milliseconds is

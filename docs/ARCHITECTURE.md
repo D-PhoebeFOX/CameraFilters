@@ -45,7 +45,7 @@ game Present / QueuePresent
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled
   directly, so no source copy is needed.
 - **UI/HUD mask:** when active, both full-resolution passes compute one 13-tap
-  `thin` value. The grade/LUT use `thin` only, while sharpen/clarity/bloom/
+  `thin` value (9 taps in half-rate mode). The grade/LUT use `thin` only, while sharpen/clarity/bloom/
   grain/vignette/DoF use `max(thin, edge band)`, so the edge band never leaves
   an ungraded frame around the picture.
 

@@ -8,8 +8,8 @@ is attached to the GitHub release (or published as a `dist/` artifact).
 Edit `src/version.h`:
 
 ```cpp
-#define CFX_VERSION "2.2.0"
-#define CFX_VERSION_TAG "v2.2.0"
+#define CFX_VERSION "2.2.1"
+#define CFX_VERSION_TAG "v2.2.1"
 ```
 
 Update `CHANGELOG.md` with the new section.
@@ -58,7 +58,7 @@ docs/ARCHITECTURE.md
 docs/PERFORMANCE.md
 ```
 
-Then zip it as `CameraFilters-v2.2.0-win64.zip` (the `dist/` folder is git-ignored).
+Then zip it as `CameraFilters-v2.2.1-win64.zip` (the `dist/` folder is git-ignored).
 
 Also create a source zip for the release page if desired (exclude `build_tmp/`,
 `3rdparty/downloads/`, logs and binaries).
@@ -67,7 +67,7 @@ Also create a source zip for the release page if desired (exclude `build_tmp/`,
 
 ```powershell
 Get-FileHash dist\CameraFilters.asi -Algorithm SHA256
-Get-FileHash CameraFilters-v2.2.0-win64.zip -Algorithm SHA256
+Get-FileHash CameraFilters-v2.2.1-win64.zip -Algorithm SHA256
 ```
 
 Put the hashes in the release notes.
@@ -75,11 +75,11 @@ Put the hashes in the release notes.
 ## 6. GitHub
 
 1. Create the repository and push the source (the ASI is ignored by `.gitignore`).
-2. Create a tag: `git tag v2.2.0 && git push origin v2.2.0`.
+2. Create a tag: `git tag v2.2.1 && git push origin v2.2.1`.
 3. Draft a release for the tag:
-   - Title: `CameraFilters v2.2.0`
+   - Title: `CameraFilters v2.2.1`
    - Body: copy the matching `CHANGELOG.md` section + install steps + SHA-256.
-   - Attach `CameraFilters-v2.2.0-win64.zip`.
+   - Attach `CameraFilters-v2.2.1-win64.zip`.
 4. Suggested repository description:
    `ReShade-style camera filters for OptiScaler 鈥?color, CAS, deband, bloom, DoF, LUT and HDR10 tone mapping.`
 5. Suggested topics: `optiscaler`, `reshade`, `hdr`, `camera-filters`, `d3d11`,

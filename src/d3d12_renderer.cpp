@@ -654,6 +654,8 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     } else {
         timestampHeap_ = nullptr;
     }
+    if (!timestampHeap_ || !timestampReadback_)
+        filter::SetGpuTimingSupported(false);
 
     ready_ = true;
     failed_ = false;
@@ -1076,6 +1078,7 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
 
 Renderer* CreateD3D12Renderer(IDXGISwapChain* swapChain, ID3D12Device*)
 {
+    filter::SetGpuTimingSupported(true);
     return new D3D12Renderer();
 }
 

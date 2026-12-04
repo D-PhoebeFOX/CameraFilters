@@ -528,7 +528,11 @@ void DrawMenu()
         {
             char gpu[96];
             const float gpuMs = filter::GpuTimingMs();
-            if (gpuMs > 0.0f)
+            if (!filter::GpuTimingSupported())
+                snprintf(gpu, sizeof(gpu), "%s",
+                         i18n::Tr3("GPU timing: N/A on this backend", "GPU 计时：此渲染后端不支持",
+                                   "GPU タイミング：このバックエンドでは未対応"));
+            else if (gpuMs > 0.0f)
                 snprintf(gpu, sizeof(gpu), "GPU: %.2f ms", gpuMs);
             else
                 snprintf(gpu, sizeof(gpu), "%s",
@@ -785,6 +789,7 @@ std::atomic<unsigned long long> g_lastFilteredTick{ 0 };
 std::atomic<bool> g_pipelineFailed{ false };
 std::atomic<bool> g_compareActive{ false };
 std::atomic<float> g_gpuTimingMs{ 0.0f };
+std::atomic<bool> g_gpuTimingSupported{ false };
 }
 
 void LoadSettingsFromIni()
@@ -1097,6 +1102,16 @@ void SetGpuTimingMs(float ms)
 float GpuTimingMs()
 {
     return g_gpuTimingMs.load(std::memory_order_relaxed);
+}
+
+void SetGpuTimingSupported(bool supported)
+{
+    g_gpuTimingSupported.store(supported, std::memory_order_relaxed);
+}
+
+bool GpuTimingSupported()
+{
+    return g_gpuTimingSupported.load(std::memory_order_relaxed);
 }
 
 void SaveCustomPreset()

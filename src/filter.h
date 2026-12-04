@@ -181,6 +181,9 @@ void SetCompareActive(bool active);
 // Last measured GPU time for the filter passes (milliseconds, 0 = no data).
 void SetGpuTimingMs(float ms);
 float GpuTimingMs();
+// False on backends without GPU timing support (currently Vulkan).
+void SetGpuTimingSupported(bool supported);
+bool GpuTimingSupported();
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);
