@@ -34,12 +34,12 @@ game Present / QueuePresent
 | Blur V | 1/2 | `bloom1` | `bloom0` | 9-tap separable Gaussian |
 | Composite | full | `rt1`, `bloom0` | back buffer | optional CAS (4 taps), clarity (4 taps), HDR local tone (4 taps), bloom (5 taps), sharpen (4 taps), grain, tone map, encode |
 
-- **Merged path** (no bloom / LUT / AutoHDR / HDR local tone): **1 full-resolution
-  pass** that also tone maps and encodes for display, plus one full-res copy
+- **Merged path** (no bloom / AutoHDR / HDR local tone): **1 full-resolution
+  pass** that also tone maps, encodes and applies the LUT, plus one full-res copy
   (`rt1` → back buffer) on D3D12/Vulkan. D3D11 writes the back buffer directly.
-- **Two-pass fallback** (bloom / LUT / AutoHDR / HDR local tone): 2 full-resolution
-  passes, plus 3 half-resolution passes when bloom is on. Vulkan currently always
-  uses this path.
+  Vulkan uses this path too; its composite pass becomes a blit.
+- **Two-pass fallback** (bloom / AutoHDR / HDR local tone): 2 full-resolution
+  passes, plus 3 half-resolution passes when bloom is on.
 - **D3D11:** one extra full-resolution `CopyResource`, because flip-model back
   buffers are usually not created with `D3D11_BIND_SHADER_RESOURCE`.
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled
@@ -101,6 +101,19 @@ game Present / QueuePresent
   `rt1`, CAS HDR headroom, composite grain, corrected DoF golden angle/bokeh.
 - **LUT/UI**: `.cube` DOMAIN_MIN/MAX, C-locale parsing, CJK font sentinel OOB
   fix, debounced INI writes, runtime language switching.
+
+## Profiling and workflow
+
+- **GPU timing** (D3D11/D3D12): timestamp queries around the filter passes; the
+  readback is mapped one frame later, so it never stalls the GPU. The last total
+  time is shown in **Other**.
+- **Compare**: holding **F10** makes the renderers treat the filter as disabled,
+  so the game frame passes through unchanged. The status line shows `Comparing`.
+- **Custom preset**: the 10 color/sharpen/vignette/grain values are stored as
+  `Custom*` keys; the **Custom** combo entry loads them.
+- **HUD mask debug**: `FLAG_HUD_DEBUG` outputs red = text/icon mask, green =
+  spatial mask, blue = edge band. `FLAG_HUD_HALF` samples the same 13-tap pattern
+  on a 2x texel grid.
 
 ## Safety
 

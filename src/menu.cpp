@@ -61,27 +61,32 @@ void ApplyPreset(const Preset& p)
     // A standalone-menu preset must not be overwritten by a tab crossfade
     // that happened to still be running.
     cfx::opti_menu::CancelPresetTransition();
-    g_settings.exposure = p.exposure;
-    g_settings.temperature = p.temperature;
-    g_settings.tint = p.tint;
-    g_settings.brightness = p.brightness;
-    g_settings.contrast = p.contrast;
-    g_settings.saturation = p.saturation;
-    g_settings.gamma = p.gamma;
-    g_settings.sharpenAmount = p.sharpen;
-    g_settings.vignetteStrength = p.vignette;
-    g_settings.grainAmount = p.grain;
 
-    settings::SetFloat("Exposure", p.exposure);
-    settings::SetFloat("Temperature", p.temperature);
-    settings::SetFloat("Tint", p.tint);
-    settings::SetFloat("Brightness", p.brightness);
-    settings::SetFloat("Contrast", p.contrast);
-    settings::SetFloat("Saturation", p.saturation);
-    settings::SetFloat("Gamma", p.gamma);
-    settings::SetFloat("SharpenAmount", p.sharpen);
-    settings::SetFloat("VignetteStrength", p.vignette);
-    settings::SetFloat("GrainAmount", p.grain);
+    Preset actual = p;
+    if (p.name == i18n::Key::PresetCustom)
+        filter::LoadCustomPreset(actual);
+
+    g_settings.exposure = actual.exposure;
+    g_settings.temperature = actual.temperature;
+    g_settings.tint = actual.tint;
+    g_settings.brightness = actual.brightness;
+    g_settings.contrast = actual.contrast;
+    g_settings.saturation = actual.saturation;
+    g_settings.gamma = actual.gamma;
+    g_settings.sharpenAmount = actual.sharpen;
+    g_settings.vignetteStrength = actual.vignette;
+    g_settings.grainAmount = actual.grain;
+
+    settings::SetFloat("Exposure", actual.exposure);
+    settings::SetFloat("Temperature", actual.temperature);
+    settings::SetFloat("Tint", actual.tint);
+    settings::SetFloat("Brightness", actual.brightness);
+    settings::SetFloat("Contrast", actual.contrast);
+    settings::SetFloat("Saturation", actual.saturation);
+    settings::SetFloat("Gamma", actual.gamma);
+    settings::SetFloat("SharpenAmount", actual.sharpen);
+    settings::SetFloat("VignetteStrength", actual.vignette);
+    settings::SetFloat("GrainAmount", actual.grain);
 }
 
 // ---------------------------------------------------------------------------
@@ -230,6 +235,11 @@ void DrawRuntimeStatusLine()
     case filter::RuntimeState::Disabled:
         text = i18n::Tr3("Filter is off", "滤镜已关闭", "フィルターはオフです");
         break;
+    case filter::RuntimeState::Comparing:
+        color = ImVec4(0.35f, 0.65f, 1.0f, 1.0f);
+        text = i18n::Tr3("Comparing (filter bypassed)", "对比中（滤镜已旁路）",
+                         "比較中（フィルター一時停止）");
+        break;
     case filter::RuntimeState::WaitingForSwapchain:
         color = ImVec4(1.0f, 0.65f, 0.10f, 1.0f);
         text = i18n::Tr3("Waiting for the game swapchain", "等待游戏交换链", "ゲームのスワップチェーン待機中");
@@ -289,6 +299,13 @@ void DrawMenu()
                 ApplyPreset(kPresets[g_presetSel]);
         }
         ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
+        ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
+                                            "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+        if (ImGui::Button(i18n::Tr3("Save current as Custom", "保存为自定义预设",
+                                    "現在の設定をカスタムに保存"))) {
+            filter::SaveCustomPreset();
+            SetStatus(i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
+        }
     }
 
     // Color ----------------------------------------------------------------
@@ -431,6 +448,22 @@ void DrawMenu()
                 "关闭：没有未调色边框。开启：大块 HUD 面板保留原色，但可能出现一圈柔和边框。",
                 "オフ：未調色の枠なし。オン：大きな HUD パネルは元の色を保ちますが、柔らかい枠が出ることがあります。"));
     }
+    if (ImGui::Checkbox(i18n::Tr3("Half-rate HUD mask", "半分辨率 HUD 遮罩", "HUD マスクを半解像度で"),
+                        &g_settings.hudHalfRes))
+        settings::SetBool("HudHalfRes", g_settings.hudHalfRes);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::Tr3(
+            "Samples the mask on a 2x texel grid: softer and less sensitive to single-pixel UI.",
+            "以 2 倍像素间隔计算遮罩：更柔和，对单像素 UI 不敏感。",
+            "2 倍のテクセル間隔でマスクを計算します。より滑らかで単一ピクセルの UI に敏感になりにくくなります。"));
+    if (ImGui::Checkbox(i18n::Tr3("Show HUD mask (debug)", "显示 HUD 遮罩（调试）", "HUD マスクを表示（デバッグ）"),
+                        &g_settings.hudDebug))
+        settings::SetBool("HudDebug", g_settings.hudDebug);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::Tr3(
+            "Outputs the mask instead of the graded frame: red = text/icon, green = spatial, blue = edge band.",
+            "输出遮罩而不是调色画面：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。",
+            "調色済み画面の代わりにマスクを出力します。赤 = 文字/アイコン、緑 = 空間、青 = エッジバンド。"));
 
     // LUT -------------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -487,6 +520,22 @@ void DrawMenu()
         }
         ImGui::TextDisabled("%s: %s", i18n::Tr(Key::ApiLabel), apiName);
         ImGui::TextDisabled("INI: %s", settings::IniPath());
+
+        if (ImGui::Checkbox(i18n::Tr3("GPU timing (D3D11/D3D12)", "GPU 计时 (D3D11/D3D12)",
+                                     "GPU タイミング (D3D11/D3D12)"),
+                            &g_settings.gpuTiming))
+            settings::SetBool("GpuTiming", g_settings.gpuTiming);
+        {
+            char gpu[96];
+            const float gpuMs = filter::GpuTimingMs();
+            if (gpuMs > 0.0f)
+                snprintf(gpu, sizeof(gpu), "GPU: %.2f ms", gpuMs);
+            else
+                snprintf(gpu, sizeof(gpu), "%s",
+                         i18n::Tr3("GPU timing: waiting for a filtered frame", "GPU 计时：等待滤镜绘制首帧",
+                                   "GPU タイミング：フィルター初回フレーム待機中"));
+            ImGui::TextDisabled("%s", gpu);
+        }
     }
 
     ImGui::TextDisabled("%s", i18n::Tr(Key::MenuHint));
@@ -562,14 +611,17 @@ void Init(void* window)
     g_initialized = true;
     logg::Write("menu: initialized (hwnd=%p, wndproc hook installed)", g_hwnd);
 
-    // Load persisted settings before the first frame.
-    filter::LoadSettingsFromIni();
-
+    // Settings are already loaded by the install worker before hooks/renderers
+    // exist. Reloading here would overwrite any live changes with stale INI
+    // values when the standalone overlay is initialized lazily.
     ImGui::SetCurrentContext(prevCtx);
 }
 
 void PollHotkey()
 {
+    // Compare key must work in both the standalone and OptiScaler-tab paths.
+    filter::SetCompareActive((GetAsyncKeyState(VK_F10) & 0x8000) != 0);
+
     if (!g_standaloneEnabled)
         return;
 
@@ -731,6 +783,8 @@ namespace {
 bool g_guardTripped = false;
 std::atomic<unsigned long long> g_lastFilteredTick{ 0 };
 std::atomic<bool> g_pipelineFailed{ false };
+std::atomic<bool> g_compareActive{ false };
+std::atomic<float> g_gpuTimingMs{ 0.0f };
 }
 
 void LoadSettingsFromIni()
@@ -795,6 +849,8 @@ void LoadSettingsFromIni()
     g_settings.hudProtect = GetFloat("HudProtect", 0.85f);
     g_settings.hudMargin = GetFloat("HudMargin", 0.05f);
     g_settings.hudGradeEdges = GetBool("HudGradeEdges", false);
+    g_settings.hudHalfRes = GetBool("HudHalfRes", false);
+    g_settings.hudDebug = GetBool("HudDebug", false);
     g_settings.advancedColor = GetBool("AdvancedColor", false);
     g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
     g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
@@ -820,6 +876,7 @@ void LoadSettingsFromIni()
     g_settings.multiScaleBloom = GetBool("MultiScaleBloom", true);
     g_settings.srgbInput = GetBool("SrgbInput", false);
     g_settings.fgDedup = GetBool("FgDedup", true);
+    g_settings.gpuTiming = GetBool("GpuTiming", false);
     GetString("LutPath", g_settings.lutPath, sizeof(g_settings.lutPath), "");
     g_settings.language = GetInt("Language", 0);
     if (g_settings.language < 0 || g_settings.language > 3)
@@ -950,6 +1007,8 @@ void SaveSettingsToIni()
     SetFloat("HudProtect", g_settings.hudProtect);
     SetFloat("HudMargin", g_settings.hudMargin);
     SetBool("HudGradeEdges", g_settings.hudGradeEdges);
+    SetBool("HudHalfRes", g_settings.hudHalfRes);
+    SetBool("HudDebug", g_settings.hudDebug);
     SetBool("AdvancedColor", g_settings.advancedColor);
     SetFloat("LggLiftR", g_settings.lggLift[0]);
     SetFloat("LggLiftG", g_settings.lggLift[1]);
@@ -975,6 +1034,7 @@ void SaveSettingsToIni()
     SetBool("MultiScaleBloom", g_settings.multiScaleBloom);
     SetBool("SrgbInput", g_settings.srgbInput);
     SetBool("FgDedup", g_settings.fgDedup);
+    SetBool("GpuTiming", g_settings.gpuTiming);
     SetString("LutPath", g_settings.lutPath);
     SetInt("Language", g_settings.language);
     SetString("CjkFontPath", g_settings.cjkFontPath);
@@ -1019,10 +1079,70 @@ void ClearPipelineFailed()
     g_pipelineFailed.store(false, std::memory_order_relaxed);
 }
 
+bool CompareActive()
+{
+    return g_compareActive.load(std::memory_order_relaxed) != 0;
+}
+
+void SetCompareActive(bool active)
+{
+    g_compareActive.store(active, std::memory_order_relaxed);
+}
+
+void SetGpuTimingMs(float ms)
+{
+    g_gpuTimingMs.store(ms, std::memory_order_relaxed);
+}
+
+float GpuTimingMs()
+{
+    return g_gpuTimingMs.load(std::memory_order_relaxed);
+}
+
+void SaveCustomPreset()
+{
+    using namespace settings;
+    SetFloat("CustomExposure", g_settings.exposure);
+    SetFloat("CustomTemperature", g_settings.temperature);
+    SetFloat("CustomTint", g_settings.tint);
+    SetFloat("CustomBrightness", g_settings.brightness);
+    SetFloat("CustomContrast", g_settings.contrast);
+    SetFloat("CustomSaturation", g_settings.saturation);
+    SetFloat("CustomGamma", g_settings.gamma);
+    SetFloat("CustomSharpen", g_settings.sharpenAmount);
+    SetFloat("CustomVignette", g_settings.vignetteStrength);
+    SetFloat("CustomGrain", g_settings.grainAmount);
+    SetBool("CustomSaved", true);
+}
+
+bool LoadCustomPreset(Preset& out)
+{
+    using namespace settings;
+    auto clamp = [](float v, float lo, float hi) {
+        if (!(v == v))
+            return lo;
+        return v < lo ? lo : (v > hi ? hi : v);
+    };
+    out.name = i18n::Key::PresetCustom;
+    out.exposure = clamp(GetFloat("CustomExposure", g_settings.exposure), -3.0f, 3.0f);
+    out.temperature = clamp(GetFloat("CustomTemperature", g_settings.temperature), -1.0f, 1.0f);
+    out.tint = clamp(GetFloat("CustomTint", g_settings.tint), -1.0f, 1.0f);
+    out.brightness = clamp(GetFloat("CustomBrightness", g_settings.brightness), -1.0f, 1.0f);
+    out.contrast = clamp(GetFloat("CustomContrast", g_settings.contrast), 0.0f, 2.0f);
+    out.saturation = clamp(GetFloat("CustomSaturation", g_settings.saturation), 0.0f, 2.0f);
+    out.gamma = clamp(GetFloat("CustomGamma", g_settings.gamma), 0.5f, 2.0f);
+    out.sharpen = clamp(GetFloat("CustomSharpen", g_settings.sharpenAmount), 0.0f, 5.0f);
+    out.vignette = clamp(GetFloat("CustomVignette", g_settings.vignetteStrength), 0.0f, 1.0f);
+    out.grain = clamp(GetFloat("CustomGrain", g_settings.grainAmount), 0.0f, 0.5f);
+    return GetBool("CustomSaved", false);
+}
+
 RuntimeState RuntimeStatus()
 {
     if (!g_settings.enabled)
         return RuntimeState::Disabled;
+    if (g_compareActive.load(std::memory_order_relaxed))
+        return RuntimeState::Comparing;
     if (g_pipelineFailed.load(std::memory_order_relaxed))
         return RuntimeState::PipelineFailed;
 

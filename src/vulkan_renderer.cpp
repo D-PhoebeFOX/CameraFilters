@@ -1124,6 +1124,9 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     } else if (scFormat_ == VK_FORMAT_B8G8R8A8_UNORM || scFormat_ == VK_FORMAT_R8G8B8A8_UNORM) {
         fmtFlags.isSrgbUnorm = true;
     }
+    // The final shader can tone map/encode in one pass; the composite pass
+    // then only copies rt1 to the swapchain (see composite.frag).
+    fmtFlags.allowMerged = true;
 
     const float peak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : 1000.0f;
     shaders::CB cbFull = {};
@@ -1301,7 +1304,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     if (!ready_ || !info || info->swapchainCount == 0)
         return original(queue, info);
 
-    const bool wantFilter = g_settings.enabled;
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive();
     const bool menuOpen = menu::IsOpen();
     if (!wantFilter && g_guardArmed) {
         g_guardArmed = false;

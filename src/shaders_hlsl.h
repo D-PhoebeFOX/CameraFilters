@@ -40,6 +40,8 @@ enum {
     // Single-pass path: the final pass also tone maps and encodes for display,
     // so the composite is skipped (renderer copies rt1 to the back buffer).
     FLAG_MERGED = 1048576,
+    FLAG_HUD_DEBUG = 2097152,
+    FLAG_HUD_HALF = 4194304,
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.

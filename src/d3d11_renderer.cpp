@@ -115,6 +115,7 @@ public:
 
 private:
     bool EnsureStatic(ID3D11Device* dev);
+    void EnsureTimingQueries(ID3D11Device* dev);
     bool EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd);
     void DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
                     const D3D11_TEXTURE2D_DESC& bd);
@@ -170,6 +171,12 @@ private:
 
     unsigned frame_ = 0;
     bool imguiInited_ = false;
+
+    // GPU timing (optional). Reused per frame; the result is read next frame.
+    ID3D11Query* timestampDisjoint_ = nullptr;
+    ID3D11Query* timestampStart_ = nullptr;
+    ID3D11Query* timestampEnd_ = nullptr;
+    bool timestampPending_ = false;
 };
 
 void D3D11Renderer::OnPreResize(IDXGISwapChain*)
@@ -235,6 +242,10 @@ void D3D11Renderer::DestroyAll()
     lutGen_ = 0;
     ReleaseIf(whiteSrv_);
     ReleaseIf(whiteTex_);
+    ReleaseIf(timestampEnd_);
+    ReleaseIf(timestampStart_);
+    ReleaseIf(timestampDisjoint_);
+    timestampPending_ = false;
     if (imguiInited_) {
         ImGuiContext* prevCtx = ImGui::GetCurrentContext();
         menu::MakeCurrent();
@@ -328,6 +339,23 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
 
     return vs_ && psFinal_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ && sampler_ && rs_ && dss_ &&
            bs_;
+}
+
+void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
+{
+    if (timestampDisjoint_ || !dev)
+        return;
+    D3D11_QUERY_DESC d = {};
+    d.Query = D3D11_QUERY_TIMESTAMP_DISJOINT;
+    if (FAILED(dev->CreateQuery(&d, &timestampDisjoint_)))
+        return;
+    d.Query = D3D11_QUERY_TIMESTAMP;
+    if (FAILED(dev->CreateQuery(&d, &timestampStart_)) ||
+        FAILED(dev->CreateQuery(&d, &timestampEnd_))) {
+        ReleaseIf(timestampDisjoint_);
+        ReleaseIf(timestampStart_);
+        ReleaseIf(timestampEnd_);
+    }
 }
 
 bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd)
@@ -612,7 +640,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!swapChain)
         return;
 
-    const bool wantFilter = g_settings.enabled;
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive();
     const bool wantMenu = menu::IsOpen();
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
@@ -631,6 +659,20 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     ID3D11DeviceContext* ctx = nullptr;
     dev->GetImmediateContext(&ctx);
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
+
+    if (timestampPending_ && timestampDisjoint_) {
+        D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
+        if (ctx->GetData(timestampDisjoint_, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+            timestampPending_ = false;
+            if (!dj.Disjoint && dj.Frequency) {
+                UINT64 t0 = 0, t1 = 0;
+                if (ctx->GetData(timestampStart_, &t0, sizeof(t0), 0) == S_OK &&
+                    ctx->GetData(timestampEnd_, &t1, sizeof(t1), 0) == S_OK && t1 > t0) {
+                    filter::SetGpuTimingMs(static_cast<float>((t1 - t0) * 1000.0 / static_cast<double>(dj.Frequency)));
+                }
+            }
+        }
+    }
 
     // Flip-model swap chains rotate between 2-4 back buffers. GetBuffer(0) is
     // not necessarily the buffer the application just rendered into, so ask
@@ -680,8 +722,20 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                 settings::SetInt("FilterGuard", 1);
                 g_guardArmed = true;
             }
+            if (g_settings.gpuTiming)
+                EnsureTimingQueries(dev);
+            const bool timing = g_settings.gpuTiming && timestampDisjoint_ && !timestampPending_;
+            if (timing) {
+                ctx->Begin(timestampDisjoint_);
+                ctx->End(timestampStart_);
+            }
             ctx->CopyResource(srcTex_, bb);
             DrawPasses(ctx, swapChain, bbRtv_[bbIndex], bd);
+            if (timing) {
+                ctx->End(timestampEnd_);
+                ctx->End(timestampDisjoint_);
+                timestampPending_ = true;
+            }
             filter::NotifyFilteredFrame();
             if (!g_guardStable && ++g_guardFrames >= 60) {
                 g_guardStable = true;

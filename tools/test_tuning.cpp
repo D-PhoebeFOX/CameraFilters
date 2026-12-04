@@ -98,7 +98,8 @@ int main()
         cfx::kPresets[2].name != cfx::i18n::Key::PresetCool ||
         cfx::kPresets[3].name != cfx::i18n::Key::PresetVivid ||
         cfx::kPresets[4].name != cfx::i18n::Key::PresetVintage ||
-        cfx::kPresets[5].name != cfx::i18n::Key::PresetBW) {
+        cfx::kPresets[5].name != cfx::i18n::Key::PresetBW ||
+        cfx::kPresets[6].name != cfx::i18n::Key::PresetCustom) {
         ok = false;
         std::printf("FAIL preset order\n");
     }

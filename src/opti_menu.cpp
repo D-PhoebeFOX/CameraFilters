@@ -299,21 +299,25 @@ void TickLookTransition()
 
 void ApplyPreset(const Preset& p)
 {
+    Preset actual = p;
+    if (p.name == i18n::Key::PresetCustom)
+        filter::LoadCustomPreset(actual);
+
     // Persist the final target now (the sliders will settle on it).
-    settings::SetFloat("Exposure", p.exposure);
-    settings::SetFloat("Temperature", p.temperature);
-    settings::SetFloat("Tint", p.tint);
-    settings::SetFloat("Brightness", p.brightness);
-    settings::SetFloat("Contrast", p.contrast);
-    settings::SetFloat("Saturation", p.saturation);
-    settings::SetFloat("Gamma", p.gamma);
-    settings::SetFloat("SharpenAmount", p.sharpen);
-    settings::SetFloat("VignetteStrength", p.vignette);
-    settings::SetFloat("GrainAmount", p.grain);
+    settings::SetFloat("Exposure", actual.exposure);
+    settings::SetFloat("Temperature", actual.temperature);
+    settings::SetFloat("Tint", actual.tint);
+    settings::SetFloat("Brightness", actual.brightness);
+    settings::SetFloat("Contrast", actual.contrast);
+    settings::SetFloat("Saturation", actual.saturation);
+    settings::SetFloat("Gamma", actual.gamma);
+    settings::SetFloat("SharpenAmount", actual.sharpen);
+    settings::SetFloat("VignetteStrength", actual.vignette);
+    settings::SetFloat("GrainAmount", actual.grain);
 
     // Animate the live values from whatever is on screen to the target.
     ReadCurrentLook(g_lookFrom);
-    ReadPresetFields(p, g_lookTo);
+    ReadPresetFields(actual, g_lookTo);
     g_lookStart = GetTickCount64();
     g_lookActive = true;
 }
@@ -381,6 +385,13 @@ void RuntimeStatusLine()
         break;
     case filter::RuntimeState::Disabled:
         text = i18n::Tr3("Filter is off", "滤镜已关闭", "フィルターはオフです");
+        break;
+    case filter::RuntimeState::Comparing:
+        r = 0.35f;
+        g = 0.65f;
+        b = 1.0f;
+        text = i18n::Tr3("Comparing (filter bypassed)", "对比中（滤镜已旁路）",
+                         "比較中（フィルター一時停止）");
         break;
     case filter::RuntimeState::WaitingForSwapchain:
         r = 1.0f;
@@ -773,6 +784,16 @@ void DrawHudSection()
                                "检测基于屏幕空间且稳定。如果明亮场景细节也被保护，降低“HUD 保护强度”。",
                                "検出はスクリーンスペースで安定しています。明るい風景まで保護される場合は強度を下げてください。"));
     }
+    CheckboxRow(i18n::Tr3("Half-rate HUD mask", "半分辨率 HUD 遮罩", "HUD マスクを半解像度で"),
+                &g_settings.hudHalfRes, "HudHalfRes", false,
+                Help("Samples the mask on a 2x texel grid: softer, less sensitive to single-pixel UI and cheaper-looking edges. The debug view shows the result.",
+                     "以 2 倍像素间隔计算遮罩：更柔和、对单像素 UI 不敏感，边缘更省。调试视图可查看结果。",
+                     "2 倍のテクセル間隔でマスクを計算します。より滑らかで単一ピクセルの UI に敏感になりにくく、デバッグ表示で結果を確認できます。"));
+    CheckboxRow(i18n::Tr3("Show HUD mask (debug)", "显示 HUD 遮罩（调试）", "HUD マスクを表示（デバッグ）"),
+                &g_settings.hudDebug, "HudDebug", false,
+                Help("Outputs the mask instead of the graded frame: red = text/icon, green = spatial mask, blue = edge band.",
+                     "输出遮罩而不是调色画面：红 = 文字/图标，绿 = 空间遮罩，蓝 = 边缘带。",
+                     "調色済み画面の代わりにマスクを出力します。赤 = 文字/アイコン、緑 = 空間マスク、青 = エッジバンド。"));
 }
 
 void DrawBloomSection()
@@ -1040,6 +1061,23 @@ void DrawOtherSection()
                           "跳过 1 毫秒内对同一后台缓冲区的重复 Present。避免帧生成重复支付滤镜开销。",
                           "1ms 以内に同じバックバッファが再 Present された場合にスキップします。フレーム生成でフィルタコストを二重に払わないようにします。"));
 
+    CheckboxRow(i18n::Tr3("GPU timing (D3D11/D3D12)", "GPU 计时 (D3D11/D3D12)", "GPU タイミング (D3D11/D3D12)"),
+                &g_settings.gpuTiming, "GpuTiming", false,
+                i18n::Tr3("Reads timestamp queries once the GPU finishes the frame. The last total filter time is shown below.",
+                          "GPU 完成一帧后读取时间戳查询，下方显示最近一次滤镜总耗时。",
+                          "GPU がフレームを完了した後にタイムスタンプクエリを読み取ります。直近のフィルター合計時間を下に表示します。"));
+    {
+        char gpu[96];
+        const float gpuMs = filter::GpuTimingMs();
+        if (gpuMs > 0.0f)
+            snprintf(gpu, sizeof(gpu), "GPU: %.2f ms", gpuMs);
+        else
+            snprintf(gpu, sizeof(gpu), "%s",
+                     i18n::Tr3("GPU timing: waiting for a filtered frame", "GPU 计时：等待滤镜绘制首帧",
+                               "GPU タイミング：フィルター初回フレーム待機中"));
+        TextDisabled(gpu);
+    }
+
     // The tab has no F12/standalone entry: OptiScaler's menu font is Latin-only
     // unless [Menu] TTFFontPath points at a CJK font (see DrawLanguageSection).
     DrawLanguageSection();
@@ -1116,6 +1154,14 @@ void DrawTab(void*)
             g_api->SameLine();
         HelpMarker(i18n::Tr(Key::PresetTooltip));
         TextDisabled(i18n::Tr(Key::PresetTooltip));
+        TextDisabled(i18n::Tr3("Hold F10 to compare before/after",
+                               "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+        if (g_api->Button && g_api->Button(i18n::Tr3("Save current as Custom", "保存为自定义预设",
+                                                     "現在の設定をカスタムに保存"))) {
+            filter::SaveCustomPreset();
+            snprintf(g_status, sizeof(g_status), "%s",
+                     i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
+        }
 
         if (g_api->Button && g_api->Button(i18n::Tr(Key::SaveSettings))) {
             filter::SaveSettingsToIni();

@@ -14,6 +14,13 @@ It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
 to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
+## New in 2.2
+
+- **GPU timing** (D3D11/D3D12): last total filter time in milliseconds.
+- **Vulkan single-pass**, with LUTs merged into the final pass.
+- **Custom preset** and **hold F10** before/after compare.
+- **HUD mask** half-rate sampling and a debug view.
+
 ## New in 2.0
 
 - **HDR modes**: Auto / HDR10 PQ / AutoHDR / SDR, with a 1000-nit default peak
@@ -22,14 +29,15 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
   converts BT.709 → BT.2020.
 - **UI/HUD protection**: feathered, screen-space mask for text/icons and an
   optional edge band; no ghosting.
-- **Rebuilt presets**: Default / Warm / Cool / Vivid / Vintage / Black & White, with a soft
+- **Rebuilt presets**: Default / Warm / Cool / Vivid / Vintage / Black & White / Custom, with a soft
   crossfade when applied.
 - **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
   gentler contrast and saturation controls.
 - **Performance**: HUD mask 42 → 13 taps, DoF 24 → 12, deband 8 → 4,
   HDR local 9 → 5, bloom 5 → 1 PQ decode. On D3D11/D3D12 the grade and tone
-  map are merged into one full-resolution pass when bloom/LUT/AutoHDR/local tone
-  are off (Vulkan keeps the two-pass path).
+  map are merged into one full-resolution pass when bloom/AutoHDR/local tone are
+  off. LUTs are also merged now; Vulkan uses the same merged path and a blit into
+  the swapchain.
 
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
@@ -47,7 +55,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | --- | --- |
 | Renderers | **D3D11, D3D12, Vulkan** |
 | Controls | **50+** sliders / checkboxes / color pickers |
-| Presets | **6** (Default, Warm, Cool, Vivid, Vintage, Black & White) |
+| Presets | **7** (Default, Warm, Cool, Vivid, Vintage, Black & White, Custom) |
 | UI languages | **3** (English, 简体中文, 日本語) |
 | Shader passes | **2 full-res** + **3 half-res** (bloom only) |
 | Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
@@ -73,7 +81,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
 | Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
 | UI / HUD | Screen-space, feathered, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
-| Presets | Default, Warm, Cool, Vivid, Vintage, Black & White |
+| Presets | Default, Warm, Cool, Vivid, Vintage, Black & White, Custom |
 | UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |
 

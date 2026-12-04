@@ -95,6 +95,16 @@ void main()
     float thin = HudThin(vUv);
     float hudSpatial = HudSpatialLevel(thin, vUv);
     float hudGrade = ((ubo.flags & FLAG_HUD_GRADE_EDGES) != 0) ? hudSpatial : HudGradeLevel(thin);
+
+    // Debug view: red = text/icon mask, green = spatial mask, blue = edge band.
+    if ((ubo.flags & FLAG_HUD_DEBUG) != 0)
+    {
+        float edge = HudEdgeBand(vUv);
+        float spatial = clamp(max(thin, edge), 0.0, 1.0);
+        outColor = vec4(FinishOutput(EncodeWork(vec3(thin, spatial, edge))), 1.0);
+        return;
+    }
+
     if ((ubo.flags & FLAG_DEBAND) != 0)
         raw = ApplyDeband(vUv, raw);
 

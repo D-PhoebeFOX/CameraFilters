@@ -12,16 +12,17 @@ capture on your hardware.
 
 | Case | Full-res passes | Half-res passes | Full-res copies |
 | --- | ---: | ---: | ---: |
-| Grade / sharpen / DoF (no bloom, LUT, AutoHDR, local tone) | **1 (merged)** | 0 | 1 on D3D12/Vulkan (rt1 → back buffer), 0 on D3D11 |
-| Bloom / LUT / AutoHDR / HDR local tone | 2 (final + composite) | 0–3 | 1 on D3D11, 0 on D3D12/Vulkan |
+| Grade / sharpen / DoF / LUT (no bloom, AutoHDR, local tone) | **1 (merged)** | 0 | 1 on D3D12/Vulkan (rt1 → back buffer), 0 on D3D11 |
+| Bloom / AutoHDR / HDR local tone | 2 (final + composite) | 0–3 | 1 on D3D11, 0 on D3D12/Vulkan |
 | HDR10 / scRGB | 1 or 2 | 0–3 | same |
 
 The merged path fuses decode, deband, sharpen/CAS, clarity, DoF, LGG/Levels,
 grading, tone curve, HDR tone map, encode, vignette and grain into one full-res
 pass; the renderer then copies `rt1` to the back buffer. The two-pass fallback
-is used when bloom, a LUT, AutoHDR or HDR local tone mapping is active (those
-need the graded half-res source / graded analysis). Vulkan currently always uses
-the two-pass path.
+is used when bloom, AutoHDR or HDR local tone mapping is active (those need the
+graded half-res source / graded analysis). LUTs are applied by the final shader,
+so they no longer force a second pass. Vulkan uses the same merged path; its
+composite pass becomes a blit into the swapchain.
 
 ## Texture taps per pixel
 
@@ -41,7 +42,7 @@ the two-pass path.
 | HUD mask | 13 | 8 inner axis + 4 outer axis + centre, **final pass only** |
 
 Merged path worst case (deband + CAS + clarity + DoF + HUD): roughly 38 texture
-reads per output pixel in one full-res pass. The two-pass fallback (bloom / LUT /
+reads per output pixel in one full-res pass. The two-pass fallback (bloom /
 AutoHDR / HDR local) is roughly 68 reads spread over both passes. The HUD mask is
 built once in the final pass; the composite reuses only the cheap edge band (no
 taps), and grain moved into the final pass. With `HudProtectEnable` off the 13
@@ -65,7 +66,7 @@ depth buffer, history buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v2.1.1 `CameraFilters.asi` is **2,294,964 bytes** (~2.19 MiB). It statically
+The v2.2.0 `CameraFilters.asi` is **2,307,042 bytes** (~2.20 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 

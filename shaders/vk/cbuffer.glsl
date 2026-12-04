@@ -68,6 +68,8 @@ layout(binding = 3) uniform sampler2D tBloom;
 #define FLAG_HUD_PROTECT 262144
 #define FLAG_HUD_GRADE_EDGES 524288
 #define FLAG_MERGED 1048576
+#define FLAG_HUD_DEBUG 2097152
+#define FLAG_HUD_HALF 4194304
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 vec3 PQToLinear(vec3 p)
@@ -343,7 +345,10 @@ float HudThin(vec2 uv)
     if ((ubo.flags & FLAG_HUD_PROTECT) == 0)
         return 0.0;
 
-    vec2 t = ubo.texelSize;
+    // Half-rate mode evaluates the same pattern on a 2x texel grid, which
+    // smooths single-pixel UI noise and makes the mask behave like a half-res
+    // buffer without a separate target.
+    vec2 t = ubo.texelSize * (((ubo.flags & FLAG_HUD_HALF) != 0) ? 2.0 : 1.0);
     float c0 = SampleLuma(uv);
     float mn = c0;
     float mx = c0;

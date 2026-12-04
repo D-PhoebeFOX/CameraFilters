@@ -1,3 +1,34 @@
+## CameraFilters v2.2.0
+
+Performance, profiling and workflow update over v2.1.1.
+
+### New
+
+- **GPU timestamp timing (D3D11/D3D12)** — enable **GPU timing** in **Other** to
+  see the last total filter time in milliseconds. The value is read from GPU
+  timestamp queries after the frame completes; Vulkan shows N/A for now.
+- **Vulkan single-pass** — Vulkan now uses the merged final pass; the composite
+  pass is a blit into the swapchain instead of a second full filter pass.
+- **LUT in the merged pass** — loading a LUT no longer forces the two-pass
+  pipeline.
+- **Custom preset** — **Save current as Custom** stores the current color,
+  sharpen, vignette and grain values; choose **Custom** in the preset combo to
+  apply them later.
+- **Before/after compare** — hold **F10** to bypass the filter temporarily; the
+  status line shows **Comparing** while held.
+
+### HUD mask
+
+- Optional **half-rate** mask sampling (2x texel grid): softer and less
+  sensitive to single-pixel UI.
+- **Show HUD mask (debug)** draws the detected mask instead of the graded
+  frame: red = text/icon, green = spatial mask, blue = edge band.
+
+### Fixes
+
+- Removed a duplicate settings reload from lazy standalone-menu init; it could
+  overwrite live changes with stale INI values.
+
 ## CameraFilters v2.1.1
 
 Small bug-fix and UX update over v2.1.0.

@@ -23,6 +23,22 @@ vec3 SampleBloomWorkLinear(vec2 uv)
 
 void main()
 {
+    // The final pass already produced the debug mask; only blit it through.
+    if ((ubo.flags & FLAG_HUD_DEBUG) != 0)
+    {
+        outColor = vec4(textureLod(tColor, vUv, 0.0).rgb, 1.0);
+        return;
+    }
+
+    // Single-pass path: final.frag already graded, tone mapped, encoded and
+    // applied LUT/vignette/grain into rt1. This pass is only the blit into the
+    // swapchain, so it must not run the composite work again.
+    if ((ubo.flags & FLAG_MERGED) != 0)
+    {
+        outColor = vec4(textureLod(tColor, vUv, 0.0).rgb, 1.0);
+        return;
+    }
+
     bool pq = (ubo.flags & FLAG_PQ) != 0;
     bool srgb = (ubo.flags & FLAG_SRGB) != 0;
     bool scrgb = (ubo.flags & FLAG_SCRGB) != 0;

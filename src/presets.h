@@ -33,6 +33,8 @@ inline constexpr Preset kPresets[] = {
     { i18n::Key::PresetVintage, -0.04f, 0.10f, 0.02f, -0.10f, 0.85f, 0.78f, 1.04f, 0.05f, 0.35f, 0.12f },
     // Black & White / 黑白: grayscale with a contrast lift and light grain.
     { i18n::Key::PresetBW, 0.04f, 0.00f, 0.00f, 0.00f, 1.35f, 0.00f, 1.00f, 0.25f, 0.25f, 0.08f },
+    // Custom / 自定义: placeholder. ApplyPreset loads the saved Custom* keys.
+    { i18n::Key::PresetCustom, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
 };
 
 inline constexpr int kPresetCount = static_cast<int>(sizeof(kPresets) / sizeof(kPresets[0]));

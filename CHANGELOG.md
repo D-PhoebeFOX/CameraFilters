@@ -1,5 +1,23 @@
 # Changelog
 
+## v2.2.0 — 2026-12-05
+
+- **GPU timestamp timing (D3D11/D3D12)**: total filter time in milliseconds is
+  read back from timestamp queries and shown in **Other**. Vulkan shows N/A for
+  now.
+- **Vulkan single-pass**: Vulkan now uses the same merged final pass as
+  D3D11/D3D12; the composite pass becomes a blit into the swapchain.
+- **LUT in the merged pass**: LUTs no longer force the two-pass pipeline.
+- **HUD mask**: optional half-rate sampling (2x texel grid, softer and less
+  sensitive to single-pixel UI) plus a debug view (red = text/icon, green =
+  spatial mask, blue = edge band).
+- **Custom preset**: save the current look with **Save current as Custom** and
+  select **Custom** in the preset combo.
+- **Before/after compare**: hold **F10** to bypass the filter temporarily; the
+  status line shows `Comparing`.
+- Removed the duplicate settings reload from lazy standalone-menu init, so it
+  cannot overwrite live changes with stale INI values.
+
 ## v2.1.1 — 2026-12-05
 
 - Preset crossfade no longer overwrites manual slider edits: touching any

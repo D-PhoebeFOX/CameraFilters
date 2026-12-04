@@ -183,6 +183,12 @@ private:
     HANDLE fenceEvent_ = nullptr;
     UINT64 fenceValue_ = 0;
 
+    // GPU timestamps: two per command slot (filter start/end).
+    ID3D12QueryHeap* timestampHeap_ = nullptr;
+    ID3D12Resource* timestampReadback_ = nullptr;
+    UINT64 timestampFreq_ = 0;
+    bool timestampPending_[kSlots] = {};
+
     ID3D12RootSignature* rootSig_ = nullptr;
     ID3D12PipelineState* psoFinal_ = nullptr;
     ID3D12PipelineState* psoBright_ = nullptr;
@@ -321,6 +327,11 @@ void D3D12Renderer::DestroyAll()
         slotFence_[i] = 0;
     }
     slot_ = 0;
+    ReleaseIf(timestampReadback_);
+    ReleaseIf(timestampHeap_);
+    timestampFreq_ = 0;
+    for (int i = 0; i < kSlots; ++i)
+        timestampPending_[i] = false;
     ReleaseIf(fence_);
     if (fenceEvent_) {
         CloseHandle(fenceEvent_);
@@ -628,6 +639,22 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
         return fail("constant buffer map", 0);
     cbGpuBase_ = cbUpload_->GetGPUVirtualAddress();
 
+    // Optional GPU timing. Failure is non-fatal: the menu simply shows N/A.
+    D3D12_QUERY_HEAP_DESC qh = {};
+    qh.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
+    qh.Count = kSlots * 2;
+    if (SUCCEEDED(dev->CreateQueryHeap(&qh, IID_PPV_ARGS(&timestampHeap_)))) {
+        auto rhp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+        auto rbd = CD3DX12_RESOURCE_DESC::Buffer(kSlots * 2 * sizeof(UINT64));
+        if (FAILED(dev->CreateCommittedResource(&rhp, D3D12_HEAP_FLAG_NONE, &rbd,
+                                                D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                IID_PPV_ARGS(&timestampReadback_)))) {
+            ReleaseIf(timestampHeap_);
+        }
+    } else {
+        timestampHeap_ = nullptr;
+    }
+
     ready_ = true;
     failed_ = false;
     logg::Write("D3D12 pipeline ready (fmt=%d %ux%u, %d command slots)", static_cast<int>(fmt_), w_, h_, kSlots);
@@ -836,7 +863,7 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!swapChain)
         return;
 
-    const bool wantFilter = g_settings.enabled;
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive();
     const bool wantMenu = menu::IsOpen();
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
@@ -888,6 +915,8 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
     }
     queue_ = queue;
+    if (!timestampFreq_)
+        queue_->GetTimestampFrequency(&timestampFreq_);
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
     UINT bbIndex = 0;
@@ -948,6 +977,23 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         fence_->SetEventOnCompletion(slotFence_[slot], fenceEvent_);
         WaitForSingleObject(fenceEvent_, INFINITE);
     }
+    // The previous use of this slot is complete; read its GPU timestamps.
+    if (timestampPending_[slot] && timestampReadback_ && timestampFreq_) {
+        const SIZE_T off = static_cast<SIZE_T>(slot) * 2 * sizeof(UINT64);
+        D3D12_RANGE range = { off, off + 2 * sizeof(UINT64) };
+        void* p = nullptr;
+        if (SUCCEEDED(timestampReadback_->Map(0, &range, &p)) && p) {
+            const char* base = static_cast<const char*>(p);
+            UINT64 t0 = 0, t1 = 0;
+            memcpy(&t0, base + off, sizeof(t0));
+            memcpy(&t1, base + off + sizeof(UINT64), sizeof(t1));
+            if (t1 > t0)
+                filter::SetGpuTimingMs(static_cast<float>((t1 - t0) * 1000.0 / static_cast<double>(timestampFreq_)));
+            D3D12_RANGE empty = { 0, 0 };
+            timestampReadback_->Unmap(0, &empty);
+        }
+        timestampPending_[slot] = false;
+    }
     // Safe to release any LUT staging buffer uploaded in this slot earlier.
     ReleaseIf(lutStaging_[slot]);
 
@@ -962,10 +1008,22 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
             settings::SetInt("FilterGuard", 1);
             g_guardArmed = true;
         }
+        const bool timing = g_settings.gpuTiming && timestampHeap_ && timestampReadback_ && timestampFreq_;
+        if (timing)
+            list->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2);
+
         MaybeRefreshLut(dev_, list, slot);
         RecordPasses(list, swapChain, bb, bbIndex, slot, static_cast<UINT>(bd.Width), bd.Height);
         filter::NotifyFilteredFrame();
         drew = true;
+
+        if (timing) {
+            list->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2 + 1);
+            list->ResolveQueryData(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * 2, 2,
+                                   timestampReadback_,
+                                   static_cast<UINT64>(slot) * 2 * sizeof(UINT64));
+            timestampPending_[slot] = true;
+        }
     }
 
     if (wantMenu) {

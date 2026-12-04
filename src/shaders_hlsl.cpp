@@ -88,6 +88,8 @@ cbuffer CBFilters : register(b10)
 #define FLAG_HUD_PROTECT 262144
 #define FLAG_HUD_GRADE_EDGES 524288
 #define FLAG_MERGED 1048576
+#define FLAG_HUD_DEBUG 2097152
+#define FLAG_HUD_HALF 4194304
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -381,7 +383,10 @@ float HudThin(float2 uv)
     if ((flags & FLAG_HUD_PROTECT) == 0)
         return 0.0;
 
-    float2 t = texelSize;
+    // Half-rate mode evaluates the same pattern on a 2x texel grid, which
+    // smooths single-pixel UI noise and makes the mask behave like a half-res
+    // buffer without a separate target.
+    float2 t = texelSize * (((flags & FLAG_HUD_HALF) != 0) ? 2.0 : 1.0);
     float c0 = SampleLuma(uv);
     float mn = c0, mx = c0;
     float v;
@@ -534,6 +539,16 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     float thin = HudThin(uv);
     float hudSpatial = HudSpatialLevel(thin, uv);
     float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
+
+    // Debug view: red = text/icon mask, green = spatial mask, blue = edge band.
+    if (flags & FLAG_HUD_DEBUG)
+    {
+        float edge = HudEdgeBand(uv);
+        float spatial = saturate(max(thin, edge));
+        float3 dbg = float3(thin, spatial, edge);
+        return float4(FinishOutput(EncodeWork(dbg)), 1.0);
+    }
+
     if (flags & FLAG_DEBAND)
         raw = ApplyDeband(uv, raw);
 
@@ -692,6 +707,10 @@ float3 SampleBloomWorkLinear(float2 uv)
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
+    // The final pass already produced the debug mask; only blit it through.
+    if (flags & FLAG_HUD_DEBUG)
+        return float4(tColor.SampleLevel(sLinear, uv, 0.0).rgb, 1.0);
+
     const bool pq = (flags & FLAG_PQ) != 0;
     const bool srgb = (flags & FLAG_SRGB) != 0;
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
@@ -845,15 +864,20 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
                             (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
                             (s.dofEnabled && s.dofStrength > 0.001f) ||
                             s.debandEnabled || hdrMode == 2;
-    if (s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial)) {
+    if ((s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial)) || s.hudDebug) {
         cb.flags |= FLAG_HUD_PROTECT;
+        if (s.hudDebug)
+            cb.flags |= FLAG_HUD_DEBUG;
+        if (s.hudHalfRes)
+            cb.flags |= FLAG_HUD_HALF;
         if (s.hudGradeEdges && s.hudMargin > 0.001f)
             cb.flags |= FLAG_HUD_GRADE_EDGES;
     }
-    // Single-pass display path. Bloom needs the graded half-res source, a LUT
-    // is applied on the graded encoded value, and AutoHDR/local tone map analyse
-    // the graded image, so those keep the two-pass pipeline.
-    if (fmtFlags.allowMerged && !(cb.flags & FLAG_BLOOM) && lutSize == 0 &&
+    // Single-pass display path. Bloom needs the graded half-res source, and
+    // AutoHDR/local tone map analyse the graded image, so those keep the
+    // two-pass pipeline. LUTs are applied by the final shader itself, so they
+    // no longer force a second pass.
+    if (fmtFlags.allowMerged && !(cb.flags & FLAG_BLOOM) &&
         !(cb.flags & FLAG_AUTOHDR) && s.hdrLocal <= 0.001f)
         cb.flags |= FLAG_MERGED;
 

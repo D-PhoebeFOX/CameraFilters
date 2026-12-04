@@ -23,6 +23,7 @@ enum class Key {
     PresetVivid,
     PresetVintage,
     PresetBW,
+    PresetCustom,
     PresetTooltip,
     ColorSection,
     Exposure,

@@ -9,6 +9,8 @@
 #include <stdint.h>
 #include <vector>
 
+#include "presets.h"
+
 struct IDXGISwapChain;
 
 namespace cfx {
@@ -94,6 +96,10 @@ struct Settings {
     // When true, the edge band also skips the colour grade. This protects big
     // flat HUD panels completely, at the cost of a soft ungraded border.
     bool hudGradeEdges = false;
+    // Half-rate mask sampling (2x texel step): cheaper/softer edge estimate.
+    bool hudHalfRes = false;
+    // Debug view: output the detected HUD mask instead of the graded frame.
+    bool hudDebug = false;
 
     // Advanced color
     bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels
@@ -117,6 +123,8 @@ struct Settings {
     // Safety net for frame generation: skip a repeat present of the same back
     // buffer within 1 ms (pathological double-present, not normal frames).
     bool fgDedup = true;
+    // Enables GPU timestamp readback (D3D11/D3D12 total filter time).
+    bool gpuTiming = false;
 
     // LUT
     char lutPath[520] = { 0 };
@@ -153,6 +161,7 @@ enum class RuntimeState : int {
     WaitingForFirstFrame,
     Running,
     PipelineFailed,
+    Comparing,
 };
 RuntimeState RuntimeStatus();
 // Called by each renderer when a frame was actually filtered. The menu uses
@@ -160,6 +169,18 @@ RuntimeState RuntimeStatus();
 void NotifyFilteredFrame();
 void NotifyPipelineFailed();
 void ClearPipelineFailed();
+
+// Saved custom preset (the "Custom" entry in the preset combo).
+void SaveCustomPreset();
+bool LoadCustomPreset(Preset& out);
+
+// Hold F10 / the compare key to bypass the filter for a before/after look.
+bool CompareActive();
+void SetCompareActive(bool active);
+
+// Last measured GPU time for the filter passes (milliseconds, 0 = no data).
+void SetGpuTimingMs(float ms);
+float GpuTimingMs();
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);
