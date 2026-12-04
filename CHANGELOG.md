@@ -1,13 +1,20 @@
 # Changelog
 
-## Unreleased — post-2.0.2
+## v2.0.3 — 2026-12-04
 
 - **Crash guard false positives**: the filter could start disabled after a
   normal exit because `FilterGuard` was only cleared after 300 filtered frames
   and stayed armed if the user turned the filter off. It now clears after 60
-  frames, clears when the filter is disabled, and the tab shows a warning when
-  the guard turned it off (`Filters were turned off because the previous session
-  ended while they were active`).
+  frames, clears when the filter is disabled (resetting the stable flag), and
+  clears on an explicit unload. The tab shows a warning when the guard turned
+  the filter off, and the warning disappears after re-enabling it.
+- **Tab label back to ASCII**: `Camera Filters` (the content stays localized).
+  A non-Latin sidebar label can render blank / confuse the tab selection on some
+  OptiScaler menu builds.
+- **Saved UI language is read before `RegisterTab`**, so the tab description and
+  content agree with the INI instead of the default Auto language.
+- `TextColored` is now checked with `OPTI_API_HAS`, so an older plugin API never
+  reads past the end of the running `OptiPluginApi` struct.
 
 ## v2.0.2 — 2026-12-04
 

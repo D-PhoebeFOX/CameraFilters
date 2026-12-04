@@ -346,7 +346,9 @@ void TextDisabled(const char* text)
 
 void TextColored(float r, float g, float b, float a, const char* text)
 {
-    if (g_api && g_api->TextColored)
+    // OPTI_API_HAS also checks api->size, so an older plugin API never reads a
+    // field past the end of the running struct.
+    if (g_api && OPTI_API_HAS(g_api, TextColored))
         g_api->TextColored(r, g, b, a, text);
 }
 
@@ -1107,13 +1109,13 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
     logg::Write("opti_menu: CJK font ready at launch=%d (language=%d)", g_optiFontReadyAtLaunch ? 1 : 0,
                 g_settings.language);
 
-    // Localize the sidebar label too, so Chinese/Japanese users can find it
-    // without looking for the English "Camera Filters".
+    // Keep everything OptiScaler stores for the sidebar ASCII. Some OptiScaler
+    // builds/menu fonts draw the tab header with a font that has no CJK glyphs,
+    // so a localized label can end up blank and the tab becomes unclickable.
+    // The tab content itself is still localized.
     const bool ok = api->RegisterTab(
-        plugin, i18n::Tr3("Camera Filters", "相机滤镜", "カメラフィルター"),
-        i18n::Tr3("ReShade-style camera filters: color, sharpen, vignette, grain, bloom, DoF, LUT",
-                  "ReShade 风格相机滤镜：颜色、锐化、暗角、颗粒、泛光、景深、LUT",
-                  "ReShade 風カメラフィルター：色、シャープ、周辺減光、粒子、ブルーム、被写界深度、LUT"),
+        plugin, "Camera Filters",
+        "ReShade-style camera filters: color, sharpen, vignette, grain, bloom, DoF, LUT",
         &DrawTab, nullptr);
     if (!ok) {
         logg::Write("opti_menu: RegisterTab failed");

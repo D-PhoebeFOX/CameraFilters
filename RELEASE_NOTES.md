@@ -1,3 +1,31 @@
+## CameraFilters v2.0.3
+
+Hotfix over **v2.0.2**.
+
+### Fixes
+
+**Tab disappeared after updating from 2.0.0**
+
+- v2.0.2 passed a localized (CJK) sidebar label to OptiScaler. On some
+  OptiScaler builds the tab header is drawn with a font that has no CJK glyphs,
+  so the label rendered blank and the tab could not be clicked; users reported
+  that all options were gone while the old 2.0.0 build still showed them.
+- The registered tab **name and description are ASCII again**
+  (`Camera Filters`). The tab content is still localized.
+- `TextColored` is now checked with `OPTI_API_HAS`, so a plugin API struct that
+  ends before that field is never read past its end.
+
+**Filter started disabled after a normal exit (crash-guard false positive)**
+
+- `FilterGuard` is now cleared after **60** filtered frames instead of 300,
+  immediately when the user turns the filter off, and on an explicit unload.
+- Re-enabling resets the stable flag and frame counter, so the guard clears
+  again after 60 frames.
+- The tab and the standalone menu show an orange warning when the guard turned
+  the filter off; the warning disappears after re-enabling.
+- The saved UI language is read before `RegisterTab`, so the tab content agrees
+  with the INI instead of the default Auto language.
+
 ## CameraFilters v2.0.2
 
 Bug-fix + performance update over **v2.0.1**. It includes the single-pass merge
