@@ -1,6 +1,14 @@
 ## CameraFilters v2.0.4
 
-Restores the **1.1.x style presets** that were dropped in 2.0.0.
+Restores the style presets and gives the color sliders useful travel again.
+
+### Sliders
+
+- **Contrast** now covers `0.60..1.40` (was `0.90..1.10`).
+- **Saturation** now reaches `1.75` (was `1.50`), and desaturation is 1:1 again
+  (`0.75` is `0.75`).
+- Both are still scaled, so small drags do not crush the image, but presets and
+  manual tweaks are clearly visible again.
 
 ### Presets
 
@@ -10,8 +18,8 @@ Restores the **1.1.x style presets** that were dropped in 2.0.0.
   grain.
 - **Black & White / 黑白** — grayscale with a contrast lift and light grain.
 
-The sliders are still gentle, so the preset contrast/saturation values are
-pre-scaled to match the old 1.1.x look instead of looking washed out. The old
+The presets use ordinary slider values tuned against the current mapping, so the
+sliders show exactly what is applied and the picture updates live. The old
 "Cinematic" preset was intentionally left out, so it cannot be confused with the
 game's own cinematic mode.
 

@@ -60,20 +60,20 @@ struct Preset {
     float sharpen, vignette, grain;
 };
 
-// The 1.1.x looks, restored. The sliders are intentionally gentle
-// (TuneContrast/TuneSaturation), so the contrast/saturation values below are
-// pre-scaled to land on the old effective look instead of looking washed out.
+// Looks tuned against the current slider mapping. These are ordinary UI
+// values (not old-version compensation): what you see in the sliders is what
+// the preset applies, and the picture updates live through the crossfade.
 const Preset kPresets[] = {
     // Default: exactly neutral; picking it removes the previous look.
     { i18n::Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
     // Warm / 暖阳: golden hour, slightly lifted exposure, soft vignette.
-    { i18n::Key::PresetWarm, 0.30f, 0.18f, 0.00f, 0.00f, 1.50f, 1.29f, 1.00f, 0.30f, 0.40f, 0.00f },
+    { i18n::Key::PresetWarm, 0.30f, 0.20f, 0.00f, 0.00f, 1.20f, 1.25f, 1.00f, 0.30f, 0.35f, 0.00f },
     // Cool / 冷调: blue hour, neutral exposure, a touch of teal tint.
-    { i18n::Key::PresetCool, 0.00f, -0.18f, -0.05f, 0.00f, 1.80f, 1.36f, 1.00f, 0.20f, 0.30f, 0.00f },
-    // Vintage / 复古: faded, warm, low saturation, strong vignette + grain.
-    { i18n::Key::PresetVintage, -0.10f, 0.12f, 0.00f, -0.333f, 2.00f, 0.67f, 1.05f, 0.10f, 0.80f, 0.15f },
+    { i18n::Key::PresetCool, 0.00f, -0.20f, -0.05f, 0.00f, 1.25f, 1.30f, 1.00f, 0.20f, 0.25f, 0.00f },
+    // Vintage / 复古: faded, warm, low saturation, stronger vignette + grain.
+    { i18n::Key::PresetVintage, -0.05f, 0.12f, 0.00f, -0.15f, 1.30f, 0.72f, 1.05f, 0.10f, 0.55f, 0.18f },
     // Black & White / 黑白: grayscale with a contrast lift and light grain.
-    { i18n::Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 2.00f, 0.00f, 1.00f, 0.50f, 0.50f, 0.10f },
+    { i18n::Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 1.30f, 0.00f, 1.00f, 0.40f, 0.40f, 0.12f },
 };
 
 void ApplyPreset(const Preset& p)

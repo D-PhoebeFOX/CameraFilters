@@ -111,13 +111,14 @@ inline float TuneBrightness(float v)
 {
     return v * 0.15f; // slider +-1 -> +-0.15 in shader space
 }
-// Smoother UI mappings: the sliders keep their readable ranges, but the shader
-// receives a gentler value so a small drag does not distort the image.
+// UI mappings: the sliders keep their readable ranges while the shader gets a
+// scaled value, so small drags do not crush the image. The range is wide
+// enough that presets and manual tweaks can be seen without maxing out.
 inline float TuneContrast(float v)
 {
-    // UI 0..2 now covers only +-10% contrast, so a 1.0 -> 1.1 drag is ~1%
-    // instead of ~5% and no longer crushes the midtones.
-    return 1.0f + (v - 1.0f) * 0.10f; // 0..2 -> 0.90..1.10
+    // UI 0..2 -> 0.60..1.40; still gentler than 1:1, but a 1.0 -> 1.1 drag is
+    // ~4% (was ~1%) and presets have visible headroom again.
+    return 1.0f + (v - 1.0f) * 0.40f;
 }
 inline float TuneHdrBlack(float v)
 {
@@ -129,19 +130,17 @@ inline float TuneLggGamma(float v)
 {
     return 1.0f + (v - 1.0f) * 0.4f; // 0.2..3.0 -> 0.68..1.8
 }
-// Saturation was the last 1:1 slider and still felt too strong a few units
-// away from 1. Ease both sides while keeping the useful endpoints: 0 stays
-// grayscale, 1 stays neutral, 2 maps to 1.5 (instead of 2.0).
+// Saturation: 0 stays grayscale and 1 stays neutral, but the useful travel is
+// restored. Desaturation is now 1:1 (0.75 is 0.75 again) and the upper half
+// reaches 1.75 at the right end instead of 1.5.
 inline float TuneSaturation(float v)
 {
     if (v <= 0.0f)
         return 0.0f;
-    if (v <= 1.0f) {
-        float t = v;
-        return t * t * (3.0f - 2.0f * t); // smoothstep 0 -> 0, 1 -> 1
-    }
+    if (v <= 1.0f)
+        return v;
     float t = (v > 2.0f ? 2.0f : v) - 1.0f; // 0..1
-    return 1.0f + t * t * (3.0f - 2.0f * t) * 0.5f; // 1 -> 1, 2 -> 1.5
+    return 1.0f + t * 0.75f;                // 1 -> 1, 2 -> 1.75
 }
 
 struct CBFormatFlags {

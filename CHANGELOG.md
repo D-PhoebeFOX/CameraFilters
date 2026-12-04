@@ -2,14 +2,15 @@
 
 ## v2.0.4 — 2026-12-04
 
-- **Restored the 1.1.x presets**: Warm (**暖阳**), Cool (**冷调**), Vintage
-  (**复古**) and Black & White (**黑白**) are back in both the OptiScaler tab and
-  the standalone menu. Their contrast/saturation values are pre-scaled for the
-  gentler slider mapping, so they produce the old 1.1.x look instead of a
-  washed-out one.
+- **Wider contrast/saturation sliders**: contrast now covers `0.60..1.40`
+  (was `0.90..1.10`) and saturation reaches `1.75` (was `1.50`); desaturation is
+  1:1 again. Manual tweaks are visible without crushing the image.
+- **Restored presets**: Warm (**暖阳**), Cool (**冷调**), Vintage (**复古**) and
+  Black & White (**黑白**) are back in both the OptiScaler tab and the standalone
+  menu. They use ordinary slider values tuned against the current mapping, so
+  the sliders show exactly what the preset applies and the picture updates live.
 - The old "Cinematic" preset was intentionally not restored, to avoid confusion
   with the game's own cinematic mode.
-- Preset tooltip updated: it no longer claims every strength was lowered.
 - The preset crossfade now keeps running from the present hook, so closing the
   menu right after picking a preset no longer freezes it halfway.
 
