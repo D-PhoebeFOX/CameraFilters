@@ -201,7 +201,9 @@ void MakeCurrent();
 // Enables/disables the standalone F12 overlay. Disabled when OptiScaler
 // registered our tab in its own menu, so there is only one ImGui context and
 // one window-proc hook in the process.
-void SetStandaloneEnabled(bool enabled);
+// logChange=false is used from loader-lock contexts (OptiPluginInit), where
+// even opening the log file is unsafe.
+void SetStandaloneEnabled(bool enabled, bool logChange = true);
 bool StandaloneEnabled();
 
 // Polls the F12 hotkey; called from the present hook every frame.

@@ -1002,7 +1002,7 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     slotFence_[slot] = fenceValue_;
     bb->Release();
 
-    if (wantFilter && !g_guardStable && ++g_guardFrames >= 60) {
+    if (wantFilter && drew && !g_guardStable && ++g_guardFrames >= 60) {
         g_guardStable = true;
         settings::SetInt("FilterGuard", 0);
         logg::Write("D3D12 filter stable after %u frames; crash guard cleared", g_guardFrames);

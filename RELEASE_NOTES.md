@@ -1,3 +1,20 @@
+## CameraFilters v2.0.5
+
+Bug-fix pass over v2.0.4.
+
+### Fixes
+
+- **Loader-lock safety**: `OptiPluginInit` / `InitializeASI` no longer read the
+  INI or open the log while OptiScaler holds the loader lock. The saved
+  language, `StandaloneMenu` override and diagnostic lines are applied on the
+  install worker / render thread instead.
+- **HDR peak nits applies immediately**: a manual `HdrPeakNits` value is read
+  from the live settings every frame; `0` still uses the display query.
+- **D3D12 crash guard**: only frames that actually drew count toward the
+  60-frame guard, matching D3D11.
+- Added `tests/test_tuning` to lock the contrast/saturation/exposure mappings
+  (20 offline tests total).
+
 ## CameraFilters v2.0.4
 
 Restores the style presets and gives the color sliders useful travel again.

@@ -890,9 +890,12 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.dofFocusRadius = s.dofFocusRadius;
     cb.dofBlurScale = s.dofBlurScale;
     cb.hdrPaperWhite = s.hdrPaperWhite;
-    // Never hand the shader a degenerate peak: 0 would make peakRel == 1 and
-    // clip HDR highlights. Failed display queries fall back to 1000 nits.
-    cb.hdrPeakNits = peakNits >= 100.0f ? peakNits : 1000.0f;
+    // A manual peak applies immediately (the renderer only queries the display
+    // peak for the 0 = auto case). Never hand the shader a degenerate peak: 0
+    // would make peakRel == 1 and clip HDR highlights; failed display queries
+    // fall back to 1000 nits.
+    const float effectivePeak = s.hdrPeakNits > 0.0f ? s.hdrPeakNits : peakNits;
+    cb.hdrPeakNits = effectivePeak >= 100.0f ? effectivePeak : 1000.0f;
     cb.hdrBlack = TuneHdrBlack(s.hdrBlack);
     cb.hdrLocal = s.hdrLocal;
     cb.hdrLocalRadius = s.hdrLocalRadius;

@@ -54,7 +54,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader taps | ~56 worst case; only enabled effects run |
 | Distribution | **one ASI, ~2.1 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **10/10 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **20/20 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
@@ -260,10 +260,11 @@ tools\run_tests.bat
 ```
 
 The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
-**19 checks**:
+**20 checks**:
 
 | Test | What it proves |
 | --- | --- |
+| `tuning` | contrast/saturation/exposure mappings stay in their intended ranges |
 | `opti_host_english` | OptiPluginInit registers one tab and survives 3 draws |
 | `opti_host_chinese` | CJK config + localized draw callbacks |
 | `pixels_gray` | the D3D12 filter really reaches the back buffer |

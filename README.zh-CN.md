@@ -176,13 +176,13 @@ Vulkan 着色器已预编译（`shaders/vk/*.o`）；修改 `.glsl` 后运行
 tools\run_tests.bat
 ```
 
-脚本会自动编译测试宿主、复制 ASI，并运行 **19 项检查**：OptiScaler 标签页（英文 /
-中文）、D3D12 像素读回（gray / dof / bloom / hud / gamut / grain / hdr / hdr-exp /
-hdr-mode1 / hdr-sdr / hdr-paper / autohdr / autohdr-dark / filmic / advanced）、
-D3D12 队列捕获、重复副本保护。期望结尾：
+脚本会自动编译测试宿主、复制 ASI，并运行 **20 项检查**：对比度/饱和度映射、
+OptiScaler 标签页（英文 / 中文）、D3D12 像素读回（gray / dof / bloom / hud / gamut /
+grain / hdr / hdr-exp / hdr-mode1 / hdr-sdr / hdr-paper / autohdr / autohdr-dark /
+filmic / advanced）、D3D12 队列捕获、重复副本保护。期望结尾：
 
 ```
-PASS: 19   FAIL: 0
+PASS: 20   FAIL: 0
 ```
 
 ## 排查

@@ -1,5 +1,19 @@
 # Changelog
 
+## v2.0.5 — 2026-12-04
+
+- **Loader-lock safety**: `OptiPluginInit` / `InitializeASI` no longer read the
+  INI or open the log while OptiScaler holds the loader lock. The language,
+  `StandaloneMenu` and every log line are applied later on the install worker
+  or the render thread. This closes the remaining file-I/O path from the
+  2.0.2/2.0.4 tab fix.
+- **HDR peak nits applies immediately**: a manual `HdrPeakNits` value is now
+  read from the live settings every frame; `0` keeps the display query.
+- **D3D12 crash guard**: only frames that actually drew count toward the
+  60-frame guard, matching D3D11 (a failed pipeline no longer clears it).
+- Added `test_tuning` to lock the contrast/saturation/exposure mappings
+  (20 offline tests total).
+
 ## v2.0.4 — 2026-12-04
 
 - **Wider contrast/saturation sliders**: contrast now covers `0.60..1.40`

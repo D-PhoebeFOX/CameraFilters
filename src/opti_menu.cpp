@@ -38,6 +38,10 @@ namespace {
 const OptiPluginApi* g_api = nullptr;
 OptiPlugin* g_plugin = nullptr;
 bool g_active = false;
+// Registration happens under OptiScaler's loader lock, so the diagnostic log
+// (which opens a file) is deferred to the first present/draw on the render
+// thread.
+bool g_startupLogged = false;
 
 char g_status[512] = { 0 };
 
@@ -129,6 +133,30 @@ bool OptiFontReady()
         return false;
     const std::wstring font = ReadIniW(ini, L"Menu", L"TTFFontPath");
     return !font.empty() && font != L"auto" && FileExistsW(font);
+}
+
+// RegisterTab runs from OptiScaler's DllMain, so it must not touch files. The
+// diagnostic lines are written on the first present/draw instead.
+void EnsureStartupLogged()
+{
+    if (!g_active || g_startupLogged || !g_api)
+        return;
+    g_startupLogged = true;
+    logg::Write("opti_menu: registered tab in the OptiScaler menu (API v%u, size %u)", g_api->version, g_api->size);
+
+    // Log the host module path once. When a user reports "no tab", the path /
+    // folder usually identifies the OptiScaler build (fork, nightly, repack).
+    HMODULE host = nullptr;
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(g_api->RegisterTab), &host) &&
+        host) {
+        wchar_t pathW[MAX_PATH] = {};
+        if (GetModuleFileNameW(host, pathW, MAX_PATH) > 0) {
+            char pathU[MAX_PATH * 3] = {};
+            WideCharToMultiByte(CP_UTF8, 0, pathW, -1, pathU, sizeof(pathU) - 1, nullptr, nullptr);
+            logg::Write("opti_menu: host module: %s", pathU);
+        }
+    }
 }
 
 std::wstring PickCjkFontW(int language)
@@ -1006,6 +1034,19 @@ void DrawTab(void*)
     if (!g_api || !g_active)
         return;
 
+    EnsureStartupLogged();
+
+    // Snapshot the font state BEFORE TickFontGuard can write the INI. If it
+    // writes the font now, OptiScaler only loads it on the next launch, so this
+    // session must stay English to avoid missing-glyph boxes.
+    static bool fontReadyComputed = false;
+    if (!fontReadyComputed) {
+        fontReadyComputed = true;
+        g_optiFontReadyAtLaunch = OptiFontReady();
+        logg::Write("opti_menu: CJK font ready at first draw=%d (language=%d)",
+                    g_optiFontReadyAtLaunch ? 1 : 0, g_settings.language);
+    }
+
     TickFontGuard();
     // OptiScaler's atlas and the standalone atlas are separate; this tab can
     // only use CJK glyphs when OptiScaler loaded the configured TTF.
@@ -1093,6 +1134,7 @@ bool HasRequiredApi(const OptiPluginApi* api)
 
 void Tick()
 {
+    EnsureStartupLogged();
     // DrawTab only runs while the tab is visible. Tick the preset crossfade
     // from the present hook too, so a preset applied right before closing the
     // menu does not freeze halfway.
@@ -1103,21 +1145,11 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
 {
     if (g_active)
         return true;
-    if (!plugin || !HasRequiredApi(api)) {
-        logg::Write("opti_menu: OptiScaler Plugin API is too old (need RegisterTab + widget API)");
+    if (!plugin || !HasRequiredApi(api))
         return false;
-    }
 
     g_api = api;
     g_plugin = plugin;
-
-    // Font readiness decides whether non-Latin text is safe to emit, so set the
-    // language before registering the tab (its description is localized too).
-    g_optiFontReadyAtLaunch = OptiFontReady();
-    i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
-    i18n::SetCjkAvailable(g_optiFontReadyAtLaunch);
-    logg::Write("opti_menu: CJK font ready at launch=%d (language=%d)", g_optiFontReadyAtLaunch ? 1 : 0,
-                g_settings.language);
 
     // Keep everything OptiScaler stores for the sidebar ASCII. Some OptiScaler
     // builds/menu fonts draw the tab header with a font that has no CJK glyphs,
@@ -1128,28 +1160,12 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
         "ReShade-style camera filters: color, sharpen, vignette, grain, bloom, DoF, LUT",
         &DrawTab, nullptr);
     if (!ok) {
-        logg::Write("opti_menu: RegisterTab failed");
         g_api = nullptr;
         g_plugin = nullptr;
         return false;
     }
 
     g_active = true;
-    logg::Write("opti_menu: registered tab in the OptiScaler menu (API v%u, size %u)", api->version, api->size);
-
-    // Log the host module path once. When a user reports "no tab", the path /
-    // folder usually identifies the OptiScaler build (fork, nightly, repack).
-    HMODULE host = nullptr;
-    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                           reinterpret_cast<LPCWSTR>(api->RegisterTab), &host) &&
-        host) {
-        wchar_t pathW[MAX_PATH] = {};
-        if (GetModuleFileNameW(host, pathW, MAX_PATH) > 0) {
-            char pathU[MAX_PATH * 3] = {};
-            WideCharToMultiByte(CP_UTF8, 0, pathW, -1, pathU, sizeof(pathU) - 1, nullptr, nullptr);
-            logg::Write("opti_menu: host module: %s", pathU);
-        }
-    }
     return true;
 }
 

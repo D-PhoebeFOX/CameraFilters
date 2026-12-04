@@ -21,6 +21,7 @@ set "TEMP=%CD%\build_tmp"
 set "RUN=build_tmp\testrun"
 
 echo Building test hosts...
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_tuning.cpp -o "%RUN%\test_tuning.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Iinclude tools\test_opti_host.cpp -o "%RUN%\test_opti_host.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Iinclude tools\test_dup_host.cpp -o "%RUN%\test_dup_host.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
@@ -39,6 +40,7 @@ set "FAIL=0"
 pushd "%RUN%"
 
 del /q CameraFilters.ini OptiScaler.ini 2>nul
+call :run test_tuning.exe "" "tuning"
 call :run test_opti_host.exe "" "opti_host_english"
 
 > CameraFilters.ini echo [CameraFilters]

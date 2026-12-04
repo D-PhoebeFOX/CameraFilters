@@ -20,6 +20,7 @@
 
 #include "filter.h"
 #include "i18n.h"
+#include "opti_menu.h"
 #include "settings.h"
 #include "hooks.h"
 #include "logg.h"
@@ -588,7 +589,7 @@ bool IsOpen()
     return g_standaloneEnabled && g_open && g_initialized;
 }
 
-void SetStandaloneEnabled(bool enabled)
+void SetStandaloneEnabled(bool enabled, bool logChange)
 {
     if (g_standaloneEnabled == enabled)
         return;
@@ -601,7 +602,8 @@ void SetStandaloneEnabled(bool enabled)
             g_origWndProc = reinterpret_cast<WNDPROC>(
                 SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MenuWndProc)));
         }
-        logg::Write("menu: standalone overlay enabled");
+        if (logChange)
+            logg::Write("menu: standalone overlay enabled");
         return;
     }
 
@@ -613,7 +615,8 @@ void SetStandaloneEnabled(bool enabled)
         SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
         g_origWndProc = nullptr;
     }
-    logg::Write("menu: standalone overlay disabled (OptiScaler owns the menu)");
+    if (logChange)
+        logg::Write("menu: standalone overlay disabled (OptiScaler owns the menu)");
 }
 
 bool StandaloneEnabled()
@@ -869,6 +872,17 @@ void LoadSettingsFromIni()
             snprintf(buf, sizeof(buf), "%s%s", i18n::Tr(i18n::Key::LutLoadFailed), err);
             menu::SetStatus(buf);
         }
+    }
+
+    // Standalone overlay is a fallback for OptiScaler builds that do not render
+    // plugin tabs. OptiPluginInit disables it immediately when the tab
+    // registers (without reading the INI under the loader lock); this worker
+    // applies the saved override once the INI is safely readable.
+    if (GetBool("StandaloneMenu", false)) {
+        menu::SetStandaloneEnabled(true);
+        logg::Write("menu: standalone overlay forced by StandaloneMenu=1");
+    } else if (cfx::opti_menu::Active()) {
+        menu::SetStandaloneEnabled(false);
     }
 }
 
