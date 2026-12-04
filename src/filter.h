@@ -143,6 +143,8 @@ void ResetToDefaults();
 // session ended while it was still filtering. The tab shows a warning so the
 // user knows why the image is unchanged.
 bool GuardTripped();
+// Clears the startup warning once the user has re-enabled the filter.
+void ClearGuardTripped();
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);

@@ -618,6 +618,8 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     // does not start disabled.
     if (!wantFilter && g_guardArmed) {
         g_guardArmed = false;
+        g_guardStable = false;
+        g_guardFrames = 0;
         settings::SetInt("FilterGuard", 0);
     }
     if (!wantFilter && !wantMenu)

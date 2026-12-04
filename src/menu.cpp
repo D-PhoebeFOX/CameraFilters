@@ -255,6 +255,8 @@ void DrawMenu()
                                      "上次会话在滤镜开启时结束，已自动关闭滤镜。请重新勾选“启用相机滤镜”。",
                                      "前回のセッションがフィルター有効のまま終了したため、自動でオフになりました。"
                                      "もう一度有効にしてください。"));
+    else if (g_settings.enabled)
+        filter::ClearGuardTripped();
 
     // Presets --------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -954,6 +956,11 @@ void ResetToDefaults()
 bool GuardTripped()
 {
     return g_guardTripped;
+}
+
+void ClearGuardTripped()
+{
+    g_guardTripped = false;
 }
 
 

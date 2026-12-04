@@ -195,6 +195,13 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
     // StandaloneMenu fallback be honoured even before the worker loads values.
     cfx::settings::Load();
 
+    // RegisterTab copies the label once, so read the saved UI language now
+    // instead of relying on the default (Auto) before the worker loads settings.
+    int uiLang = cfx::settings::GetInt("Language", 0);
+    if (uiLang < 0 || uiLang > 3)
+        uiLang = 0;
+    cfx::g_settings.language = uiLang;
+
     if (cfx::opti_menu::Register(api, plugin)) {
         // Default: the OptiScaler path uses the tab only. StandaloneMenu=1 keeps
         // our own F12 overlay as a fallback for OptiScaler builds/menus that do
@@ -245,6 +252,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved)
         // threads may already be frozen/killed holding locks. Only run full
         // teardown on explicit FreeLibrary (lpvReserved == nullptr).
         if (!lpvReserved && InterlockedCompareExchange(&g_initDone, 0, 0) != 0) {
+            // Explicit unload is a clean shutdown, not a crash.
+            cfx::settings::SetInt("FilterGuard", 0);
             cfx::hooks::Shutdown();
             cfx::settings::Shutdown();
             cfx::logg::Shutdown();
