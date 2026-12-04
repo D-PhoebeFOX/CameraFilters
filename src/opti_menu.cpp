@@ -206,18 +206,20 @@ struct Preset {
     float sharpen, vignette, grain;
 };
 
-// Gentle looks. Contrast is already halved in the CB builder, so these UI
-// values land around 1.0-1.15 in the shader instead of crushing the image.
+// The 1.1.x looks, restored. The sliders are intentionally gentle
+// (TuneContrast/TuneSaturation), so the contrast/saturation values below are
+// pre-scaled to land on the old effective look instead of looking washed out.
 const Preset kPresets[] = {
     // Default: exactly neutral; picking it removes the previous look.
     { Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
-    // Cinematic: lift the light a little (exposure, not heavy contrast) and add
-    // a soft vignette. Contrast stays near the old, already-gentle value.
-    { Key::PresetWarm, 0.35f, 0.05f, 0.00f, 0.00f, 1.40f, 0.98f, 1.00f, 0.25f, 0.18f, 0.00f },
-    // Natural: a little more vivid and crisp, neutral white balance.
-    { Key::PresetCool, 0.05f, 0.02f, 0.00f, 0.00f, 1.20f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f },
-    // Realistic: slightly desaturated and clean.
-    { Key::PresetCinematic, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f },
+    // Warm / 暖阳: golden hour, slightly lifted exposure, soft vignette.
+    { Key::PresetWarm, 0.30f, 0.18f, 0.00f, 0.00f, 1.50f, 1.29f, 1.00f, 0.30f, 0.40f, 0.00f },
+    // Cool / 冷调: blue hour, neutral exposure, a touch of teal tint.
+    { Key::PresetCool, 0.00f, -0.18f, -0.05f, 0.00f, 1.80f, 1.36f, 1.00f, 0.20f, 0.30f, 0.00f },
+    // Vintage / 复古: faded, warm, low saturation, strong vignette + grain.
+    { Key::PresetVintage, -0.10f, 0.12f, 0.00f, -0.333f, 2.00f, 0.67f, 1.05f, 0.10f, 0.80f, 0.15f },
+    // Black & White / 黑白: grayscale with a contrast lift and light grain.
+    { Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 2.00f, 0.00f, 1.00f, 0.50f, 0.50f, 0.10f },
 };
 
 // Preset changes crossfade over ~220 ms instead of snapping, so switching a
@@ -1033,11 +1035,11 @@ void DrawTab(void*)
         Section(i18n::Tr(Key::PresetSection));
         static int presetSelection = 0;
         const char* presets[] = {
-            i18n::Tr(Key::PresetPick),      i18n::Tr(Key::PresetWarm),
-            i18n::Tr(Key::PresetCool),      i18n::Tr(Key::PresetCinematic),
+            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
+            i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
         };
-        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, 4, nullptr)) {
-            if (presetSelection >= 0 && presetSelection <= 3)
+        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, 5, nullptr)) {
+            if (presetSelection >= 0 && presetSelection < 5)
                 ApplyPreset(kPresets[presetSelection]);
         }
         if (g_api->SameLine)

@@ -1,3 +1,20 @@
+## CameraFilters v2.0.4
+
+Restores the **1.1.x style presets** that were dropped in 2.0.0.
+
+### Presets
+
+- **Warm / 暖阳** — golden-hour warmth, slightly lifted exposure, soft vignette.
+- **Cool / 冷调** — blue-hour coolness, a touch of teal, crisp detail.
+- **Vintage / 复古** — faded film look: warm, desaturated, stronger vignette and
+  grain.
+- **Black & White / 黑白** — grayscale with a contrast lift and light grain.
+
+The sliders are still gentle, so the preset contrast/saturation values are
+pre-scaled to match the old 1.1.x look instead of looking washed out. The old
+"Cinematic" preset was intentionally left out, so it cannot be confused with the
+game's own cinematic mode.
+
 ## CameraFilters v2.0.3
 
 Hotfix over **v2.0.2**.

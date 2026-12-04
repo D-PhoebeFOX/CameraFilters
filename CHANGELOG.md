@@ -1,5 +1,16 @@
 # Changelog
 
+## v2.0.4 — 2026-12-04
+
+- **Restored the 1.1.x presets**: Warm (**暖阳**), Cool (**冷调**), Vintage
+  (**复古**) and Black & White (**黑白**) are back in both the OptiScaler tab and
+  the standalone menu. Their contrast/saturation values are pre-scaled for the
+  gentler slider mapping, so they produce the old 1.1.x look instead of a
+  washed-out one.
+- The old "Cinematic" preset was intentionally not restored, to avoid confusion
+  with the game's own cinematic mode.
+- Preset tooltip updated: it no longer claims every strength was lowered.
+
 ## v2.0.3 — 2026-12-04
 
 - **Crash guard false positives**: the filter could start disabled after a
