@@ -22,7 +22,7 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
   converts BT.709 → BT.2020.
 - **UI/HUD protection**: feathered, screen-space mask for text/icons and an
   optional edge band; no ghosting.
-- **Rebuilt presets**: Default / Cinematic / Natural / Realistic, with a soft
+- **Rebuilt presets**: Default / Warm / Cool / Vintage / Black & White, with a soft
   crossfade when applied.
 - **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
   gentler contrast and saturation controls.
@@ -47,7 +47,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | --- | --- |
 | Renderers | **D3D11, D3D12, Vulkan** |
 | Controls | **50+** sliders / checkboxes / color pickers |
-| Presets | **4** (Default, Cinematic, Natural, Realistic) |
+| Presets | **5** (Default, Warm, Cool, Vintage, Black & White) |
 | UI languages | **3** (English, 简体中文, 日本語) |
 | Shader passes | **2 full-res** + **3 half-res** (bloom only) |
 | Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
@@ -73,7 +73,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
 | Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
 | UI / HUD | Screen-space, feathered, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
-| Presets | Default, Cinematic, Natural, Realistic (gentle strengths) |
+| Presets | Default, Warm, Cool, Vintage, Black & White |
 | UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |
 
@@ -124,6 +124,10 @@ On an HDR10 PQ swap chain (`R10G10B10A2_UNORM` / `A2R10G10B10_UNORM_PACK32`):
 Paper white defaults to 203 nits. The default settings are neutral for normal
 content: they do not change the game's normal HDR look, only protect highlights
 when you raise exposure.
+
+`HdrPaperWhite` / `HdrPeakNits` are also saved per game in the `[Games]` section
+(`<game exe>.HdrPaperWhite`, `<game exe>.HdrPeakNits`), so one ASI can be shared
+between titles without one game's HDR tuning leaking into another.
 
 `R16G16B16A16_FLOAT` (scRGB) is treated as linear HDR (80 nits per unit) and uses
 the same tone map. `_SRGB` swap chains are converted by the GPU; the **sRGB input**

@@ -12,6 +12,7 @@
 #include <cstring>
 #include <cwchar>
 #include <mutex>
+#include <string>
 
 #include "logg.h"
 
@@ -39,6 +40,21 @@ FILE* EnsureFile()
         wcscat_s(g_path, L"CameraFilters.log");
         g_t0 = GetTickCount64();
     }
+
+    // Keep the log bounded across sessions. A single very long session can
+    // still exceed this; the next launch rotates it.
+    WIN32_FILE_ATTRIBUTE_DATA fad = {};
+    if (GetFileAttributesExW(g_path, GetFileExInfoStandard, &fad)) {
+        const unsigned long long size =
+            (static_cast<unsigned long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
+        if (size > 8ull * 1024ull * 1024ull) {
+            std::wstring oldPath = g_path;
+            oldPath += L".old";
+            DeleteFileW(oldPath.c_str());
+            MoveFileW(g_path, oldPath.c_str());
+        }
+    }
+
     FILE* f = nullptr;
     f = _wfopen(g_path, L"ab");
     g_file = f;

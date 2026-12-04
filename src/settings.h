@@ -26,6 +26,12 @@ void SetInt(const char* key, int value);
 void SetBool(const char* key, bool value);
 void SetString(const char* key, const char* value);
 
+// Per-game overrides stored in [Games] as "<game exe>.<key>". Used for HDR
+// paper white / peak so sharing one ASI between games does not leak settings.
+float GetGameFloat(const char* key, float defaultValue);
+void SetGameFloat(const char* key, float value);
+const char* GameName();
+
 // Full path of the INI file (for the menu to display).
 const char* IniPath();
 

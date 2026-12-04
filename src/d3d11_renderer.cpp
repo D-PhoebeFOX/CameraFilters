@@ -682,11 +682,14 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             }
             ctx->CopyResource(srcTex_, bb);
             DrawPasses(ctx, swapChain, bbRtv_[bbIndex], bd);
+            filter::NotifyFilteredFrame();
             if (!g_guardStable && ++g_guardFrames >= 60) {
                 g_guardStable = true;
                 settings::SetInt("FilterGuard", 0);
                 logg::Write("D3D11 filter stable after %u frames; crash guard cleared", g_guardFrames);
             }
+        } else if (wantFilter) {
+            filter::NotifyPipelineFailed();
         }
         bb->Release();
     }

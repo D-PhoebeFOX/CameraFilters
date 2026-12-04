@@ -65,7 +65,7 @@ depth buffer, history buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v2.0.2 `CameraFilters.asi` is **2,285,077 bytes** (~2.18 MiB). It statically
+The v2.1.0 `CameraFilters.asi` is **2,294,268 bytes** (~2.19 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
@@ -126,10 +126,11 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local `feature/autohdr`, 2026-12-03)
 
-`tools\run_tests.bat` builds the hosts and runs all nineteen checks:
+`tools\run_tests.bat` builds the hosts and runs all twenty checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
+| `tuning` | Contrast/saturation/exposure mappings stay in range | PASS |
 | `opti_host_english` | OptiPluginInit registers one tab, 3 draws, no crash | PASS |
 | `opti_host_chinese` | CJK config path + localized draw callbacks | PASS |
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |

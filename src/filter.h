@@ -146,6 +146,21 @@ bool GuardTripped();
 // Clears the startup warning once the user has re-enabled the filter.
 void ClearGuardTripped();
 
+// One-line runtime state for the menu (shown next to the enable checkbox).
+enum class RuntimeState : int {
+    Disabled = 0,
+    WaitingForSwapchain,
+    WaitingForFirstFrame,
+    Running,
+    PipelineFailed,
+};
+RuntimeState RuntimeStatus();
+// Called by each renderer when a frame was actually filtered. The menu uses
+// the timestamp to distinguish "running" from "enabled but nothing drawn yet".
+void NotifyFilteredFrame();
+void NotifyPipelineFailed();
+void ClearPipelineFailed();
+
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);
 void ClearLut();

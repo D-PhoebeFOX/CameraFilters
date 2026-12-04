@@ -30,6 +30,7 @@
 #include "render.h"
 #include "shaders_hlsl.h"
 #include "logg.h"
+#include "settings.h"
 
 // Embedded SPIR-V (built by tools/build_vk_shaders.bat, linked with ld -b
 // binary). Keep these at global scope: GCC 15 mangles an extern "C" symbol
@@ -55,6 +56,11 @@ namespace render {
 namespace {
 
 std::recursive_mutex g_mutex;
+
+// Crash guard, same policy as the D3D11/D3D12 renderers.
+bool g_guardArmed = false;
+bool g_guardStable = false;
+unsigned g_guardFrames = 0;
 
 // ImGui function loader callback (defined at the bottom of this namespace).
 PFN_vkVoidFunction ImGuiLoaderCb(const char* name, void* userData);
@@ -1297,6 +1303,12 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
     const bool wantFilter = g_settings.enabled;
     const bool menuOpen = menu::IsOpen();
+    if (!wantFilter && g_guardArmed) {
+        g_guardArmed = false;
+        g_guardStable = false;
+        g_guardFrames = 0;
+        settings::SetInt("FilterGuard", 0);
+    }
     if (!wantFilter && !menuOpen)
         return original(queue, info); // zero-overhead passthrough
 
@@ -1356,6 +1368,10 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
     bool bloomOn = false;
     if (wantFilter) {
+        if (!g_guardArmed) {
+            settings::SetInt("FilterGuard", 1);
+            g_guardArmed = true;
+        }
         MaybeRefreshLut(queue);
         bloomOn = UpdateUbo(curSlot, scColorSpace_);
 
@@ -1374,6 +1390,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
     if (wantFilter) {
         RecordPasses(slot.cb, slot, imageIndex, bloomOn, drawMenu);
+        filter::NotifyFilteredFrame();
     } else if (drawMenu) {
         VkImage scImg = scImages_[imageIndex];
         Transition(slot.cb, scImg, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
@@ -1409,6 +1426,12 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     if (vk.QueueSubmit(queue, 1, &si, slot.fence) != VK_SUCCESS)
         return original(queue, info);
     slot.submitted = true;
+
+    if (wantFilter && !g_guardStable && ++g_guardFrames >= 60) {
+        g_guardStable = true;
+        settings::SetInt("FilterGuard", 0);
+        logg::Write("Vulkan filter stable after %u frames; crash guard cleared", g_guardFrames);
+    }
 
     VkPresentInfoKHR pi = *info;
     pi.waitSemaphoreCount = 1;

@@ -24,7 +24,9 @@ namespace {
 
 wchar_t g_iniPathW[MAX_PATH] = {};
 char g_iniPathUtf8[MAX_PATH] = {};
+char g_gameName[128] = {};
 const wchar_t* kSection = L"CameraFilters";
+const wchar_t* kGamesSection = L"Games";
 
 std::wstring ToWide(const char* utf8)
 {
@@ -97,6 +99,25 @@ void Load()
     if (slash)
         slash[1] = L'\0';
     wcscat_s(g_iniPathW, L"CameraFilters.ini");
+
+    // Game executable name for the [Games] per-game overrides.
+    const wchar_t* exeName = wcsrchr(exePath, L'\\');
+    exeName = exeName ? exeName + 1 : exePath;
+    std::string game = ToUtf8(exeName);
+    for (char& c : game) {
+        if (c == '[' || c == ']' || c == '=' || c == '\r' || c == '\n')
+            c = '_';
+    }
+    strncpy_s(g_gameName, game.c_str(), sizeof(g_gameName) - 1);
+
+    // Keep a copy of the config as it was at startup. WritePrivateProfileString
+    // is not atomic, so a crash during a save can otherwise leave a truncated
+    // INI with no way back.
+    wchar_t backup[MAX_PATH + 8] = {};
+    wcscpy_s(backup, g_iniPathW);
+    wcscat_s(backup, L".bak");
+    CopyFileW(g_iniPathW, backup, TRUE);
+
     std::string utf8 = ToUtf8(g_iniPathW);
     strncpy_s(g_iniPathUtf8, utf8.c_str(), sizeof(g_iniPathUtf8) - 1);
 }
@@ -159,6 +180,11 @@ void SetFloat(const char* key, float value)
     std::wstring k = ToWide(key);
     std::wstring v = FormatFloatC(value);
     WritePrivateProfileStringW(kSection, k.c_str(), v.c_str(), g_iniPathW);
+
+    // HDR white/peak follow the game, so the same ASI can be shared between
+    // titles without one game's HDR tuning leaking into another.
+    if (std::strcmp(key, "HdrPaperWhite") == 0 || std::strcmp(key, "HdrPeakNits") == 0)
+        SetGameFloat(key, value);
 }
 
 void SetInt(const char* key, int value)
@@ -179,6 +205,37 @@ void SetString(const char* key, const char* value)
     std::wstring k = ToWide(key);
     std::wstring v = ToWide(value);
     WritePrivateProfileStringW(kSection, k.c_str(), v.c_str(), g_iniPathW);
+}
+
+float GetGameFloat(const char* key, float defaultValue)
+{
+    if (!g_gameName[0] || !g_iniPathW[0])
+        return defaultValue;
+    std::wstring k = ToWide(g_gameName);
+    k += L'.';
+    k += ToWide(key);
+
+    wchar_t buf[64] = {};
+    if (!GetPrivateProfileStringW(kGamesSection, k.c_str(), L"", buf, 64, g_iniPathW) || !buf[0])
+        return defaultValue;
+    float parsed = defaultValue;
+    return ParseFloatC(buf, parsed) ? parsed : defaultValue;
+}
+
+void SetGameFloat(const char* key, float value)
+{
+    if (!g_gameName[0] || !g_iniPathW[0])
+        return;
+    std::wstring k = ToWide(g_gameName);
+    k += L'.';
+    k += ToWide(key);
+    std::wstring v = FormatFloatC(value);
+    WritePrivateProfileStringW(kGamesSection, k.c_str(), v.c_str(), g_iniPathW);
+}
+
+const char* GameName()
+{
+    return g_gameName;
 }
 
 } // namespace settings

@@ -1,3 +1,24 @@
+## CameraFilters v2.1.0
+
+Quality-of-life and stability update over v2.0.5.
+
+### New
+
+- **Runtime status line** under **Enable filters**: the menu now says whether
+  the filter is running, off, waiting for the swapchain / first filtered frame,
+  or has a failed pipeline.
+- **Per-game HDR settings**: paper white and peak nits are stored in the
+  `[Games]` section (`<game exe>.HdrPaperWhite`), so one ASI shared between
+  games does not leak HDR tuning.
+
+### Fixes / hardening
+
+- **Log rotation**: `CameraFilters.log` rotates to `.old` at 8 MB.
+- **INI backup**: `CameraFilters.ini` is copied to `.bak` at startup.
+- **Shared preset table**: `presets.h` is the single source for both menus.
+- **Vulkan crash guard**: Vulkan now matches the D3D11/D3D12 guard policy.
+- Docs updated (20 tests, 60-frame guard, 13-tap HUD mask, current presets).
+
 ## CameraFilters v2.0.5
 
 Bug-fix pass over v2.0.4.

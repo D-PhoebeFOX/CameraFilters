@@ -27,6 +27,7 @@
 #include "hooks.h"
 #include "i18n.h"
 #include "logg.h"
+#include "presets.h"
 #include "settings.h"
 #include "version.h"
 
@@ -225,30 +226,7 @@ void TickFontGuard()
 }
 
 
-// ---------------------------------------------------------------------------
-// Presets (same values as the standalone menu)
-// ---------------------------------------------------------------------------
-struct Preset {
-    Key name;
-    float exposure, temperature, tint, brightness, contrast, saturation, gamma;
-    float sharpen, vignette, grain;
-};
-
-// Looks tuned against the current slider mapping. These are ordinary UI
-// values (not old-version compensation): what you see in the sliders is what
-// the preset applies, and the picture updates live through the crossfade.
-const Preset kPresets[] = {
-    // Default: exactly neutral; picking it removes the previous look.
-    { Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
-    // Warm / 暖阳: golden hour, slightly lifted exposure, soft vignette.
-    { Key::PresetWarm, 0.30f, 0.20f, 0.00f, 0.00f, 1.20f, 1.25f, 1.00f, 0.30f, 0.35f, 0.00f },
-    // Cool / 冷调: blue hour, neutral exposure, a touch of teal tint.
-    { Key::PresetCool, 0.00f, -0.20f, -0.05f, 0.00f, 1.25f, 1.30f, 1.00f, 0.20f, 0.25f, 0.00f },
-    // Vintage / 复古: faded, warm, low saturation, stronger vignette + grain.
-    { Key::PresetVintage, -0.05f, 0.12f, 0.00f, -0.15f, 1.30f, 0.72f, 1.05f, 0.10f, 0.55f, 0.18f },
-    // Black & White / 黑白: grayscale with a contrast lift and light grain.
-    { Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 1.30f, 0.00f, 1.00f, 0.40f, 0.40f, 0.12f },
-};
+// Presets live in presets.h so this tab and the standalone menu cannot drift.
 
 // Preset changes crossfade over ~220 ms instead of snapping, so switching a
 // look does not tear the picture. The INI is written with the final target
@@ -380,6 +358,55 @@ void TextColored(float r, float g, float b, float a, const char* text)
     // field past the end of the running struct.
     if (g_api && OPTI_API_HAS(g_api, TextColored))
         g_api->TextColored(r, g, b, a, text);
+}
+
+// One-line "is the filter actually running?" indicator, shown next to the
+// enable checkbox.
+void RuntimeStatusLine()
+{
+    // The crash-guard warning already explains the disabled case.
+    if (!g_settings.enabled && filter::GuardTripped())
+        return;
+
+    const auto state = filter::RuntimeStatus();
+    const char* text = nullptr;
+    float r = 0.65f, g = 0.65f, b = 0.65f;
+    switch (state) {
+    case filter::RuntimeState::Running:
+        r = 0.35f;
+        g = 0.85f;
+        b = 0.45f;
+        text = i18n::Tr3("Filter is running", "滤镜运行中", "フィルター動作中");
+        break;
+    case filter::RuntimeState::Disabled:
+        text = i18n::Tr3("Filter is off", "滤镜已关闭", "フィルターはオフです");
+        break;
+    case filter::RuntimeState::WaitingForSwapchain:
+        r = 1.0f;
+        g = 0.65f;
+        b = 0.10f;
+        text = i18n::Tr3("Waiting for the game swapchain", "等待游戏交换链", "ゲームのスワップチェーン待機中");
+        break;
+    case filter::RuntimeState::WaitingForFirstFrame:
+        r = 1.0f;
+        g = 0.65f;
+        b = 0.10f;
+        text = i18n::Tr3("Waiting for the first filtered frame", "等待滤镜首帧", "フィルター初回フレーム待機中");
+        break;
+    case filter::RuntimeState::PipelineFailed:
+        r = 1.0f;
+        g = 0.30f;
+        b = 0.30f;
+        text = i18n::Tr3("Filter pipeline failed - see log", "滤镜管线失败，请查看日志",
+                         "パイプライン失敗（ログ参照）");
+        break;
+    }
+    if (!text)
+        return;
+    if (g_api && OPTI_API_HAS(g_api, TextColored))
+        TextColored(r, g, b, 1.0f, text);
+    else
+        TextDisabled(text);
 }
 
 void Tooltip(const char* text)
@@ -1071,6 +1098,7 @@ void DrawTab(void*)
         } else if (g_settings.enabled) {
             filter::ClearGuardTripped();
         }
+        RuntimeStatusLine();
 
         // Presets ----------------------------------------------------------
         Section(i18n::Tr(Key::PresetSection));
@@ -1079,8 +1107,8 @@ void DrawTab(void*)
             i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
             i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
         };
-        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, 5, nullptr)) {
-            if (presetSelection >= 0 && presetSelection < 5)
+        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, kPresetCount, nullptr)) {
+            if (presetSelection >= 0 && presetSelection < kPresetCount)
                 ApplyPreset(kPresets[presetSelection]);
         }
         if (g_api->SameLine)

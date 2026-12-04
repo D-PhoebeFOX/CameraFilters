@@ -44,7 +44,7 @@ game Present / QueuePresent
   buffers are usually not created with `D3D11_BIND_SHADER_RESOURCE`.
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled
   directly, so no source copy is needed.
-- **UI/HUD mask:** when active, both full-resolution passes compute one 17-tap
+- **UI/HUD mask:** when active, both full-resolution passes compute one 13-tap
   `thin` value. The grade/LUT use `thin` only, while sharpen/clarity/bloom/
   grain/vignette/DoF use `max(thin, edge band)`, so the edge band never leaves
   an ungraded frame around the picture.
@@ -106,7 +106,7 @@ game Present / QueuePresent
 
 | Guard | Behaviour |
 | --- | --- |
-| Crash guard | `FilterGuard=1` is armed before the first filtered frame and cleared after 300 stable frames. A session that died while filtering starts with filters off. |
+| Crash guard | `FilterGuard=1` is armed before the first filtered frame and cleared after 60 stable frames. A session that died while filtering starts with filters off. |
 | Frame-generation dedup | A repeat `Present` of the same back buffer within 1 ms is skipped. |
 | Duplicate copy detection | A named mutex makes the first ASI copy own the hooks/tab; extra copies stay inert. |
 | Bounded install wait | The OptiScaler entry point waits at most a few ms for the worker to start, never the old 10 s. |
@@ -125,6 +125,12 @@ The tab is drawn through OptiScaler's C widget API (`Section`, `SliderFloat`,
 - `SetCjkAvailable()` is set per UI: the standalone overlay knows whether its
   own ImGui atlas has CJK glyphs; the OptiScaler tab knows whether
   `OptiScaler.ini` points at an existing TTF.
+
+Next to **Enable filters**, a one-line status shows whether the filter is
+actually running (`Running`), off, waiting for the swapchain / first filtered
+frame, or has a failed pipeline. Renderers call `filter::NotifyFilteredFrame()`
+when a frame was filtered and `filter::NotifyPipelineFailed()` when their
+pipeline cannot be created.
 
 OptiScaler has no plugin font API, so the tab cannot inject a font. The
 `Configure CJK Font in OptiScaler.ini` button writes:

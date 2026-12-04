@@ -924,10 +924,14 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
 
     if (!EnsurePipeline(dev, bd.Format, static_cast<UINT>(bd.Width), bd.Height)) {
+        if (wantFilter)
+            filter::NotifyPipelineFailed();
         dev->Release();
         bb->Release();
         return;
     }
+    if (wantFilter)
+        filter::ClearPipelineFailed();
     dev->Release();
     dev = nullptr;
 
@@ -960,6 +964,7 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         }
         MaybeRefreshLut(dev_, list, slot);
         RecordPasses(list, swapChain, bb, bbIndex, slot, static_cast<UINT>(bd.Width), bd.Height);
+        filter::NotifyFilteredFrame();
         drew = true;
     }
 

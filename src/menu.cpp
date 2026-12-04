@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -21,6 +22,7 @@
 #include "filter.h"
 #include "i18n.h"
 #include "opti_menu.h"
+#include "presets.h"
 #include "settings.h"
 #include "hooks.h"
 #include "logg.h"
@@ -52,31 +54,7 @@ char g_lutStatus[512] = { 0 };
 // OptiScaler tab has its own readiness flag (its font belongs to OptiScaler).
 bool g_standaloneCjk = false;
 
-// ---------------------------------------------------------------------------
-// Presets
-// ---------------------------------------------------------------------------
-struct Preset {
-    i18n::Key name;
-    float exposure, temperature, tint, brightness, contrast, saturation, gamma;
-    float sharpen, vignette, grain;
-};
-
-// Looks tuned against the current slider mapping. These are ordinary UI
-// values (not old-version compensation): what you see in the sliders is what
-// the preset applies, and the picture updates live through the crossfade.
-const Preset kPresets[] = {
-    // Default: exactly neutral; picking it removes the previous look.
-    { i18n::Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f },
-    // Warm / 暖阳: golden hour, slightly lifted exposure, soft vignette.
-    { i18n::Key::PresetWarm, 0.30f, 0.20f, 0.00f, 0.00f, 1.20f, 1.25f, 1.00f, 0.30f, 0.35f, 0.00f },
-    // Cool / 冷调: blue hour, neutral exposure, a touch of teal tint.
-    { i18n::Key::PresetCool, 0.00f, -0.20f, -0.05f, 0.00f, 1.25f, 1.30f, 1.00f, 0.20f, 0.25f, 0.00f },
-    // Vintage / 复古: faded, warm, low saturation, stronger vignette + grain.
-    { i18n::Key::PresetVintage, -0.05f, 0.12f, 0.00f, -0.15f, 1.30f, 0.72f, 1.05f, 0.10f, 0.55f, 0.18f },
-    // Black & White / 黑白: grayscale with a contrast lift and light grain.
-    { i18n::Key::PresetBW, 0.00f, 0.00f, 0.00f, 0.00f, 1.30f, 0.00f, 1.00f, 0.40f, 0.40f, 0.12f },
-};
-
+// Presets live in presets.h so the OptiScaler tab and this menu cannot drift.
 void ApplyPreset(const Preset& p)
 {
     g_settings.exposure = p.exposure;
@@ -231,6 +209,41 @@ void Slider(const char* label, float* value, float minValue, float maxValue, con
         settings::SetFloat(key, *value);
 }
 
+void DrawRuntimeStatusLine()
+{
+    // The crash-guard warning already explains the disabled case.
+    if (!g_settings.enabled && filter::GuardTripped())
+        return;
+
+    const auto state = filter::RuntimeStatus();
+    ImVec4 color(0.65f, 0.65f, 0.65f, 1.0f);
+    const char* text = nullptr;
+    switch (state) {
+    case filter::RuntimeState::Running:
+        color = ImVec4(0.35f, 0.85f, 0.45f, 1.0f);
+        text = i18n::Tr3("Filter is running", "滤镜运行中", "フィルター動作中");
+        break;
+    case filter::RuntimeState::Disabled:
+        text = i18n::Tr3("Filter is off", "滤镜已关闭", "フィルターはオフです");
+        break;
+    case filter::RuntimeState::WaitingForSwapchain:
+        color = ImVec4(1.0f, 0.65f, 0.10f, 1.0f);
+        text = i18n::Tr3("Waiting for the game swapchain", "等待游戏交换链", "ゲームのスワップチェーン待機中");
+        break;
+    case filter::RuntimeState::WaitingForFirstFrame:
+        color = ImVec4(1.0f, 0.65f, 0.10f, 1.0f);
+        text = i18n::Tr3("Waiting for the first filtered frame", "等待滤镜首帧", "フィルター初回フレーム待機中");
+        break;
+    case filter::RuntimeState::PipelineFailed:
+        color = ImVec4(1.0f, 0.30f, 0.30f, 1.0f);
+        text = i18n::Tr3("Filter pipeline failed - see log", "滤镜管线失败，请查看日志",
+                         "パイプライン失敗（ログ参照）");
+        break;
+    }
+    if (text)
+        ImGui::TextColored(color, "%s", text);
+}
+
 void DrawMenu()
 {
     using i18n::Key;
@@ -260,6 +273,7 @@ void DrawMenu()
                                      "もう一度有効にしてください。"));
     else if (g_settings.enabled)
         filter::ClearGuardTripped();
+    DrawRuntimeStatusLine();
 
     // Presets --------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -268,8 +282,8 @@ void DrawMenu()
             i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
             i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
         };
-        if (ImGui::Combo("##preset", &presetSel, presetNames, 5)) {
-            if (presetSel >= 0 && presetSel < 5)
+        if (ImGui::Combo("##preset", &presetSel, presetNames, kPresetCount)) {
+            if (presetSel >= 0 && presetSel < kPresetCount)
                 ApplyPreset(kPresets[presetSel]);
         }
         ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
@@ -712,6 +726,8 @@ namespace filter {
 
 namespace {
 bool g_guardTripped = false;
+std::atomic<unsigned long long> g_lastFilteredTick{ 0 };
+std::atomic<bool> g_pipelineFailed{ false };
 }
 
 void LoadSettingsFromIni()
@@ -757,8 +773,10 @@ void LoadSettingsFromIni()
     g_settings.dofFocusY = GetFloat("DofFocusY", 0.5f);
     g_settings.dofFocusRadius = GetFloat("DofFocusRadius", 0.25f);
     g_settings.dofBlurScale = GetFloat("DofBlurScale", 1.0f);
-    g_settings.hdrPaperWhite = GetFloat("HdrPaperWhite", 203.0f);
-    g_settings.hdrPeakNits = GetFloat("HdrPeakNits", 1000.0f);
+    // Per-game override first; the global key remains the default for a game
+    // that has not been tuned yet.
+    g_settings.hdrPaperWhite = GetGameFloat("HdrPaperWhite", GetFloat("HdrPaperWhite", 203.0f));
+    g_settings.hdrPeakNits = GetGameFloat("HdrPeakNits", GetFloat("HdrPeakNits", 1000.0f));
     g_settings.hdrBlack = GetFloat("HdrBlack", 0.0f);
     g_settings.hdrLocal = GetFloat("HdrLocal", 0.0f);
     g_settings.hdrLocalRadius = GetFloat("HdrLocalRadius", 4.0f);
@@ -977,6 +995,40 @@ bool GuardTripped()
 void ClearGuardTripped()
 {
     g_guardTripped = false;
+}
+
+void NotifyFilteredFrame()
+{
+    // A completed filtered frame also means the pipeline recovered.
+    g_pipelineFailed.store(false, std::memory_order_relaxed);
+    g_lastFilteredTick.store(GetTickCount64(), std::memory_order_relaxed);
+}
+
+void NotifyPipelineFailed()
+{
+    g_pipelineFailed.store(true, std::memory_order_relaxed);
+}
+
+void ClearPipelineFailed()
+{
+    g_pipelineFailed.store(false, std::memory_order_relaxed);
+}
+
+RuntimeState RuntimeStatus()
+{
+    if (!g_settings.enabled)
+        return RuntimeState::Disabled;
+    if (g_pipelineFailed.load(std::memory_order_relaxed))
+        return RuntimeState::PipelineFailed;
+
+    // A recent filtered frame is the strongest signal and works for every
+    // backend (Vulkan does not use the DXGI swapchain counter).
+    const unsigned long long last = g_lastFilteredTick.load(std::memory_order_relaxed);
+    if (last != 0 && GetTickCount64() - last <= 3000)
+        return RuntimeState::Running;
+    if (hooks::HookedSwapChainCount() <= 0)
+        return RuntimeState::WaitingForSwapchain;
+    return RuntimeState::WaitingForFirstFrame;
 }
 
 

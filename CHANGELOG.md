@@ -1,5 +1,22 @@
 # Changelog
 
+## v2.1.0 — 2026-12-04
+
+- **Runtime status line** next to **Enable filters**: `Running`, `Off`,
+  `Waiting for the game swapchain`, `Waiting for the first filtered frame`, or
+  `Pipeline failed - see log`. Renderers report filtered frames and pipeline
+  failures so the user can tell whether the filter is actually working.
+- **Per-game HDR overrides**: `HdrPaperWhite` / `HdrPeakNits` are saved in the
+  `[Games]` section as `<game exe>.<key>`, so one ASI shared between games keeps
+  each title's HDR settings. The global keys remain the fallback.
+- **Log rotation + INI backup**: `CameraFilters.log` rotates at 8 MB
+  (`CameraFilters.log.old`); `CameraFilters.ini` is copied to `.bak` at startup.
+- **Shared preset table**: `src/presets.h` is now the single source for the
+  standalone menu and the OptiScaler tab.
+- **Vulkan crash guard**: Vulkan now arms/clears `FilterGuard` like D3D11/D3D12
+  (60 filtered frames, clear on disable).
+- Docs sync: 20 tests, 60-frame guard, 13-tap HUD mask, current preset names.
+
 ## v2.0.5 — 2026-12-04
 
 - **Loader-lock safety**: `OptiPluginInit` / `InitializeASI` no longer read the
