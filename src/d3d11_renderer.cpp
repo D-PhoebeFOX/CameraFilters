@@ -689,6 +689,11 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                 logg::Write("D3D11 filter stable after %u frames; crash guard cleared", g_guardFrames);
             }
         } else if (wantFilter) {
+            static bool loggedMsaa = false;
+            if (bd.SampleDesc.Count != 1 && !loggedMsaa) {
+                loggedMsaa = true;
+                logg::Write("D3D11 filter skipped: MSAA swapchain (SampleDesc.Count=%u)", bd.SampleDesc.Count);
+            }
             filter::NotifyPipelineFailed();
         }
         bb->Release();

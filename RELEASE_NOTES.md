@@ -1,3 +1,20 @@
+## CameraFilters v2.1.1
+
+Small bug-fix and UX update over v2.1.0.
+
+### Fixes
+
+- **Preset crossfade vs manual edits**: touching a slider now cancels the
+  remaining ~220 ms animation, so the value you drag stays.
+- **Reset all** cancels the crossfade, clears the guard warning and resets the
+  preset selection to Default in both menus.
+- **Preset labels are generated from `presets.h` + i18n keys**, so adding a
+  preset cannot read past a hand-written array or drift between the standalone
+  menu and the OptiScaler tab.
+- **Vulkan status** only counts a frame after `vkQueueSubmit` succeeds.
+- **D3D11 MSAA** skip is logged once, so the red status line has a concrete
+  reason in the log.
+
 ## CameraFilters v2.1.0
 
 Quality-of-life and stability update over v2.0.5.

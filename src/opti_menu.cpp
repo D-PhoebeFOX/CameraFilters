@@ -45,6 +45,7 @@ bool g_active = false;
 bool g_startupLogged = false;
 
 char g_status[512] = { 0 };
+int g_presetSelection = 0;
 
 using i18n::Key;
 
@@ -422,7 +423,9 @@ void Slider(const char* label, float* value, float minValue, float maxValue, con
 {
     if (!g_api || !g_api->SliderFloat)
         return;
-    g_api->SliderFloat(label, value, minValue, maxValue, format);
+    const bool changed = g_api->SliderFloat(label, value, minValue, maxValue, format);
+    if (changed)
+        g_lookActive = false; // manual edit wins over the preset crossfade
     if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit())
         settings::SetFloat(key, *value);
 }
@@ -1102,14 +1105,12 @@ void DrawTab(void*)
 
         // Presets ----------------------------------------------------------
         Section(i18n::Tr(Key::PresetSection));
-        static int presetSelection = 0;
-        const char* presets[] = {
-            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),    i18n::Tr(Key::PresetCool),
-            i18n::Tr(Key::PresetVivid), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
-        };
-        if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, kPresetCount, nullptr)) {
-            if (presetSelection >= 0 && presetSelection < kPresetCount)
-                ApplyPreset(kPresets[presetSelection]);
+        const char* presets[kPresetCount];
+        for (int i = 0; i < kPresetCount; ++i)
+            presets[i] = i18n::Tr(kPresets[i].name);
+        if (g_api->Combo && g_api->Combo("##preset", &g_presetSelection, presets, kPresetCount, nullptr)) {
+            if (g_presetSelection >= 0 && g_presetSelection < kPresetCount)
+                ApplyPreset(kPresets[g_presetSelection]);
         }
         if (g_api->SameLine)
             g_api->SameLine();
@@ -1124,6 +1125,7 @@ void DrawTab(void*)
             g_api->SameLine();
         if (g_api->Button && g_api->Button(i18n::Tr3("Reset all", "全部重置", "すべてリセット"))) {
             filter::ResetToDefaults();
+            g_presetSelection = 0;
             snprintf(g_status, sizeof(g_status), "%s", i18n::Tr(Key::ResetDone));
         }
         if (g_status[0])
@@ -1159,6 +1161,11 @@ bool HasRequiredApi(const OptiPluginApi* api)
 }
 
 } // namespace
+
+void CancelPresetTransition()
+{
+    g_lookActive = false;
+}
 
 void Tick()
 {

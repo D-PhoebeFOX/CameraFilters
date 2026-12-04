@@ -53,10 +53,14 @@ char g_lutStatus[512] = { 0 };
 // True when SetupFonts merged a CJK font into the standalone atlas. The
 // OptiScaler tab has its own readiness flag (its font belongs to OptiScaler).
 bool g_standaloneCjk = false;
+int g_presetSel = 0;
 
 // Presets live in presets.h so the OptiScaler tab and this menu cannot drift.
 void ApplyPreset(const Preset& p)
 {
+    // A standalone-menu preset must not be overwritten by a tab crossfade
+    // that happened to still be running.
+    cfx::opti_menu::CancelPresetTransition();
     g_settings.exposure = p.exposure;
     g_settings.temperature = p.temperature;
     g_settings.tint = p.tint;
@@ -277,14 +281,12 @@ void DrawMenu()
 
     // Presets --------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        static int presetSel = 0;
-        const char* presetNames[] = {
-            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),    i18n::Tr(Key::PresetCool),
-            i18n::Tr(Key::PresetVivid), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
-        };
-        if (ImGui::Combo("##preset", &presetSel, presetNames, kPresetCount)) {
-            if (presetSel >= 0 && presetSel < kPresetCount)
-                ApplyPreset(kPresets[presetSel]);
+        const char* presetNames[kPresetCount];
+        for (int i = 0; i < kPresetCount; ++i)
+            presetNames[i] = i18n::Tr(kPresets[i].name);
+        if (ImGui::Combo("##preset", &g_presetSel, presetNames, kPresetCount)) {
+            if (g_presetSel >= 0 && g_presetSel < kPresetCount)
+                ApplyPreset(kPresets[g_presetSel]);
         }
         ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
     }
@@ -456,6 +458,7 @@ void DrawMenu()
         ImGui::SameLine();
         if (ImGui::Button(i18n::Tr(Key::ResetDefaults))) {
             filter::ResetToDefaults();
+            g_presetSel = 0;
             snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(Key::ResetDone));
         }
 
@@ -980,6 +983,8 @@ void SaveSettingsToIni()
 
 void ResetToDefaults()
 {
+    cfx::opti_menu::CancelPresetTransition();
+    g_guardTripped = false;
     g_settings = Settings();
     SaveSettingsToIni();
     filter::ClearLut();

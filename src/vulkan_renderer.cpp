@@ -1390,7 +1390,6 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
     if (wantFilter) {
         RecordPasses(slot.cb, slot, imageIndex, bloomOn, drawMenu);
-        filter::NotifyFilteredFrame();
     } else if (drawMenu) {
         VkImage scImg = scImages_[imageIndex];
         Transition(slot.cb, scImg, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, 0,
@@ -1426,6 +1425,8 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     if (vk.QueueSubmit(queue, 1, &si, slot.fence) != VK_SUCCESS)
         return original(queue, info);
     slot.submitted = true;
+    if (wantFilter)
+        filter::NotifyFilteredFrame();
 
     if (wantFilter && !g_guardStable && ++g_guardFrames >= 60) {
         g_guardStable = true;

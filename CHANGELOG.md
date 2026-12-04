@@ -1,5 +1,18 @@
 # Changelog
 
+## v2.1.1 — 2026-12-05
+
+- Preset crossfade no longer overwrites manual slider edits: touching any
+  slider cancels the remaining animation.
+- **Reset all** cancels the crossfade, clears the guard warning and resets the
+  preset selection to Default in both menus.
+- Both menus build their preset labels from the shared `presets.h` table and
+  i18n keys, so adding a preset cannot read past a hand-written array or drift
+  between menus.
+- Vulkan status only counts a frame after `vkQueueSubmit` succeeds.
+- D3D11 logs an MSAA swapchain skip once, so the red status line has a reason
+  in the log instead of a bare "pipeline failed".
+
 ## v2.1.0 — 2026-12-05
 
 - **New Vivid / 鲜艳 preset**, and all presets retuned against the current

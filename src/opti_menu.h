@@ -28,5 +28,9 @@ bool Active();
 // running when the menu/tab is closed.
 void Tick();
 
+// Cancels an in-flight preset crossfade so a manual slider edit or a reset is
+// not overwritten by the remaining animation.
+void CancelPresetTransition();
+
 } // namespace opti_menu
 } // namespace cfx
