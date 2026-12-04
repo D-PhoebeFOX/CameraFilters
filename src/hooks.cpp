@@ -26,6 +26,7 @@
 #include "render.h"
 #include "filter.h"
 #include "logg.h"
+#include "opti_menu.h"
 #include "MinHook.h"
 
 #ifndef STDMETHODCALLTYPE
@@ -214,6 +215,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* This, UINT SyncInterval, U
         if (!logged.exchange(true))
             logg::Write("first Present intercepted (DXGI swapchain=%p)", This);
         menu::PollHotkey();
+        opti_menu::Tick();
         render::Renderer* r = GetRendererFor(This);
         if (r)
             r->OnPresent(This);
@@ -236,6 +238,7 @@ HRESULT STDMETHODCALLTYPE Present1Hook(void* This, UINT SyncInterval, UINT Prese
         if (!logged.exchange(true))
             logg::Write("first Present1 intercepted (DXGI swapchain=%p)", This);
         menu::PollHotkey();
+        opti_menu::Tick();
         render::Renderer* r = GetRendererFor(sc);
         if (r)
             r->OnPresent(sc);
@@ -859,8 +862,9 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkQueuePresentKHR(VkQueue queue, const VkPresen
         return original ? original(queue, pPresentInfo) : VK_ERROR_INITIALIZATION_FAILED;
 
     // Vulkan presents never go through the DXGI Present hook, so the hotkey
-    // must be polled here too.
+    // and the preset crossfade must be ticked here too.
     menu::PollHotkey();
+    opti_menu::Tick();
 
     // Initialize the Vulkan renderer once the device + queue are known (idempotent).
     {

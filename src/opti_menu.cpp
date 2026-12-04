@@ -1091,6 +1091,14 @@ bool HasRequiredApi(const OptiPluginApi* api)
 
 } // namespace
 
+void Tick()
+{
+    // DrawTab only runs while the tab is visible. Tick the preset crossfade
+    // from the present hook too, so a preset applied right before closing the
+    // menu does not freeze halfway.
+    TickLookTransition();
+}
+
 bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
 {
     if (g_active)

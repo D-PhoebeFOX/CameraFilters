@@ -10,6 +10,8 @@
 - The old "Cinematic" preset was intentionally not restored, to avoid confusion
   with the game's own cinematic mode.
 - Preset tooltip updated: it no longer claims every strength was lowered.
+- The preset crossfade now keeps running from the present hook, so closing the
+  menu right after picking a preset no longer freezes it halfway.
 
 ## v2.0.3 — 2026-12-04
 

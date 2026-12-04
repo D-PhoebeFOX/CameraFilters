@@ -24,5 +24,9 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin);
 // case so only one UI/input owner exists in the process.
 bool Active();
 
+// Advances the preset crossfade. Called from the present hook so it keeps
+// running when the menu/tab is closed.
+void Tick();
+
 } // namespace opti_menu
 } // namespace cfx
