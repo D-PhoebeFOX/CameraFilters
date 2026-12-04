@@ -1104,8 +1104,8 @@ void DrawTab(void*)
         Section(i18n::Tr(Key::PresetSection));
         static int presetSelection = 0;
         const char* presets[] = {
-            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
-            i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
+            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),    i18n::Tr(Key::PresetCool),
+            i18n::Tr(Key::PresetVivid), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
         };
         if (g_api->Combo && g_api->Combo("##preset", &presetSelection, presets, kPresetCount, nullptr)) {
             if (presetSelection >= 0 && presetSelection < kPresetCount)

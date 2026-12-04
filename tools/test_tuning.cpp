@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdio>
 
+#include "presets.h"
 #include "shaders_hlsl.h"
 
 namespace {
@@ -41,6 +42,66 @@ int main()
     check("exposure(1.0)", TuneExposure(1.0f), 0.50f);
     check("brightness(1.0)", TuneBrightness(1.0f), 0.15f);
     check("hdr-black(0.1)", TuneHdrBlack(0.1f), 0.015f);
+
+    // Every preset must stay inside the slider ranges it writes to.
+    auto range = [&](const char* name, float value, float lo, float hi) {
+        if (value < lo - 1e-4f || value > hi + 1e-4f) {
+            ok = false;
+            std::printf("FAIL %s: %.4f outside [%.2f, %.2f]\n", name, value, lo, hi);
+        }
+    };
+    for (int i = 0; i < cfx::kPresetCount; ++i) {
+        const cfx::Preset& p = cfx::kPresets[i];
+        char label[64];
+        std::snprintf(label, sizeof(label), "preset[%d].exposure", i);
+        range(label, p.exposure, -3.0f, 3.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].temperature", i);
+        range(label, p.temperature, -1.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].tint", i);
+        range(label, p.tint, -1.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].brightness", i);
+        range(label, p.brightness, -1.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].contrast", i);
+        range(label, p.contrast, 0.0f, 2.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].saturation", i);
+        range(label, p.saturation, 0.0f, 2.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].gamma", i);
+        range(label, p.gamma, 0.5f, 2.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].sharpen", i);
+        range(label, p.sharpen, 0.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].vignette", i);
+        range(label, p.vignette, 0.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].grain", i);
+        range(label, p.grain, 0.0f, 0.5f);
+    }
+
+    // Locked look ranges (effective values after the UI easing).
+    const cfx::Preset& warm = cfx::kPresets[1];
+    check("warm-contrast", TuneContrast(warm.contrast), 1.06f);
+    check("warm-saturation", TuneSaturation(warm.saturation), 1.1125f);
+    const cfx::Preset& cool = cfx::kPresets[2];
+    check("cool-contrast", TuneContrast(cool.contrast), 1.072f);
+    check("cool-saturation", TuneSaturation(cool.saturation), 1.075f);
+    const cfx::Preset& vivid = cfx::kPresets[3];
+    check("vivid-contrast", TuneContrast(vivid.contrast), 1.152f);
+    check("vivid-saturation", TuneSaturation(vivid.saturation), 1.3525f);
+    const cfx::Preset& vintage = cfx::kPresets[4];
+    check("vintage-contrast", TuneContrast(vintage.contrast), 0.94f);
+    check("vintage-saturation", TuneSaturation(vintage.saturation), 0.78f);
+    const cfx::Preset& bw = cfx::kPresets[5];
+    check("bw-contrast", TuneContrast(bw.contrast), 1.14f);
+    check("bw-saturation", TuneSaturation(bw.saturation), 0.0f);
+
+    // Keep the enum/table order in sync with the menus.
+    if (cfx::kPresets[0].name != cfx::i18n::Key::PresetPick ||
+        cfx::kPresets[1].name != cfx::i18n::Key::PresetWarm ||
+        cfx::kPresets[2].name != cfx::i18n::Key::PresetCool ||
+        cfx::kPresets[3].name != cfx::i18n::Key::PresetVivid ||
+        cfx::kPresets[4].name != cfx::i18n::Key::PresetVintage ||
+        cfx::kPresets[5].name != cfx::i18n::Key::PresetBW) {
+        ok = false;
+        std::printf("FAIL preset order\n");
+    }
 
     std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 1;

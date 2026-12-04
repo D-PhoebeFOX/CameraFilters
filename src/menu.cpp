@@ -279,8 +279,8 @@ void DrawMenu()
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         static int presetSel = 0;
         const char* presetNames[] = {
-            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),   i18n::Tr(Key::PresetCool),
-            i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
+            i18n::Tr(Key::PresetPick), i18n::Tr(Key::PresetWarm),    i18n::Tr(Key::PresetCool),
+            i18n::Tr(Key::PresetVivid), i18n::Tr(Key::PresetVintage), i18n::Tr(Key::PresetBW),
         };
         if (ImGui::Combo("##preset", &presetSel, presetNames, kPresetCount)) {
             if (presetSel >= 0 && presetSel < kPresetCount)

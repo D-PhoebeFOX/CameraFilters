@@ -4,6 +4,10 @@ Quality-of-life and stability update over v2.0.5.
 
 ### New
 
+- **Vivid / 鲜艳 preset** plus a full retune of every preset against the
+  current slider easing. The presets now sit at gentle, balanced effective
+  values: Warm 1.06 contrast / 1.11 saturation, Cool 1.07 / 1.08, Vivid
+  1.15 / 1.35, Vintage 0.94 / 0.78, Black & White 1.14 contrast.
 - **Runtime status line** under **Enable filters**: the menu now says whether
   the filter is running, off, waiting for the swapchain / first filtered frame,
   or has a failed pipeline.

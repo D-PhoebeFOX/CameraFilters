@@ -130,7 +130,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 | Test | What it proves | Result |
 | --- | --- | --- |
-| `tuning` | Contrast/saturation/exposure mappings stay in range | PASS |
+| `tuning` | Contrast/saturation/exposure mappings + preset effective ranges | PASS |
 | `opti_host_english` | OptiPluginInit registers one tab, 3 draws, no crash | PASS |
 | `opti_host_chinese` | CJK config path + localized draw callbacks | PASS |
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |

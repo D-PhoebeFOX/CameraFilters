@@ -20,6 +20,7 @@ enum class Key {
     PresetPick,
     PresetWarm,
     PresetCool,
+    PresetVivid,
     PresetVintage,
     PresetBW,
     PresetTooltip,

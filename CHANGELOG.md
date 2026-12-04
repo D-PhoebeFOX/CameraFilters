@@ -1,7 +1,11 @@
 # Changelog
 
-## v2.1.0 — 2026-12-04
+## v2.1.0 — 2026-12-05
 
+- **New Vivid / 鲜艳 preset**, and all presets retuned against the current
+  slider easing for a more harmonious look: Warm (1.06 contrast / 1.11
+  saturation), Cool (1.07 / 1.08), Vivid (1.15 / 1.35), Vintage (0.94 / 0.78)
+  and Black & White (1.14 contrast).
 - **Runtime status line** next to **Enable filters**: `Running`, `Off`,
   `Waiting for the game swapchain`, `Waiting for the first filtered frame`, or
   `Pipeline failed - see log`. Renderers report filtered frames and pipeline

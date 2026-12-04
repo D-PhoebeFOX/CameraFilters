@@ -22,7 +22,7 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
   converts BT.709 → BT.2020.
 - **UI/HUD protection**: feathered, screen-space mask for text/icons and an
   optional edge band; no ghosting.
-- **Rebuilt presets**: Default / Warm / Cool / Vintage / Black & White, with a soft
+- **Rebuilt presets**: Default / Warm / Cool / Vivid / Vintage / Black & White, with a soft
   crossfade when applied.
 - **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
   gentler contrast and saturation controls.
@@ -47,7 +47,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | --- | --- |
 | Renderers | **D3D11, D3D12, Vulkan** |
 | Controls | **50+** sliders / checkboxes / color pickers |
-| Presets | **5** (Default, Warm, Cool, Vintage, Black & White) |
+| Presets | **6** (Default, Warm, Cool, Vivid, Vintage, Black & White) |
 | UI languages | **3** (English, 简体中文, 日本語) |
 | Shader passes | **2 full-res** + **3 half-res** (bloom only) |
 | Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
@@ -73,7 +73,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
 | Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
 | UI / HUD | Screen-space, feathered, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
-| Presets | Default, Warm, Cool, Vintage, Black & White |
+| Presets | Default, Warm, Cool, Vivid, Vintage, Black & White |
 | UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |
 
