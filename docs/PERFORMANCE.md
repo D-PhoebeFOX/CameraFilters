@@ -69,11 +69,12 @@ buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v3.0.2 `CameraFilters.asi` is **3,125,760 bytes** (~2.98 MiB). It statically
-links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
-extra DLLs beyond the system libraries. Since the early-injection fix, d3d12,
-dxgi and d3dcompiler are **not** load-time imports either: `src/dynimports.cpp`
-resolves them on first use.
+The published v3.0.2 `CameraFilters.asi` is **3,125,760 bytes** (~2.98 MiB).
+The current local review build with the early-injection fix is **3,134,464
+bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
+precompiled SPIR-V, so there are no extra DLLs beyond the system libraries.
+The review build additionally has no load-time d3d12/dxgi/d3dcompiler imports:
+`src/dynimports.cpp` resolves them on first use.
 
 ## Shader footprint (Vulkan SPIR-V)
 
