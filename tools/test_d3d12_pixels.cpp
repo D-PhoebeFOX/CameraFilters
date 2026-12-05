@@ -78,6 +78,7 @@ void WriteTestIni(const char* mode)
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-sdr") == 0 ||
                strcmp(mode, "hdr-paper") == 0 || strcmp(mode, "hdr-known-sdr") == 0 ||
+               strcmp(mode, "hdr-unknown-auto") == 0 || strcmp(mode, "hdr-unknown-autohdr") == 0 ||
                strcmp(mode, "hdr-reno") == 0 || strcmp(mode, "autohdr-reno") == 0) {
         // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
         // one slider unit of exposure (0.5 stop after TuneExposure). autohdr
@@ -91,10 +92,15 @@ void WriteTestIni(const char* mode)
         // an SDR frame as PQ.
         const bool renoMode = strcmp(mode, "hdr-reno") == 0 || strcmp(mode, "autohdr-reno") == 0;
         const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
-                             strcmp(mode, "autohdr-reno") == 0)
+                             strcmp(mode, "autohdr-reno") == 0 || strcmp(mode, "hdr-unknown-autohdr") == 0)
                                 ? 2
-                                : (strcmp(mode, "hdr-sdr") == 0 ? 3 : 1);
-        const int hdrContainer = strcmp(mode, "hdr-known-sdr") == 0 ? 0 : 1;
+                                : (strcmp(mode, "hdr-sdr") == 0 ? 3
+                                                                : (strcmp(mode, "hdr-unknown-auto") == 0 ? 0 : 1));
+        const int hdrContainer = (strcmp(mode, "hdr-known-sdr") == 0 ||
+                                  strcmp(mode, "hdr-unknown-auto") == 0 ||
+                                  strcmp(mode, "hdr-unknown-autohdr") == 0)
+                                     ? 0
+                                     : 1;
         const int legacyAutoHdr = hdrMode == 2 ? 1 : 0;
         const int paperWhite = strcmp(mode, "hdr-paper") == 0 ? 400 : 203;
         fprintf(f,
@@ -108,7 +114,10 @@ void WriteTestIni(const char* mode)
                 "HdrMode=%d\nHdrContainer=%d\nAutoHdr=%d\nAutoHdrStrength=0.5\nAutoHdrTarget=0.18\n"
                 "%s"
                 "ForceFilter=1\nLutPath=\n",
-                (strcmp(mode, "hdr-exp") == 0 || strcmp(mode, "hdr-known-sdr") == 0) ? 1 : 0,
+                (strcmp(mode, "hdr-exp") == 0 || strcmp(mode, "hdr-known-sdr") == 0 ||
+                 strcmp(mode, "hdr-unknown-auto") == 0)
+                    ? 1
+                    : 0,
                 paperWhite, hdrMode, hdrContainer, legacyAutoHdr,
                 renoMode ? "ToneCurve=8\nCurveStrength=1\nRenoDrtScaling=0\nRenoDrtToneMap=0\n"
                             "RenoDrtHueMethod=0\n"
@@ -336,7 +345,9 @@ int main(int argc, char** argv)
     const bool hdrKnownSdr = strcmp(mode, "hdr-known-sdr") == 0;
     const bool hdrReno = strcmp(mode, "hdr-reno") == 0;
     const bool autoHdrReno = strcmp(mode, "autohdr-reno") == 0;
-    const bool darkInput = autoHdrDark || hdrReno || autoHdrReno;
+    const bool hdrUnknownAuto = strcmp(mode, "hdr-unknown-auto") == 0;
+    const bool hdrUnknownAutoHdr = strcmp(mode, "hdr-unknown-autohdr") == 0;
+    const bool darkInput = autoHdrDark || hdrReno || autoHdrReno || hdrUnknownAutoHdr;
     const bool gamut = strcmp(mode, "gamut") == 0;
     const bool histogram = strcmp(mode, "histogram") == 0;
     const bool histogramHdr = strcmp(mode, "histogram-hdr") == 0;
@@ -354,7 +365,8 @@ int main(int argc, char** argv)
     const bool renoIctcp = strcmp(mode, "reno-ictcp") == 0;
     const bool fp16Off = strcmp(mode, "fp16-off") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr ||
-                     hdrPaper || hdrKnownSdr || hdrReno || autoHdrReno || gamut || histogramHdr;
+                     hdrPaper || hdrKnownSdr || hdrUnknownAuto || hdrUnknownAutoHdr || hdrReno ||
+                     autoHdrReno || gamut || histogramHdr;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
@@ -367,6 +379,8 @@ int main(int argc, char** argv)
     else if (hdrSdr) modeName = "hdr-sdr";
     else if (hdrPaper) modeName = "hdr-paper";
     else if (hdrKnownSdr) modeName = "hdr-known-sdr";
+    else if (hdrUnknownAuto) modeName = "hdr-unknown-auto";
+    else if (hdrUnknownAutoHdr) modeName = "hdr-unknown-autohdr";
     else if (hdrReno) modeName = "hdr-reno";
     else if (autoHdrReno) modeName = "autohdr-reno";
     else if (gamut) modeName = "gamut";
@@ -632,13 +646,21 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 21;
         }
-        const float expected = hdrKnownSdr
+        const float expected = (hdrKnownSdr || hdrUnknownAuto)
                                    ? 0.720f
-                                   : (hdrExp ? 0.5380f
-                                             : (hdrSdr ? 0.4307f : (hdrPaper ? 0.5425f : 0.5092f)));
+                                   : (hdrUnknownAutoHdr
+                                          ? 0.3570f
+                                          : (hdrExp ? 0.5380f
+                                                    : (hdrSdr ? 0.4307f
+                                                              : (hdrPaper ? 0.5425f : 0.5092f))));
         printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
-               hdrSdr ? "SDR-in-HDR" : (hdrPaper ? "HDR paper-400"
-                                                 : (hdrKnownSdr ? "10-bit known SDR -> SDR" : "HDR PQ")),
+               hdrSdr ? "SDR-in-HDR"
+                      : (hdrPaper ? "HDR paper-400"
+                                  : (hdrKnownSdr ? "10-bit known SDR -> SDR"
+                                                 : (hdrUnknownAuto ? "10-bit unknown auto -> SDR"
+                                                                   : (hdrUnknownAutoHdr
+                                                                          ? "10-bit unknown AutoHDR -> SDR"
+                                                                          : "HDR PQ")))),
                r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive
         // the PQ decode/encode round trip; hdr-exp checks the 0.5-stop mapping.

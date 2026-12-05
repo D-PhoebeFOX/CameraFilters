@@ -1367,19 +1367,15 @@ bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags)
         return true;
     if (!fmtFlags.isTenBit)
         return false;
-    // The container colour space is authoritative. A known G22 10-bit swap
-    // chain is SDR: decoding it as PQ (the old explicit-HdrMode behaviour)
-    // makes HDR10 PQ / AutoHDR look washed out or far too dark. Users whose
-    // game really renders PQ but never calls SetColorSpace1 can force it with
-    // HdrContainer=1.
-    if (fmtFlags.colorSpaceKnown)
-        return false;
-    // Unknown container (late injection, wrapped swap chain, or a game that
-    // never declares its colour space): an explicit HDR10/AutoHDR selection or
-    // an HDR display with a 10-bit swap chain implies PQ. HdrContainer=2 still
-    // forces SDR for misdetected 10-bit SDR games.
-    if (s.hdrMode == 1 || s.hdrMode == 2 || fmtFlags.displayHdr)
-        return true;
+    // The container colour space, not the display, decides how the frame is
+    // decoded. An HDR desktop with a 10-bit swap chain is still an SDR (G22)
+    // container by default: 燕云/NTE prove that assuming PQ here crushes every
+    // shadow to black. A game that really renders PQ but never calls
+    // SetColorSpace1 must opt in with HdrContainer=1 (HDR10 PQ container).
+    // HdrMode 1/2 deliberately do not override this, so an SDR frame is never
+    // decoded as PQ; the UI reports the SDR fallback.
+    (void)fmtFlags.colorSpaceKnown;
+    (void)fmtFlags.displayHdr;
     return false;
 }
 

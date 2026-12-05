@@ -1328,13 +1328,13 @@ void DrawHdrSection()
                                      "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
                                      "自動：PQ は HDR10 PQ、浮動小数点は scRGB、UNORM は SDR。");
     if (g_settings.hdrMode == 1)
-        modeNote = i18n::Tr3("Native HDR: PQ on HDR10, scRGB on float; falls back to SDR on UNORM.",
-                             "原生 HDR：HDR10 用 PQ，浮点用 scRGB；UNORM 回退到 SDR。",
-                             "ネイティブ HDR：HDR10 は PQ、浮動小数点は scRGB。UNORM は SDR にフォールバック。");
+        modeNote = i18n::Tr3("Native HDR: PQ on HDR10, scRGB on float; falls back to SDR on an SDR/UNORM container.",
+                             "原生 HDR：HDR10 用 PQ，浮点用 scRGB；SDR/UNORM 容器回退到 SDR。",
+                             "ネイティブ HDR：HDR10 は PQ、浮動小数点は scRGB。SDR/UNORM コンテナは SDR にフォールバック。");
     else if (g_settings.hdrMode == 2)
-        modeNote = i18n::Tr3("Local adaptive HDR expansion; HDR10/scRGB only; falls back to SDR on UNORM.",
-                             "局部自适应 HDR 扩展；仅 HDR10/scRGB；UNORM 回退到 SDR。",
-                             "局所適応 HDR 拡張。HDR10/scRGB のみ。UNORM は SDR にフォールバック。");
+        modeNote = i18n::Tr3("Local adaptive HDR expansion; HDR10/scRGB only; falls back to SDR on an SDR/UNORM container.",
+                             "局部自适应 HDR 扩展；仅 HDR10/scRGB；SDR/UNORM 容器回退到 SDR。",
+                             "局所適応 HDR 拡張。HDR10/scRGB のみ。SDR/UNORM コンテナは SDR にフォールバック。");
     else if (g_settings.hdrMode == 3)
         modeNote = i18n::Tr3("Treat the frame as sRGB SDR; on HDR10/scRGB it re-encodes into the HDR container.",
                              "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",

@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### HDR container detection: display HDR is not a PQ signal
+
+- **Root cause**: an earlier fallback treated "10-bit swap chain + HDR display +
+  unknown colour space" as HDR10 PQ. NTE (and similar titles) actually present a
+  10-bit **SDR/G22** container while the Windows desktop is in HDR; the fallback
+  decoded SDR as PQ and crushed the image. Changing Container override to **SDR**
+  fixed it, proving the container is SDR.
+- **Fix**: an unknown 10-bit container now follows DXGI's default (SDR/G22).
+  A game that really renders PQ but never calls `SetColorSpace1` must set
+  `HdrContainer=1` (HDR10 PQ container). `HdrMode=1/2` no longer overrides the
+  container, so an SDR frame is never decoded as PQ; the pipeline line and the
+  warning show the SDR fallback.
+- Added `pixels_hdr-unknown-auto` and `pixels_hdr-unknown-autohdr`: both must
+  produce the SDR result on a 10-bit swap chain with no declared colour space,
+  even when the test display is HDR.
+
 ### HDR RenoDRT black-crush fix
 
 - **Root cause**: `RenoDrtToneMapCurve`'s Hermite branch used a fixed target
@@ -63,11 +79,11 @@
 
 ### Tests
 
-- 45/45 offline checks pass. The `hdr-known-sdr` pixel test declares a G22
-  10-bit swap chain and verifies that HDR10 PQ does not override it. The new
+- 47/47 offline checks pass. The `hdr-known-sdr`, `hdr-unknown-auto` and
+  `hdr-unknown-autohdr` pixel tests pin the SDR container default, while
+  `hdr-reno` / `autohdr-reno` guard the HDR RenoDRT shadow crush. The
   `dynimports` and `early_load` tests verify early injection without graphics
-  DLL imports, and `hdr-reno` / `autohdr-reno` guard the HDR RenoDRT shadow
-  crush.
+  DLL imports.
 
 ## v3.0.2 — 2026-12-05
 

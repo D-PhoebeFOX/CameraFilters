@@ -70,8 +70,8 @@ buffer or temporal accumulation is allocated.
 ## Distribution size
 
 The published v3.0.2 `CameraFilters.asi` is **3,125,760 bytes** (~2.98 MiB).
-The current local review build with the early-injection fix is **3,134,464
-bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
+The current local review build with the early-injection and HDR fixes is
+**3,153,408 bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
 precompiled SPIR-V, so there are no extra DLLs beyond the system libraries.
 The review build additionally has no load-time d3d12/dxgi/d3dcompiler imports:
 `src/dynimports.cpp` resolves them on first use.
@@ -133,7 +133,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local, 2026-12-05)
 
-`tools\run_tests.bat` builds the hosts and runs all forty-five checks:
+`tools\run_tests.bat` builds the hosts and runs all forty-seven checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -150,6 +150,8 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
 | `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
 | `pixels_hdr-known-sdr` | Declared G22 10-bit container stays SDR even when HdrMode forces HDR | PASS |
+| `pixels_hdr-unknown-auto` | Unknown 10-bit container on an HDR display stays SDR (NTE/NTE-like) | PASS |
+| `pixels_hdr-unknown-autohdr` | AutoHDR on an unknown 10-bit container falls back to SDR | PASS |
 | `pixels_hdr-reno` | 20-nit HDR input survives HDR + RenoDRT without black-crush | PASS |
 | `pixels_autohdr-reno` | AutoHDR + RenoDRT lifts the 20-nit input instead of crushing it | PASS |
 | `pixels_dof` | DoF tap loop + single-grade path | PASS |
