@@ -171,8 +171,11 @@ StandaloneMenu=1
 
 ```
 CameraFilters.asi                  1070913B7AB67D33BED4D30ED228CEEA277CF14DF5473973C2BFE8A95C38386A
-CameraFilters-v3.0.0-win64.zip     AA7708D6146030CD8793DAF771F86CCDDD60BEBE58784FCC93A87324BFF35F01
 ```
+
+The hash of `CameraFilters-v3.0.0-win64.zip` is listed in `SHA256SUMS.txt`
+(next to the ASI hash), so the zip can contain this note without a
+self-referential hash.
 
 ## CameraFilters v2.3.0 (unreleased)
 
