@@ -850,6 +850,14 @@ void DrawMenu()
                 "Debug/testing only. Normally every-neutral settings bypass the filter with zero extra GPU passes.",
                 "仅调试/测试。通常所有设置中性时会零开销直通，不执行滤镜。",
                 "デバッグ/テスト用。通常は全設定ニュートラル時にゼロコストでパススルーします。"));
+        if (ImGui::Checkbox(i18n::Tr3("Filter frame-generation output", "过滤帧生成输出", "フレーム生成出力もフィルタ"),
+                            &g_settings.filterFgOutput))
+            settings::SetBool("FilterFgOutput", g_settings.filterFgOutput);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Off by default. With FG, only real frames are filtered; generated frames inherit the look. Enable only if your FG output bypasses the primary filter.",
+                "默认关闭。开启帧生成时只过滤真实帧，生成帧继承画面。仅在帧生成输出绕过主滤镜时开启。",
+                "既定ではオフ。FG 有効時は実フレームのみフィルタし、生成フレームは見た目を継承します。FG 出力がメインフィルタを迂回する場合のみオンにしてください。"));
         if (ImGui::Checkbox(i18n::Tr3("FP16 intermediate targets", "FP16 中间目标", "FP16 中間ターゲット"),
                             &g_settings.internalFp16))
             settings::SetBool("InternalFp16", g_settings.internalFp16);
@@ -1334,6 +1342,7 @@ void LoadSettingsFromIni()
     g_settings.multiScaleBloom = GetBool("MultiScaleBloom", true);
     g_settings.srgbInput = GetBool("SrgbInput", false);
     g_settings.fgDedup = GetBool("FgDedup", true);
+    g_settings.filterFgOutput = GetBool("FilterFgOutput", false);
     g_settings.autoApplyPreset = GetBool("AutoApplyPreset", false);
     g_settings.internalFp16 = GetBool("InternalFp16", true);
     g_settings.shaderDump = GetBool("ShaderDump", false);
@@ -1548,6 +1557,7 @@ void SaveSettingsToIni()
     SetBool("MultiScaleBloom", g_settings.multiScaleBloom);
     SetBool("SrgbInput", g_settings.srgbInput);
     SetBool("FgDedup", g_settings.fgDedup);
+    SetBool("FilterFgOutput", g_settings.filterFgOutput);
     SetBool("AutoApplyPreset", g_settings.autoApplyPreset);
     SetBool("InternalFp16", g_settings.internalFp16);
     SetBool("ShaderDump", g_settings.shaderDump);

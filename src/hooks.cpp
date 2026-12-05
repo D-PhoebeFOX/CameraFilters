@@ -176,6 +176,8 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
         std::lock_guard<std::mutex> lk(g_mutex);
         const ULONGLONG now = GetTickCount64();
         g_swapChainLastPresentMs[sc] = now;
+        IDXGISwapChain* oldPrimary = g_primarySwapChain;
+        IDXGISwapChain* oldFilter = g_filterSwapChain;
 
         if (!g_primarySwapChain) {
             g_primarySwapChain = sc;
@@ -197,8 +199,15 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
             if (fit == g_swapChainLastPresentMs.end() || (now - fit->second) > kFgActiveWindowMs)
                 g_filterSwapChain = nullptr;
         }
+        if (oldPrimary != g_primarySwapChain)
+            logg::Write("swapchain primary=%p (old=%p)", g_primarySwapChain, oldPrimary);
+        if (oldFilter != g_filterSwapChain)
+            logg::Write("swapchain FG output=%p (old=%p, primary=%p)", g_filterSwapChain, oldFilter,
+                        g_primarySwapChain);
 
-        const IDXGISwapChain* active = g_filterSwapChain ? g_filterSwapChain : g_primarySwapChain;
+        const IDXGISwapChain* active = g_primarySwapChain;
+        if (g_settings.filterFgOutput && g_filterSwapChain)
+            active = g_filterSwapChain;
         skip = sc != active;
         if (!skip) {
             auto it = g_renderers.find(sc);

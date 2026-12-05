@@ -1070,10 +1070,11 @@ void DrawLutSection()
 void DrawAsciiCurve(int mode, float strength)
 {
     // A multi-row plot reads much better in OptiScaler's text-only tab than the
-    // old one-line sparkline. 48x8 is wide enough for the log2 input ramp and
-    // still fits the tab width.
-    constexpr int kCols = 48;
-    constexpr int kRows = 8;
+    // old one-line sparkline. The OptiScaler tab is narrow and uses a
+    // proportional font, so keep the grid at 20x6: wider grids wrap and look
+    // like a vertical zigzag.
+    constexpr int kCols = 20;
+    constexpr int kRows = 6;
     float samples[64] = {};
     curve_preview::Build(samples, 64, mode, strength);
     std::vector<std::string> grid(kRows, std::string(kCols, ' '));
@@ -1104,7 +1105,7 @@ void DrawAsciiCurve(int mode, float strength)
 
 void DrawAsciiHistogram(const float* bins, int count)
 {
-    constexpr int kCols = 32;
+    constexpr int kCols = 20;
     constexpr int kRows = 6;
     if (!bins || count <= 0)
         return;
@@ -1385,6 +1386,11 @@ void DrawOtherSection()
                           "跳过 1 毫秒内对同一后台缓冲区的重复 Present。避免帧生成重复支付滤镜开销。",
                           "1ms 以内に同じバックバッファが再 Present された場合にスキップします。フレーム生成でフィルタコストを二重に払わないようにします。"));
 
+    CheckboxRow(i18n::Tr3("Filter frame-generation output", "过滤帧生成输出", "フレーム生成出力もフィルタ"),
+                &g_settings.filterFgOutput, "FilterFgOutput", false,
+                i18n::Tr3("Off by default. With FG, only the real frames are filtered; generated frames inherit the look. Enable only if your FG output bypasses the primary filter.",
+                          "默认关闭。开启帧生成时只过滤真实帧，生成帧继承画面。仅在帧生成输出绕过主滤镜时开启。",
+                          "既定ではオフ。FG 有効時は実フレームのみフィルタし、生成フレームは見た目を継承します。FG 出力がメインフィルタを迂回する場合のみオンにしてください。"));
     CheckboxRow(i18n::Tr3("Force filter when neutral", "中性时也强制滤镜", "ニュートラルでもフィルター"),
                 &g_settings.forceFilter, "ForceFilter", false,
                 i18n::Tr3("Debug/testing only. Normally every-neutral settings bypass the filter with zero extra GPU passes.",

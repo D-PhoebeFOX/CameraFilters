@@ -24,6 +24,14 @@ the same as neutral (~175 vs ~183 in our test).
 - Result on a cold install with no cache: **pipeline init ~47 ms** instead of
   ~1.36 s. The first preset switch no longer visibly tanks FPS.
 - Embedded/cache hits and pipeline init time are logged.
+- **Narrower tab plots**: 20x6 instead of 48x8. The old long rows wrapped in the
+  narrow OptiScaler tab, which made the curve look like a vertical zigzag and
+  the histogram look scattered. The standalone menu keeps its full ImGui plots.
+- **Frame-generation fix**: filter the **real/primary** swap chain only by
+  default. The old active-output selection could pick the FG swap chain and run
+  the whole filter on every generated frame; with XeFG x4 that is 4x the work
+  and looks like a sudden FPS drop when any preset is active. Set
+  `FilterFgOutput=1` only if your FG output bypasses the primary filter.
 - All 3.0.1 fixes remain: multi-row tone-curve/histogram, Traditional Chinese,
   Natural/Realistic presets, removed banding ramp, histogram gated to visible
   menus, half-rate HUD default.

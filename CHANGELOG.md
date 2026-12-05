@@ -27,6 +27,15 @@ the same as neutral within measurement noise (~175 vs ~183 on the test GPU).
   pipeline in **~47 ms** instead of ~1.36 s.
 - Pipeline init time and embedded/cache hits are logged, so regressions are
   visible in `CameraFilters.log`.
+- **Narrower tab plots**: the 20x6 grid now fits the OptiScaler tab width. The
+  48-column 3.0.1 plot wrapped into a vertical zigzag because ImGui wrapped each
+  long text row; the standalone menu still uses the full ImGui plots.
+- **Frame generation cost**: the default is now to filter the **real/primary**
+  swap chain only. Previously the active-output logic could pick the FG
+  swap chain and run the full filter on every generated frame (2-4x the work
+  with XeFG x4), which looked like a large FPS drop when a preset was active.
+  `FilterFgOutput=1` restores the old behaviour for FG setups that bypass the
+  primary filter.
 - Disk cache also avoids recompiling edited HLSL overrides on later runs.
 - All previous 3.0.1 fixes remain: visible tone-curve/histogram, Traditional
   Chinese, restored Natural/Realistic presets, removed banding ramp, gated

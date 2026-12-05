@@ -151,6 +151,10 @@ struct Settings {
     // Safety net for frame generation: skip a repeat present of the same back
     // buffer within 1 ms (pathological double-present, not normal frames).
     bool fgDedup = true;
+    // With frame generation, filter the real/primary swap chain only by
+    // default. Filtering the generated output runs the full pipeline once per
+    // generated frame (often 2-4x), which can look like a large FPS drop.
+    bool filterFgOutput = false;
     // Auto-apply the named global user preset remembered for this game.
     bool autoApplyPreset = false;
     // Internal graded/bloom targets use R16G16B16A16_FLOAT (D3D11 typeless
