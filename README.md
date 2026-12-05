@@ -94,7 +94,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader passes | **0** when neutral; **1** merged, **2** two-pass, + **3 half-res** (bloom only) |
 | Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
-| Distribution | **one ASI, ~2.6 MB, no extra DLLs** |
+| Distribution | **one ASI, ~3.0 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
 | Offline tests | **41/41 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
@@ -379,12 +379,14 @@ src/d3d11_renderer.cpp    D3D11 filter + menu
 src/d3d12_renderer.cpp    D3D12 filter + menu (same-queue submission)
 src/vulkan_renderer.cpp   Vulkan filter + menu (semaphore handoff)
 src/shaders_hlsl.{h,cpp}  Shared HLSL (D3D11/D3D12)
+src/shaders_dxbc.h        Embedded precompiled DXBC (generated)
+src/shader_cache.{h,cpp}  Embedded/disk DXBC cache, avoids first-preset compile hitch
 shaders/vk/*.glsl         Vulkan GLSL + precompiled SPIR-V objects
 src/opti_menu.{h,cpp}     OptiScaler tab
 src/menu.cpp              Standalone F12 overlay (no-OptiScaler mode)
 src/filter.h              Settings, Renderer interface
 src/settings.{h,cpp}      CameraFilters.ini
-src/i18n.{h,cpp}          English / Chinese / Japanese UI strings
+src/i18n.{h,cpp}          English / Simplified Chinese / Japanese / Traditional Chinese UI strings
 src/lut.cpp               .cube parser
 src/version.h             Version string
 include/optiscaler_plugin.h  OptiScaler Plugin SDK (v3)

@@ -18,6 +18,7 @@ set(CFX_SOURCES
     src/preset_store.cpp
     src/display_info.cpp
     src/shader_tools.cpp
+    src/shader_cache.cpp
     src/histogram.cpp
     src/luminance_readback.cpp
     src/i18n.cpp

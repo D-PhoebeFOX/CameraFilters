@@ -34,6 +34,7 @@
 #include "shaders_hlsl.h"
 #include "logg.h"
 #include "opti_menu.h"
+#include "shader_cache.h"
 
 namespace cfx {
 namespace render {
@@ -68,19 +69,7 @@ PFN_D3DCompile GetD3DCompile()
 
 bool CompileShader(const char* src, const char* entry, const char* profile, ID3DBlob** out)
 {
-    PFN_D3DCompile pCompile = GetD3DCompile();
-    if (!pCompile)
-        return false;
-    ID3DBlob* err = nullptr;
-    HRESULT hr = pCompile(src, strlen(src), "CameraFilters", nullptr, nullptr, entry, profile, 0, 0, out, &err);
-    if (FAILED(hr)) {
-        if (err)
-            err->Release();
-        return false;
-    }
-    if (err)
-        err->Release();
-    return true;
+    return shader_cache::Compile(src, entry, profile, out);
 }
 
 template <typename T>
@@ -1111,12 +1100,20 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         lastBbIndex_ = bbIndex;
     }
 
+    const ULONGLONG perfNow = GetTickCount64();
+    const bool wasReady = ready_;
+    const ULONGLONG pipelineStart = perfNow;
     if (!EnsurePipeline(dev, bd.Format, static_cast<UINT>(bd.Width), bd.Height)) {
         if (wantFilter)
             filter::NotifyPipelineFailed();
         dev->Release();
         bb->Release();
         return;
+    }
+    if (!wasReady) {
+        logg::Write("D3D12 pipeline init took %llu ms (heap=%d readback=%d freq=%llu)",
+                    GetTickCount64() - pipelineStart, timestampHeap_ ? 1 : 0,
+                    timestampReadback_ ? 1 : 0, timestampFreq_);
     }
     if (wantFilter)
         filter::ClearPipelineFailed();

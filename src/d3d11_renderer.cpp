@@ -30,6 +30,7 @@
 #include "shaders_hlsl.h"
 #include "logg.h"
 #include "opti_menu.h"
+#include "shader_cache.h"
 
 namespace cfx {
 namespace render {
@@ -73,19 +74,7 @@ void ReleaseIf(T*& p)
 
 bool CompileShader(const char* src, const char* entry, const char* profile, ID3DBlob** out)
 {
-    PFN_D3DCompile pCompile = GetD3DCompile();
-    if (!pCompile)
-        return false;
-    ID3DBlob* err = nullptr;
-    HRESULT hr = pCompile(src, strlen(src), "CameraFilters", nullptr, nullptr, entry, profile, 0, 0, out, &err);
-    if (FAILED(hr)) {
-        if (err)
-            err->Release();
-        return false;
-    }
-    if (err)
-        err->Release();
-    return true;
+    return shader_cache::Compile(src, entry, profile, out);
 }
 
 shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fmt)

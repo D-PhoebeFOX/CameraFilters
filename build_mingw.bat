@@ -22,7 +22,7 @@ g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE -D_M_X64 
     -include 3rdparty\directx\d3d12_mingw_uuid.h ^
     -shared ^
     src\main.cpp src\hooks.cpp src\shaders_hlsl.cpp src\d3d11_renderer.cpp src\d3d12_renderer.cpp ^
-    src\vulkan_renderer.cpp src\render.cpp src\lut.cpp src\menu.cpp src\opti_menu.cpp src\preset_store.cpp src\display_info.cpp src\shader_tools.cpp src\histogram.cpp src\luminance_readback.cpp src\i18n.cpp src\settings.cpp src\logg.cpp ^
+    src\vulkan_renderer.cpp src\render.cpp src\lut.cpp src\menu.cpp src\opti_menu.cpp src\preset_store.cpp src\display_info.cpp src\shader_tools.cpp src\shader_cache.cpp src\histogram.cpp src\luminance_readback.cpp src\i18n.cpp src\settings.cpp src\logg.cpp ^
     3rdparty\minhook\src\buffer.c 3rdparty\minhook\src\hook.c 3rdparty\minhook\src\trampoline.c ^
     3rdparty\minhook\src\hde\hde32.c 3rdparty\minhook\src\hde\hde64.c ^
     3rdparty\imgui\imgui.cpp 3rdparty\imgui\imgui_draw.cpp 3rdparty\imgui\imgui_tables.cpp ^

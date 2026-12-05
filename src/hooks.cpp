@@ -252,8 +252,8 @@ void PerfTick()
     if (elapsed < 2000)
         return;
     const double fps = frames * 1000.0 / static_cast<double>(elapsed);
-    logg::Write("perf: %.1f fps, gpu=%.2f ms (%u frames / %llu ms)", fps,
-                filter::GpuTimingMs(), frames, elapsed);
+    logg::Write("perf: %.1f fps, gpu=%.2f ms, fg=%d (%u frames / %llu ms)", fps,
+                filter::GpuTimingMs(), FrameGenerationActive() ? 1 : 0, frames, elapsed);
     frames = 0;
     last = now;
 }
