@@ -563,12 +563,24 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
                         (hdrMode == 1 || hdrMode == 2 ||
                          ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
-    if (!outputColorSpaceInit_ || wantPq != outputPq_) {
+    if (fmtFlags.isScRgb) {
+        // A float scRGB swap chain is already linear HDR; never rewrite its
+        // colour space to G22/PQ.
+        outputPq_ = false;
+        outputColorSpaceInit_ = true;
+    } else if (!outputColorSpaceInit_ || wantPq != outputPq_) {
         bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
         if (!ok && wantPq) {
-            logg::Write("HDR output: PQ not supported by every active swap chain; using SDR");
-            hooks::SetAllSwapChainsColorSpace(false);
-            outputPq_ = false;
+            if (fmtFlags.isPq) {
+                // The game already presents PQ; do not recode it as SDR just
+                // because our CheckColorSpaceSupport call failed on a wrapper.
+                outputPq_ = true;
+                logg::Write("HDR output: keeping the game's native PQ swap chain");
+            } else {
+                logg::Write("HDR output: PQ not supported by every active swap chain; using SDR");
+                hooks::SetAllSwapChainsColorSpace(false);
+                outputPq_ = false;
+            }
         } else {
             outputPq_ = wantPq;
         }
@@ -577,9 +589,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
                     fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
     }
     fmtFlags.outputPq = outputPq_;
-    if (++colorSpaceTick_ >= 60) {
+    if (!fmtFlags.isScRgb && ++colorSpaceTick_ >= 60) {
         colorSpaceTick_ = 0;
-        if (!hooks::SetAllSwapChainsColorSpace(outputPq_) && outputPq_) {
+        if (!hooks::SetAllSwapChainsColorSpace(outputPq_) && outputPq_ && !fmtFlags.isPq) {
             outputPq_ = false;
             hooks::SetAllSwapChainsColorSpace(false);
             fmtFlags.outputPq = false;

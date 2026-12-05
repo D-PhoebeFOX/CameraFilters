@@ -1920,13 +1920,10 @@ bool SetAllSwapChainsColorSpace(bool pq)
     std::vector<IDXGISwapChain*> chains;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        chains.reserve(g_swapChainLastPresentMs.size() + 2);
-        for (const auto& kv : g_swapChainLastPresentMs) {
-            if (kv.first) {
-                kv.first->AddRef();
-                chains.push_back(kv.first);
-            }
-        }
+        // Only the game's primary output and OptiScaler's frame-generation
+        // output are meaningful. Do not touch unrelated video/UI swap chains:
+        // an 8-bit secondary would make PQ unsupported and disable HDR for the
+        // primary by mistake.
         auto addUnique = [&](IDXGISwapChain* sc) {
             if (!sc)
                 return;
