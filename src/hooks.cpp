@@ -106,6 +106,11 @@ VulkanCapture g_vk;
 // Cached renderers and explicit color spaces per swapchain
 std::unordered_map<IDXGISwapChain*, render::Renderer*> g_renderers;
 std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_swapChainColorSpaces;
+// The colour space the game declared. SetColorSpace1Hook updates this only
+// when CameraFilters is not the caller, so our own PQ/SDR output switch does
+// not make us believe the game now renders in that space.
+std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_gameColorSpaces;
+thread_local bool g_oursColorSpaceChange = false;
 
 // The first presenting swap chain is the game's main one. Frame-generation
 // plugins (OptiScaler FG, XeFG, FSR FG) create a secondary swap chain with
@@ -362,6 +367,8 @@ HRESULT STDMETHODCALLTYPE SetColorSpace1Hook(IDXGISwapChain* This, DXGI_COLOR_SP
     if (SUCCEEDED(hr) && This) {
         std::lock_guard<std::mutex> lk(g_mutex);
         g_swapChainColorSpaces[This] = ColorSpace;
+        if (!g_oursColorSpaceChange)
+            g_gameColorSpaces[This] = ColorSpace;
     }
     return hr;
 }
@@ -441,6 +448,7 @@ void ResetSwapChainState(IDXGISwapChain* sc)
             g_d3d12Queues.erase(qit);
         }
         g_swapChainColorSpaces.erase(sc);
+        g_gameColorSpaces.erase(sc);
         g_swapChainLastPresentMs.erase(sc);
         if (g_filterSwapChain == sc)
             g_filterSwapChain = nullptr;
@@ -1780,6 +1788,7 @@ void Shutdown()
         g_d3d12.device = nullptr;
         g_vkQueueInfo.clear();
         g_swapChainColorSpaces.clear();
+        g_gameColorSpaces.clear();
         g_swapChainLastPresentMs.clear();
         g_primarySwapChain = nullptr;
         g_filterSwapChain = nullptr;
@@ -1869,22 +1878,94 @@ bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* 
     return true;
 }
 
+bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace)
+{
+    if (!swapChain || !outColorSpace)
+        return false;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto it = g_gameColorSpaces.find(swapChain);
+    if (it == g_gameColorSpaces.end())
+        return false;
+    *outColorSpace = it->second;
+    return true;
+}
+
+bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq)
+{
+    if (!swapChain)
+        return false;
+    IDXGISwapChain3* sc3 = nullptr;
+    if (FAILED(swapChain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3))) || !sc3)
+        return false;
+    const DXGI_COLOR_SPACE_TYPE cs = pq ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                                        : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    UINT support = 0;
+    bool ok = SUCCEEDED(sc3->CheckColorSpaceSupport(cs, &support)) &&
+              (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0;
+    if (ok) {
+        g_oursColorSpaceChange = true;
+        ok = SUCCEEDED(sc3->SetColorSpace1(cs));
+        g_oursColorSpaceChange = false;
+    }
+    sc3->Release();
+    if (ok) {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        g_swapChainColorSpaces[swapChain] = cs;
+    }
+    return ok;
+}
+
+bool SetAllSwapChainsColorSpace(bool pq)
+{
+    std::vector<IDXGISwapChain*> chains;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        chains.reserve(g_swapChainLastPresentMs.size() + 2);
+        for (const auto& kv : g_swapChainLastPresentMs) {
+            if (kv.first) {
+                kv.first->AddRef();
+                chains.push_back(kv.first);
+            }
+        }
+        auto addUnique = [&](IDXGISwapChain* sc) {
+            if (!sc)
+                return;
+            for (auto* c : chains)
+                if (c == sc)
+                    return;
+            sc->AddRef();
+            chains.push_back(sc);
+        };
+        addUnique(g_primarySwapChain);
+        addUnique(g_filterSwapChain);
+    }
+    bool ok = !chains.empty();
+    for (auto* sc : chains) {
+        if (!SetSwapChainColorSpace(sc, pq))
+            ok = false;
+        sc->Release();
+    }
+    return ok;
+}
+
 namespace {
-// Bit 0 valid, 1 known, 2 pq, 3 tenBit, 4 displayHdr.
+// Bit 0 valid, 1 known, 2 inputPq, 3 outputPq, 4 tenBit, 5 displayHdr.
 std::atomic<uint32_t> g_hdrContainerBits{ 0 };
 } // namespace
 
-void SetHdrContainerState(bool known, bool pq, bool tenBit, bool displayHdr)
+void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, bool displayHdr)
 {
     uint32_t bits = 1u; // valid
     if (known)
         bits |= 1u << 1;
-    if (pq)
+    if (inputPq)
         bits |= 1u << 2;
-    if (tenBit)
+    if (outputPq)
         bits |= 1u << 3;
-    if (displayHdr)
+    if (tenBit)
         bits |= 1u << 4;
+    if (displayHdr)
+        bits |= 1u << 5;
     g_hdrContainerBits.store(bits, std::memory_order_relaxed);
 }
 
@@ -1894,9 +1975,10 @@ HdrContainerState HdrContainer()
     HdrContainerState s;
     s.valid = (bits & 1u) != 0;
     s.known = (bits & (1u << 1)) != 0;
-    s.pq = (bits & (1u << 2)) != 0;
-    s.tenBit = (bits & (1u << 3)) != 0;
-    s.displayHdr = (bits & (1u << 4)) != 0;
+    s.inputPq = (bits & (1u << 2)) != 0;
+    s.pq = (bits & (1u << 3)) != 0;
+    s.tenBit = (bits & (1u << 4)) != 0;
+    s.displayHdr = (bits & (1u << 5)) != 0;
     return s;
 }
 

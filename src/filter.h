@@ -82,6 +82,10 @@ struct Settings {
     int hdrContainer = 0;
     float autoHdrStrength = 0.5f; // 0..1, used by mode 2
     float autoHdrTarget = 0.18f;  // paper-white-relative key, 0.10..0.30
+    // SDR -> HDR10 PQ inverse-tone-map strength. 1 = SDR white stays at paper
+    // white; 1.5 = SDR white is lifted to 1.5x paper white. Ignored for native
+    // PQ input and for SDR output.
+    float hdrBoost = 1.5f;
 
     // Gamut mapping: hue/luminance-preserving compression of out-of-gamut
     // colours after grading (0 = off, 1 = full). SDR-in-HDR also converts

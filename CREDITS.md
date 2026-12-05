@@ -89,6 +89,15 @@ upstream commit [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit
   implementations based on the same public techniques.
 - Full license text: `LICENSES/MIT-RenoDX.txt`.
 
+**RenoFX HDR Toolkit — SDR-to-HDR concepts**
+<https://github.com/clshortfuse/renofx> (MIT, Copyright (c) 2026 Carlos Lopez)
+
+- Inspired the paper-white / peak / HDR-boost model used when CameraFilters
+  upgrades an SDR game to HDR10 PQ, and the "always present through the current
+  swap chain" colour-space workflow.
+- The CameraFilters implementation is original; no RenoFX shader source was
+  copied. Its MIT notice is included at `LICENSES/MIT-RenoFX.txt`.
+
 **Erik Reinhard et al. — Reinhard tone mapping**
 
 - The `c / (1 + c)` Reinhard curve.

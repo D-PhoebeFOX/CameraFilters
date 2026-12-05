@@ -46,6 +46,15 @@ vec3 GradeWork(vec3 rawCol, float hud)
             c = ApplyHighlightShadow(c, ubo.highlights, ubo.shadows);
         c = ApplyHueShift(c, ubo.hueShift);
     }
+    // SDR -> HDR inverse tone map (same curve as the HLSL final pass).
+    float hdrPeakRel = ((ubo.flags & FLAG_HDR) != 0)
+                           ? max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0)
+                           : 1.0;
+    if (sdrInHdr && ((ubo.flags & FLAG_HDR) != 0) && ubo.hdrBoost > 1.001) {
+        vec3 t = clamp(c, vec3(0.0), vec3(1.0));
+        c *= 1.0 + (ubo.hdrBoost - 1.0) * t * t;
+        c = min(c, vec3(hdrPeakRel));
+    }
     if (ubo.toneCurve > 7.5) {
         float peakRel = ((ubo.flags & FLAG_HDR) != 0)
                             ? max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0)

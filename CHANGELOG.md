@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### SDR-to-HDR output, FG swap-chain colour space, and UI simplification
+
+- **HDR10 PQ / AutoHDR now actually switch the output to HDR10 PQ.** The
+  renderer calls `SetColorSpace1` on **every active swap chain** (including
+  OptiScaler's frame-generation output), so a PQ primary is no longer presented
+  through an SDR FG swap chain (the washed-out/raised-black HDR bug).
+- **SDR games are converted instead of being misread as PQ.** An SDR input is
+  decoded as sRGB, expanded toward the display peak, and encoded to PQ. This is
+  what AutoHDR was supposed to do; it now works with the SDR container too.
+- **Container override removed from the UI.** Input is auto-detected; the
+  advanced `HdrContainer` key remains only for a game that renders PQ without
+  declaring it. Users see "Output: HDR10 PQ / SDR | Input: ...".
+- **HDR boost** (`HdrBoost`, default 1.5): lifts the upper SDR range toward the
+  HDR peak while keeping shadows/midtones. Inspired by the MIT RenoFX HDR
+  Toolkit (paper-white/peak/HDR-boost model); the implementation is original.
+- **TheAutomatic-style legal hygiene**: RenoFX MIT notice added to
+  `LICENSES/MIT-RenoFX.txt`, `CREDITS.md` and `THIRD_PARTY_NOTICES.md`.
+
 ### HDR container detection: display HDR is not a PQ signal
 
 - **Root cause**: an earlier fallback treated "10-bit swap chain + HDR display +
@@ -82,11 +100,11 @@
 ### Tests
 
 - 51/51 offline checks pass. The `hdr-known-sdr`, `hdr-unknown-auto`,
-  `hdr-unknown-mode1` and `hdr-unknown-autohdr` pixel tests pin the SDR
-  container default, while `hdr-reno`, `hdr-reno-daniele`, `hdr-reno-neutwo`,
-  `hdr-sdr-reno` and `autohdr-reno` guard every RenoDRT HDR/SDR-in-HDR
-  tone-map branch against shadow crush. The `dynimports` and `early_load`
-  tests verify early injection without graphics DLL imports.
+  `hdr-unknown-mode1` and `hdr-unknown-autohdr` pixel tests cover the
+  SDR→HDR10 PQ upgrade, while `hdr-reno`, `hdr-reno-daniele`,
+  `hdr-reno-neutwo`, `hdr-sdr-reno` and `autohdr-reno` guard every RenoDRT
+  HDR/SDR-in-HDR tone-map branch against shadow crush. The `dynimports` and
+  `early_load` tests verify early injection without graphics DLL imports.
 
 ## v3.0.2 — 2026-12-05
 

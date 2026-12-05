@@ -27,8 +27,9 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 - **RenoDRT full**: highlights/shadows/contrast/flare, Hermite rolloff, OkLab
   dechroma/saturation/hue correction.
 - **HDR display management**: peak, SDR white, Windows HDR state and a toggle.
-- **HDR container override** (`HdrContainer`): force HDR10 PQ / SDR when a game
-  never calls `SetColorSpace1`.
+- **SDR-to-HDR output**: HDR10 PQ / AutoHDR switch every active swap chain
+  (including OptiScaler frame generation) to HDR10 PQ and upgrade an SDR game;
+  the advanced `HdrContainer` key only overrides a missed input declaration.
 - **FP16 intermediate targets** for the graded/bloom passes.
 - **Shader dump / hot reload** (D3D11/D3D12), a CPU tone-curve preview and a
   real three-backend HDR luminance histogram.
@@ -112,7 +113,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Depth of field | Screen-space approximation (focus X/Y/radius, strength, blur scale) |
 | Vignette / grain | Strength, radius, color / animated noise or RenoDX-style film grain |
 | LUT | 3D `.cube` files (ReShade-compatible), trilinear or tetrahedral, strength, container / sRGB / linear |
-| HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
+| HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; SDR→HDR10 PQ upgrade with HDR boost; PQ decode → linear grade → tone map → encode; scRGB; FG swap-chain colour space |
 | Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
 | UI / HUD | Screen-space, feathered, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
 | Presets | Default, Warm, Cool, Vivid, Vintage, Black & White, Custom + global named user presets |

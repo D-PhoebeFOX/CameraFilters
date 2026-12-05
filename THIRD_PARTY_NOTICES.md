@@ -13,6 +13,7 @@ Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 | Khronos Vulkan-Headers | `3rdparty/vulkan`, `3rdparty/vk_video` | Apache-2.0 OR MIT | `LICENSES/Apache-2.0.txt`, `LICENSES/MIT-Vulkan-Headers.txt`, `LICENSES/Vulkan-Headers-NOTICE.md` |
 | OptiScaler Plugin SDK header | `include/optiscaler_plugin.h` | MIT | `LICENSES/MIT-OptiScaler-Plugin-SDK.txt` |
 | RenoDX (RenoDRT Hermite rolloff) | `src/shaders_hlsl.cpp`, `shaders/vk/cbuffer.glsl` | MIT | `LICENSES/MIT-RenoDX.txt` |
+| RenoFX HDR Toolkit (SDR-to-HDR concept reference) | `src/shaders_hlsl.cpp`, `shaders/vk/final.frag` | MIT | `LICENSES/MIT-RenoFX.txt` |
 
 The vendored folders also contain their upstream `LICENSE` / `LICENSE.txt`
 copies.
@@ -40,6 +41,10 @@ copies.
   RenoDX's `src/shaders/tonemap/hermite_spline.hlsl`. DICE, Frostbite, film-grain,
   tetrahedral LUT and grading ideas are independent CameraFilters implementations
   based on the same public techniques. Full text: `LICENSES/MIT-RenoDX.txt`.
+- **RenoFX HDR Toolkit** (MIT, Copyright (c) 2026 Carlos Lopez): the SDR-to-HDR
+  paper-white / peak / HDR-boost model and swap-chain colour-space workflow are
+  inspired by RenoFX. The CameraFilters implementation is original; no RenoFX
+  source files were copied. Full text: `LICENSES/MIT-RenoFX.txt`.
 - **TheAutomatic / PR #1 and v3.0.0 commit `9ede8d0` (PR #2)**: directly
   contributed code is included under the project's MIT license (inbound
   contribution); copyright remains with the contributor. See `CONTRIBUTORS.md`.
@@ -54,6 +59,7 @@ copies.
 | [ReShade](https://github.com/crosire/reshade) | BSD-3-Clause | Effect ordering, `.cube` LUT convention, preset UX |
 | [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT | Contrast-adaptive sharpening concept |
 | [RenoDX](https://github.com/clshortfuse/renodx) | MIT | RenoDRT Hermite rolloff (adapted), DICE/Frostbite/film-grain/tetrahedral-LUT/grading technique references |
+| [RenoFX](https://github.com/clshortfuse/renofx) | MIT | SDR-to-HDR HDR-boost / paper-white / peak concept reference (original implementation) |
 | Krzysztof Narkowicz (ACES fit) | — | ACES filmic tone-curve constants |
 
 See `CREDITS.md` for the full acknowledgements.

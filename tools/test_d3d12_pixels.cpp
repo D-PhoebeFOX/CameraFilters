@@ -677,22 +677,27 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 21;
         }
-        const float expected = (hdrKnownSdr || hdrUnknownAuto || hdrUnknownMode1)
-                                   ? 0.720f
-                                   : (hdrUnknownAutoHdr
-                                          ? 0.3570f
-                                          : (hdrExp ? 0.5380f
-                                                    : (hdrSdr ? 0.4307f
-                                                              : (hdrPaper ? 0.5425f : 0.5092f))));
+        // SDR input is now upgraded to PQ by HDR10 PQ / AutoHDR. The exposure
+        // tests therefore land at ~0.464 (SDR-in-HDR + 0.5 stop); AutoHDR adds
+        // its local lift on top.
+        const float expected = hdrUnknownAutoHdr
+                                   ? 0.3851f
+                                   : (hdrKnownSdr || hdrUnknownMode1)
+                                         ? 0.4643f
+                                         : (hdrUnknownAuto
+                                                ? 0.720f
+                                                : (hdrExp ? 0.5380f
+                                                          : (hdrSdr ? 0.4307f
+                                                                    : (hdrPaper ? 0.5425f : 0.5092f))));
         printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
                hdrSdr ? "SDR-in-HDR"
                       : (hdrPaper ? "HDR paper-400"
-                                  : (hdrKnownSdr ? "10-bit known SDR -> SDR"
+                                  : (hdrKnownSdr ? "10-bit known SDR -> HDR10 PQ"
                                                  : (hdrUnknownAuto ? "10-bit unknown auto -> SDR"
                                                                    : (hdrUnknownMode1
-                                                                          ? "10-bit unknown HDR10 PQ -> SDR"
+                                                                          ? "10-bit unknown HDR10 PQ -> HDR10 PQ"
                                                                           : (hdrUnknownAutoHdr
-                                                                                 ? "10-bit unknown AutoHDR -> SDR"
+                                                                                 ? "10-bit unknown AutoHDR -> HDR10 PQ"
                                                                                  : "HDR PQ"))))),
                r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive

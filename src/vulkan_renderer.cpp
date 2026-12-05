@@ -1206,8 +1206,11 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     fmtFlags.allowMerged = true;
     const auto& dinfo = display_info::Get();
     fmtFlags.displayHdr = dinfo.valid && dinfo.hdrEnabled;
+    // Vulkan cannot change the swap-chain colour space in place. Encode into
+    // whatever the swap chain was created with; PQ only when it is already PQ.
+    fmtFlags.outputPq = is10Bit && fmtFlags.isPq;
     histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
-    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, histPq_, is10Bit, fmtFlags.displayHdr);
+    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, histPq_, is10Bit, fmtFlags.displayHdr);
     histScRgb_ = fmtFlags.isScRgb;
     histSrgb_ = fmtFlags.isSrgbUnorm;
 

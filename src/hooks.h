@@ -48,18 +48,29 @@ float CachedDisplayPeakNits();
 // `swapChain`, writing the recorded color space to `outColorSpace`.
 bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace);
 
+// The colour space the *game* declared, ignoring CameraFilters' own output
+// switch. Used to decide whether the input frame is SDR or native PQ.
+bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace);
+
+// Switches one swap chain (or every active swap chain, including OptiScaler's
+// frame-generation output) to HDR10 PQ or SDR/G22. Returns false when the
+// format/display does not support the requested space.
+bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq);
+bool SetAllSwapChainsColorSpace(bool pq);
+
 // Last resolved HDR/container state, published by the active backend for the
 // menu readout. `pq` is the pipeline decision (after the container override and
 // the display fallback), `known` is true when the container colour space was
 // actually observed.
 struct HdrContainerState {
     bool valid = false;
-    bool known = false;
-    bool pq = false;
+    bool known = false;   // the game declared its input colour space
+    bool inputPq = false; // the game's input is HDR10 PQ
+    bool pq = false;      // our output is HDR10 PQ
     bool tenBit = false;
     bool displayHdr = false;
 };
-void SetHdrContainerState(bool known, bool pq, bool tenBit, bool displayHdr);
+void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, bool displayHdr);
 HdrContainerState HdrContainer();
 
 // D3D12 context. The device is captured from the factory's CreateSwapChain

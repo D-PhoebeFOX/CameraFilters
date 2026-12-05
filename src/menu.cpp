@@ -616,24 +616,10 @@ void DrawMenu()
             settings::SetInt("HdrMode", hdrMode);
             settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
         }
-        const char* containers[] = {
-            i18n::Tr3("Auto (DXGI default = SDR)", "自动（DXGI 默认 = SDR）", "自動（DXGI デフォルト = SDR）"),
-            i18n::Tr3("HDR10 PQ container", "HDR10 PQ 容器", "HDR10 PQ コンテナ"),
-            i18n::Tr3("SDR container", "SDR 容器", "SDR コンテナ"),
-        };
-        int hdrContainer = g_settings.hdrContainer;
-        if (hdrContainer < 0 || hdrContainer > 2)
-            hdrContainer = 0;
-        if (ImGui::Combo(i18n::Tr3("Container override", "容器覆盖", "コンテナ上書き"),
-                         &hdrContainer, containers, 3)) {
-            g_settings.hdrContainer = hdrContainer;
-            settings::SetInt("HdrContainer", hdrContainer);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::Tr3(
-                "Use only when HDR10 is not detected (late injection or a game that never calls SetColorSpace1).",
-                "仅在 HDR10 未被识别时使用（注入较晚，或游戏从不调用 SetColorSpace1）。",
-                "HDR10 が認識されない場合のみ使用します（遅延注入、SetColorSpace1 を呼ばないゲームなど）。"));
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "HDR10 PQ / AutoHDR convert an SDR game and switch the output to HDR10 PQ. SDR keeps SDR.",
+            "HDR10 PQ / 自动 HDR 会把 SDR 游戏转换并切换到 HDR10 PQ 输出；SDR 模式保持 SDR。",
+            "HDR10 PQ / オート HDR は SDR ゲームを変換し、HDR10 PQ 出力に切り替えます。SDR は SDR を維持します。"));
 
         Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
                &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
@@ -660,6 +646,8 @@ void DrawMenu()
                &g_settings.autoHdrStrength, 0.0f, 1.0f, "%.2f", "AutoHdrStrength");
         Slider(i18n::Tr3("AutoHDR target", "自动 HDR 目标亮度", "オート HDR ターゲット"),
                &g_settings.autoHdrTarget, 0.10f, 0.30f, "%.2f", "AutoHdrTarget");
+        Slider(i18n::Tr3("HDR boost (SDR -> HDR)", "HDR 提升（SDR -> HDR）", "HDR ブースト（SDR -> HDR）"),
+               &g_settings.hdrBoost, 1.0f, 4.0f, "%.2f", "HdrBoost");
         Slider(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"),
                &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap");
 
@@ -667,17 +655,17 @@ void DrawMenu()
                                          "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
                                          "自動：PQ は HDR10 PQ、浮動小数点は scRGB、UNORM は SDR。");
         if (g_settings.hdrMode == 1)
-            modeNote = i18n::Tr3("Native HDR: PQ on HDR10, scRGB on float; falls back to SDR on an SDR/UNORM container.",
-                                 "原生 HDR：HDR10 用 PQ，浮点用 scRGB；SDR/UNORM 容器回退到 SDR。",
-                                 "ネイティブ HDR：HDR10 は PQ、浮動小数点は scRGB。SDR/UNORM コンテナは SDR にフォールバック。");
+            modeNote = i18n::Tr3("Force HDR10 PQ output; an SDR game is converted to HDR10 PQ.",
+                                 "强制 HDR10 PQ 输出；SDR 游戏会转换到 HDR10 PQ。",
+                                 "HDR10 PQ 出力を強制します。SDR ゲームは HDR10 PQ に変換されます。");
         else if (g_settings.hdrMode == 2)
-            modeNote = i18n::Tr3("Local adaptive HDR expansion; HDR10/scRGB only; falls back to SDR on an SDR/UNORM container.",
-                                 "局部自适应 HDR 扩展；仅 HDR10/scRGB；SDR/UNORM 容器回退到 SDR。",
-                                 "局所適応 HDR 拡張。HDR10/scRGB のみ。SDR/UNORM コンテナは SDR にフォールバック。");
+            modeNote = i18n::Tr3("HDR10 PQ + adaptive SDR-to-HDR expansion; converts an SDR game to HDR.",
+                                 "HDR10 PQ + 自适应 SDR->HDR 扩展；把 SDR 游戏转换为 HDR。",
+                                 "HDR10 PQ + 適応 SDR→HDR 拡張。SDR ゲームを HDR に変換します。");
         else if (g_settings.hdrMode == 3)
-            modeNote = i18n::Tr3("Treat the frame as sRGB SDR; on HDR10/scRGB it re-encodes into the HDR container.",
-                                 "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
-                                 "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
+            modeNote = i18n::Tr3("Keep the game's SDR output; a native PQ game is treated as SDR in the PQ container.",
+                                 "保持游戏的 SDR 输出；原生 PQ 游戏会在 PQ 容器中按 SDR 处理。",
+                                 "ゲームの SDR 出力を維持します。ネイティブ PQ ゲームは PQ コンテナ内で SDR として扱います。");
         ImGui::TextDisabled("%s", modeNote);
 
         const auto hc = hooks::HdrContainer();
@@ -1322,6 +1310,7 @@ void LoadSettingsFromIni()
         g_settings.hdrContainer = 0;
     g_settings.autoHdrStrength = GetFloat("AutoHdrStrength", 0.5f);
     g_settings.autoHdrTarget = GetFloat("AutoHdrTarget", 0.18f);
+    g_settings.hdrBoost = GetFloat("HdrBoost", 1.5f);
     g_settings.gamutMap = GetFloat("GamutMap", 1.0f);
     g_settings.hudProtectEnabled = GetBool("HudProtectEnable", true);
     g_settings.hudProtect = GetFloat("HudProtect", 0.85f);
@@ -1440,6 +1429,7 @@ void LoadSettingsFromIni()
     g_settings.hdrLocalRadius = clamp(g_settings.hdrLocalRadius, 1.0f, 16.0f);
     g_settings.autoHdrStrength = clamp(g_settings.autoHdrStrength, 0.0f, 1.0f);
     g_settings.autoHdrTarget = clamp(g_settings.autoHdrTarget, 0.10f, 0.30f);
+    g_settings.hdrBoost = clamp(g_settings.hdrBoost, 1.0f, 4.0f);
     g_settings.hdrContainer = std::max(0, std::min(2, g_settings.hdrContainer));
     g_settings.gamutMap = clamp(g_settings.gamutMap, 0.0f, 1.0f);
     g_settings.hudProtect = clamp(g_settings.hudProtect, 0.0f, 1.0f);
@@ -1544,6 +1534,7 @@ void SaveSettingsToIni()
     SetBool("AutoHdr", g_settings.hdrMode == 2); // legacy key
     SetFloat("AutoHdrStrength", g_settings.autoHdrStrength);
     SetFloat("AutoHdrTarget", g_settings.autoHdrTarget);
+    SetFloat("HdrBoost", g_settings.hdrBoost);
     SetFloat("GamutMap", g_settings.gamutMap);
     SetBool("HudProtectEnable", g_settings.hudProtectEnabled);
     SetFloat("HudProtect", g_settings.hudProtect);

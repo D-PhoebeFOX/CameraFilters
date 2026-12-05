@@ -1248,24 +1248,13 @@ void DrawHdrSection()
                          "自动跟随交换链；HDR10 PQ / 自动 HDR / SDR 强制使用对应管线。",
                          "自動はスワップチェーンに追従。HDR10 PQ / オート HDR / SDR は明示的に選択します。"));
 
-    const char* containers[] = {
-        i18n::Tr3("Auto (DXGI default = SDR)", "自动（DXGI 默认 = SDR）", "自動（DXGI デフォルト = SDR）"),
-        i18n::Tr3("HDR10 PQ container", "HDR10 PQ 容器", "HDR10 PQ コンテナ"),
-        i18n::Tr3("SDR container", "SDR 容器", "SDR コンテナ"),
-    };
-    int hdrContainer = g_settings.hdrContainer;
-    if (hdrContainer < 0 || hdrContainer > 2)
-        hdrContainer = 0;
-    if (g_api->Combo && g_api->Combo(i18n::Tr3("Container override", "容器覆盖", "コンテナ上書き"),
-                                     &hdrContainer, containers, 3, nullptr)) {
-        g_settings.hdrContainer = hdrContainer;
-        settings::SetInt("HdrContainer", hdrContainer);
-    }
-    if (g_api->SameLine)
-        g_api->SameLine();
-    HelpMarker(i18n::Tr3("Use only when HDR10 is not detected (late injection or no SetColorSpace1 call).",
-                         "仅在 HDR10 未被识别时使用（注入较晚，或游戏不调用 SetColorSpace1）。",
-                         "HDR10 が認識されない場合のみ使用します（遅延注入、SetColorSpace1 を呼ばないゲームなど）。"));
+    // No container dropdown: the plugin now switches the swap chain itself.
+    // HDR10 PQ / AutoHDR always produce a real PQ container; SDR keeps SDR.
+    TextDisabled(i18n::Tr3("HDR10 PQ / AutoHDR convert an SDR game and switch the output to HDR10 PQ. "
+                           "SDR keeps the game's SDR output.",
+                           "HDR10 PQ / 自动 HDR 会把 SDR 游戏转换并切换到 HDR10 PQ 输出；SDR 模式保持游戏的 SDR 输出。",
+                           "HDR10 PQ / オート HDR は SDR ゲームを変換し、HDR10 PQ 出力に切り替えます。"
+                           "SDR はゲームの SDR 出力を維持します。"));
 
     SliderRow(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite", 203.0f,
               Help("HDR reference white in nits. Higher = brighter; 203 = neutral. SDR-in-HDR maps SDR white directly to this value.",
@@ -1319,6 +1308,11 @@ void DrawHdrSection()
               Help("Paper-white-relative target key for AutoHDR. 0.18 is a neutral middle gray.",
                    "AutoHDR 的目标纸白相对亮度。0.18 是中性中灰。",
                    "AutoHDR のペーパーホワイト相対ターゲット。0.18 はニュートラルなミドルグレー。"));
+    SliderRow(i18n::Tr3("HDR boost (SDR -> HDR)", "HDR 提升（SDR -> HDR）", "HDR ブースト（SDR -> HDR）"),
+              &g_settings.hdrBoost, 1.0f, 4.0f, "%.2f", "HdrBoost", 1.5f,
+              Help("Lifts an SDR game's upper range toward the HDR peak. 1.0 keeps SDR white at paper white; 2.0 doubles it.",
+                   "把 SDR 游戏的高光范围提升到 HDR 峰值。1.0 表示 SDR 白=纸张白；2.0 表示翻倍。",
+                   "SDR ゲームの高輝度域を HDR ピークへ持ち上げます。1.0 で SDR 白=ペーパーホワイト、2.0 で 2 倍。"));
     SliderRow(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"), &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap", 1.0f,
               Help("Hue/luma-preserving compression of out-of-gamut colours. SDR-in-HDR also converts BT.709 to BT.2020, so SDR no longer looks oversaturated.",
                    "对超出色域的颜色做保色相、保亮度压缩。SDR-in-HDR 还会把 BT.709 转到 BT.2020，SDR 不再过饱和。",
@@ -1328,48 +1322,45 @@ void DrawHdrSection()
                                      "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
                                      "自動：PQ は HDR10 PQ、浮動小数点は scRGB、UNORM は SDR。");
     if (g_settings.hdrMode == 1)
-        modeNote = i18n::Tr3("Native HDR: PQ on HDR10, scRGB on float; falls back to SDR on an SDR/UNORM container.",
-                             "原生 HDR：HDR10 用 PQ，浮点用 scRGB；SDR/UNORM 容器回退到 SDR。",
-                             "ネイティブ HDR：HDR10 は PQ、浮動小数点は scRGB。SDR/UNORM コンテナは SDR にフォールバック。");
+        modeNote = i18n::Tr3("Force HDR10 PQ output; an SDR game is converted to HDR10 PQ.",
+                             "强制 HDR10 PQ 输出；SDR 游戏会转换到 HDR10 PQ。",
+                             "HDR10 PQ 出力を強制します。SDR ゲームは HDR10 PQ に変換されます。");
     else if (g_settings.hdrMode == 2)
-        modeNote = i18n::Tr3("Local adaptive HDR expansion; HDR10/scRGB only; falls back to SDR on an SDR/UNORM container.",
-                             "局部自适应 HDR 扩展；仅 HDR10/scRGB；SDR/UNORM 容器回退到 SDR。",
-                             "局所適応 HDR 拡張。HDR10/scRGB のみ。SDR/UNORM コンテナは SDR にフォールバック。");
+        modeNote = i18n::Tr3("HDR10 PQ + adaptive SDR-to-HDR expansion; converts an SDR game to HDR.",
+                             "HDR10 PQ + 自适应 SDR->HDR 扩展；把 SDR 游戏转换为 HDR。",
+                             "HDR10 PQ + 適応 SDR→HDR 拡張。SDR ゲームを HDR に変換します。");
     else if (g_settings.hdrMode == 3)
-        modeNote = i18n::Tr3("Treat the frame as sRGB SDR; on HDR10/scRGB it re-encodes into the HDR container.",
-                             "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
-                             "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
+        modeNote = i18n::Tr3("Keep the game's SDR output; a native PQ game is treated as SDR in the PQ container.",
+                             "保持游戏的 SDR 输出；原生 PQ 游戏会在 PQ 容器中按 SDR 处理。",
+                             "ゲームの SDR 出力を維持します。ネイティブ PQ ゲームは PQ コンテナ内で SDR として扱います。");
     TextDisabled(modeNote);
 
-    // Show the resolved pipeline so a mode that silently falls back (SDR
-    // container + explicit HDR mode) is not mistaken for "nothing happens".
+    // Resolved pipeline. The plugin owns the output container now, so the user
+    // only sees "Output" and "Input" instead of a container override.
     const auto hc = hooks::HdrContainer();
     if (hc.valid) {
         char pbuf[192];
         snprintf(pbuf, sizeof(pbuf), "%s: %s | %s: %s",
-                 i18n::Tr3("Pipeline", "管线", "パイプライン"),
+                 i18n::Tr3("Output", "输出", "出力"),
                  hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
-                       : (hc.tenBit ? i18n::Tr3("SDR (10-bit container)", "SDR（10 位容器）",
-                                                "SDR（10bit コンテナ）")
-                                    : i18n::Tr3("SDR (8-bit)", "SDR（8 位）", "SDR（8bit）")),
-                 i18n::Tr3("container", "容器", "コンテナ"),
-                 hc.known ? i18n::Tr3("declared", "已声明", "宣言済み")
-                          : i18n::Tr3("not declared", "未声明", "未宣言"));
+                       : i18n::Tr3("SDR", "SDR", "SDR"),
+                 i18n::Tr3("Input", "输入", "入力"),
+                 hc.inputPq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
+                            : (hc.known ? i18n::Tr3("SDR", "SDR", "SDR")
+                                        : i18n::Tr3("SDR (auto)", "SDR（自动）", "SDR（自動）")));
         TextDisabled(pbuf);
-        if (!hc.known && hc.tenBit) {
-            TextDisabled(i18n::Tr3("Container not declared: Auto uses SDR (DXGI default). For a game that really "
-                                   "outputs HDR10 PQ, set Container override = HDR10 PQ.",
-                                   "容器未声明：自动使用 SDR（DXGI 默认）。如果游戏确实输出 HDR10 PQ，请把容器覆盖设为 HDR10 PQ。",
-                                   "コンテナ未宣言：自動は SDR（DXGI デフォルト）です。ゲームが実際に HDR10 PQ を"
-                                   "出力する場合は、コンテナ上書きを HDR10 PQ にしてください。"));
+        if (!hc.known && hc.tenBit && !hc.inputPq) {
+            TextDisabled(i18n::Tr3("The game did not declare an HDR colour space, so Auto treats it as SDR. "
+                                   "HDR10 PQ / AutoHDR will upgrade it to HDR.",
+                                   "游戏未声明 HDR 色彩空间，自动模式按 SDR 处理。HDR10 PQ / 自动 HDR 会把它升级到 HDR。",
+                                   "ゲームが HDR 色空間を宣言していないため、自動は SDR として扱います。"
+                                   "HDR10 PQ / オート HDR は HDR にアップグレードします。"));
         }
         if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq) {
             TextColored(1.0f, 0.70f, 0.20f, 1.0f,
-                        i18n::Tr3("The container is SDR, so this HDR mode falls back to SDR. Set Container "
-                                  "override to HDR10 PQ only if the game really outputs PQ.",
-                                  "容器是 SDR，因此该 HDR 模式会回退到 SDR。只有当游戏确实输出 PQ 时，才把容器覆盖设为 HDR10 PQ。",
-                                  "コンテナが SDR のため、この HDR モードは SDR にフォールバックします。ゲームが実際に PQ を"
-                                  "出力する場合のみ、コンテナ上書きを HDR10 PQ にしてください。"));
+                        i18n::Tr3("HDR output is not available for this swap chain; using SDR.",
+                                  "此交换链不支持 HDR 输出；当前使用 SDR。",
+                                  "このスワップチェーンでは HDR 出力を利用できないため、SDR を使用します。"));
         }
     }
 

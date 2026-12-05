@@ -34,6 +34,7 @@ layout(binding = 0, std140) uniform CBFilters
     float hdrLocalRadius;
     float autoHdrStrength;
     float autoHdrTarget;
+    float hdrBoost;
     float tempGainR;
     float lggLiftR; float lggLiftG; float lggLiftB; float gamutMap;
     float lggGammaR; float lggGammaG; float lggGammaB; float tintGainG;
@@ -46,6 +47,7 @@ layout(binding = 0, std140) uniform CBFilters
     float renoDrtMidGray; float renoDrtDechroma; float renoDrtFlare; float renoDrtHueCorrection;
     float renoDrtScaling; float renoDrtWhiteClip; float renoDrtToneMap; float renoDrtHueMethod;
     float renoPad0; float renoPad1; float renoPad2; float renoPad3;
+    float hdrPad0; float hdrPad1; float hdrPad2;
 } ubo;
 
 layout(binding = 1) uniform sampler2D tColor;

@@ -85,23 +85,26 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
         f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
+        if (hooks::QueryGameSwapChainColorSpace(sc, &cs)) {
             f.colorSpaceKnown = true;
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
-            // SetColorSpace1 may not have been observed (late injection, or the
-            // game never calls it). DXGI's default is G22 SDR, so never assume
-            // PQ here; an explicit HdrMode=1/2 overrides this in FillCB.
+            // No game-declared colour space: DXGI's default for a 10-bit swap
+            // chain is G22 SDR. Never infer PQ from the HDR desktop.
             f.isPq = false;
         }
+        // Advanced input override, for a PQ game whose declaration we missed.
+        if (g_settings.hdrContainer == 1)
+            f.isPq = true;
+        else if (g_settings.hdrContainer == 2)
+            f.isPq = false;
     } else if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         f.isScRgb = true;
     } else if (fmt == DXGI_FORMAT_R8G8B8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
         f.isSrgbUnorm = true;
     }
     f.allowMerged = true; // single-pass path writes the back buffer directly
-    hooks::SetHdrContainerState(f.colorSpaceKnown, shaders::IsPqOutput(g_settings, f), f.isTenBit, f.displayHdr);
     return f;
 }
 
@@ -189,6 +192,9 @@ private:
     uint64_t lutGen_ = 0;
     float peakNits_ = 1000.0f;
     unsigned long long lastPresentTime_ = 0;
+    bool outputPq_ = false;
+    bool outputColorSpaceInit_ = false;
+    int colorSpaceTick_ = 0;
 
     unsigned frame_ = 0;
     bool imguiInited_ = false;
@@ -203,6 +209,8 @@ private:
 void D3D11Renderer::OnPreResize(IDXGISwapChain*)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    outputColorSpaceInit_ = false;
+    colorSpaceTick_ = 0;
     ReleaseIf(bbRtv_);
     bbForRtv_ = nullptr;
     if (ctx_) {
@@ -435,9 +443,17 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
     d.CPUAccessFlags = 0;
     d.MipLevels = 1;
     d.ArraySize = 1;
-    if (FAILED(dev->CreateTexture2D(&d, nullptr, &srcTex_)) ||
-        FAILED(dev->CreateShaderResourceView(srcTex_, nullptr, &srcSrv_)))
+    HRESULT th = dev->CreateTexture2D(&d, nullptr, &srcTex_);
+    if (FAILED(th)) {
+        logg::Write("D3D11 EnsureTextures: srcTex failed hr=0x%X (%ux%u fmt=%d)", (unsigned)th, d.Width, d.Height,
+                    (int)d.Format);
         return false;
+    }
+    HRESULT sh = dev->CreateShaderResourceView(srcTex_, nullptr, &srcSrv_);
+    if (FAILED(sh)) {
+        logg::Write("D3D11 EnsureTextures: srcSrv failed hr=0x%X", (unsigned)sh);
+        return false;
+    }
     fullDesc_ = *bd;
 
     // Graded full-res render target. Typeless U16 gives typed FLOAT views and
@@ -542,7 +558,35 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     // Refresh before resolving the format flags so the HDR-container fallback
     // sees the display state on the first filtered frame.
     const auto& dinfo = display_info::Refresh(swapChain);
-    const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
+    auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
+    const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
+    const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
+                        (hdrMode == 1 || hdrMode == 2 ||
+                         ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+    if (!outputColorSpaceInit_ || wantPq != outputPq_) {
+        bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
+        if (!ok && wantPq) {
+            logg::Write("HDR output: PQ not supported by every active swap chain; using SDR");
+            hooks::SetAllSwapChainsColorSpace(false);
+            outputPq_ = false;
+        } else {
+            outputPq_ = wantPq;
+        }
+        outputColorSpaceInit_ = true;
+        logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
+                    fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
+    }
+    fmtFlags.outputPq = outputPq_;
+    if (++colorSpaceTick_ >= 60) {
+        colorSpaceTick_ = 0;
+        if (!hooks::SetAllSwapChainsColorSpace(outputPq_) && outputPq_) {
+            outputPq_ = false;
+            hooks::SetAllSwapChainsColorSpace(false);
+            fmtFlags.outputPq = false;
+        }
+    }
+    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
+                                fmtFlags.displayHdr);
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, effectivePeak, fmtFlags);
@@ -811,8 +855,11 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         if (bbForRtv_ != bb) {
             ReleaseIf(bbRtv_);
             bbForRtv_ = nullptr;
-            if (SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, &bbRtv_)))
+            HRESULT rh = dev->CreateRenderTargetView(bb, nullptr, &bbRtv_);
+            if (SUCCEEDED(rh))
                 bbForRtv_ = bb;
+            else
+                logg::Write("D3D11 CreateRenderTargetView failed hr=0x%X fmt=%d", (unsigned)rh, (int)bd.Format);
         }
 
         if (wantFilter && bd.SampleDesc.Count == 1 && EnsureStatic(dev) && EnsureTextures(dev, &bd) &&

@@ -58,6 +58,7 @@ cbuffer CBFilters : register(b10)
     float hdrLocalRadius;
     float autoHdrStrength;
     float autoHdrTarget;
+    float hdrBoost;
     float tempGainR;
     float lggLiftR; float lggLiftG; float lggLiftB; float gamutMap;
     float lggGammaR; float lggGammaG; float lggGammaB; float tintGainG;
@@ -70,6 +71,9 @@ cbuffer CBFilters : register(b10)
     float renoDrtMidGray; float renoDrtDechroma; float renoDrtFlare; float renoDrtHueCorrection;
     float renoDrtScaling; float renoDrtWhiteClip; float renoDrtToneMap; float renoDrtHueMethod;
     float renoPad0; float renoPad1; float renoPad2; float renoPad3;
+    // D3D11 constant buffers must be a multiple of 16 bytes. The struct is
+    // 352 bytes with these pads; the shader only reads the fields above.
+    float hdrPad0; float hdrPad1; float hdrPad2;
 };
 
 #define FLAG_SHARPEN   1
@@ -984,6 +988,19 @@ float3 GradeWork(float3 raw, float hud)
             c = ApplyHighlightShadow(c, highlights, shadows);
         c = ApplyHueShift(c, hueShift);
     }
+    // SDR -> HDR inverse tone map. Keep shadows/midtones close to the source,
+    // expand the upper range toward the display peak. This is what makes an SDR
+    // game look like HDR instead of a flat PQ container. The paper-white/peak/
+    // HDR-boost model is inspired by the MIT-licensed RenoFX HDR Toolkit;
+    // this curve is an original CameraFilters implementation.
+    const float hdrPeakRel = (flags & FLAG_HDR)
+                                 ? max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0)
+                                 : 1.0;
+    if (sdrInHdr && (flags & FLAG_HDR) && hdrBoost > 1.001) {
+        const float3 t = saturate(c);
+        c *= 1.0 + (hdrBoost - 1.0) * t * t;
+        c = min(c, hdrPeakRel);
+    }
     if (toneCurve > 7.5) {
         const float peakRel = (flags & FLAG_HDR)
                                   ? max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0)
@@ -1361,26 +1378,10 @@ const char* kPsComposite = s_psComposite.c_str();
 
 bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags)
 {
-    if (fmtFlags.isTenBit) {
-        if (s.hdrContainer == 1)
-            return true; // explicit HDR10 PQ container
-        if (s.hdrContainer == 2)
-            return false; // explicit SDR container
-    }
-    if (fmtFlags.isPq)
-        return true;
-    if (!fmtFlags.isTenBit)
-        return false;
-    // The container colour space, not the display, decides how the frame is
-    // decoded. An HDR desktop with a 10-bit swap chain is still an SDR (G22)
-    // container by default: 燕云/NTE prove that assuming PQ here crushes every
-    // shadow to black. A game that really renders PQ but never calls
-    // SetColorSpace1 must opt in with HdrContainer=1 (HDR10 PQ container).
-    // HdrMode 1/2 deliberately do not override this, so an SDR frame is never
-    // decoded as PQ; the UI reports the SDR fallback.
-    (void)fmtFlags.colorSpaceKnown;
-    (void)fmtFlags.displayHdr;
-    return false;
+    (void)s;
+    // The renderer resolves the desired output container once per frame. This
+    // is the encoding the shader writes, not the game's input colour space.
+    return fmtFlags.outputPq;
 }
 
 bool NeedsFilter(const Settings& s)
@@ -1450,29 +1451,31 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     if (s.bloomEnabled && s.bloomIntensity > 0.001f)
         cb.flags |= FLAG_BLOOM;
     const int hdrMode = (s.hdrMode >= 0 && s.hdrMode <= 3) ? s.hdrMode : 0;
-    const bool isPq = IsPqOutput(s, fmtFlags);
-    const bool isScRgb = fmtFlags.isScRgb;
-    if (hdrMode == 3) {
-        // SDR mode: treat the frame as sRGB SDR. On an HDR10/scRGB container,
-        // decode sRGB and re-encode into that container.
-        if (isPq)
-            cb.flags |= FLAG_HDR | FLAG_PQ | FLAG_SDR_IN_HDR;
-        else if (isScRgb)
-            cb.flags |= FLAG_HDR | FLAG_SCRGB | FLAG_SDR_IN_HDR;
-        else if (fmtFlags.isSrgbUnorm && s.srgbInput)
-            cb.flags |= FLAG_SRGB;
-    } else {
-        // Auto / HDR10 PQ / AutoHDR all use the native HDR format when
-        // available; AutoHDR additionally enables the local adaptive path.
-        if (isPq)
+    const bool inputPq = fmtFlags.isPq;
+    const bool inputScRgb = fmtFlags.isScRgb;
+    const bool outputPq = fmtFlags.outputPq;
+    const bool hdrOutput = outputPq || inputScRgb;
+    if (outputPq) {
+        if (inputPq) {
+            // Native HDR10 input. HdrMode 3 keeps the old "treat this frame as
+            // SDR" behaviour for a PQ container (SDR-in-HDR).
             cb.flags |= FLAG_HDR | FLAG_PQ;
-        else if (isScRgb)
-            cb.flags |= FLAG_HDR | FLAG_SCRGB;
-        else if (fmtFlags.isSrgbUnorm && s.srgbInput)
-            cb.flags |= FLAG_SRGB;
-        if (hdrMode == 2 && (isPq || isScRgb) && s.autoHdrStrength > 0.001f)
-            cb.flags |= FLAG_AUTOHDR;
+            if (hdrMode == 3)
+                cb.flags |= FLAG_SDR_IN_HDR;
+        } else if (!inputScRgb) {
+            // SDR game -> HDR10 PQ output. Decode sRGB, expand to display
+            // linear, tone map and encode PQ.
+            cb.flags |= FLAG_HDR | FLAG_PQ | FLAG_SDR_IN_HDR;
+        }
+    } else if (inputScRgb) {
+        cb.flags |= FLAG_HDR | FLAG_SCRGB;
+        if (hdrMode == 3)
+            cb.flags |= FLAG_SDR_IN_HDR;
+    } else if (fmtFlags.isSrgbUnorm && s.srgbInput) {
+        cb.flags |= FLAG_SRGB;
     }
+    if (hdrMode == 2 && hdrOutput && s.autoHdrStrength > 0.001f)
+        cb.flags |= FLAG_AUTOHDR;
     if (s.casEnabled && s.sharpenAmount > 0.001f)
         cb.flags |= FLAG_CAS;
     if (s.debandEnabled)
@@ -1565,6 +1568,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.hdrLocalRadius = s.hdrLocalRadius;
     cb.autoHdrStrength = s.autoHdrStrength;
     cb.autoHdrTarget = s.autoHdrTarget;
+    cb.hdrBoost = (hdrMode == 1 || hdrMode == 2) ? std::max(1.0f, std::min(4.0f, s.hdrBoost)) : 1.0f;
     cb.gamutMap = s.gamutMap;
     cb.lggLiftR = s.lggLift[0];
     cb.lggLiftG = s.lggLift[1];

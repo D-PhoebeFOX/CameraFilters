@@ -111,22 +111,26 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
         f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-        if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
+        if (hooks::QueryGameSwapChainColorSpace(sc, &cs)) {
             f.colorSpaceKnown = true;
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
-            // DXGI's default for an unknown 10-bit swap chain is G22 SDR.
-            // HdrMode=1/2 provides an explicit override in FillCB.
+            // No game-declared colour space: DXGI's default for a 10-bit swap
+            // chain is G22 SDR. Never infer PQ from the HDR desktop.
             f.isPq = false;
         }
+        // Advanced input override, for a PQ game whose declaration we missed.
+        if (g_settings.hdrContainer == 1)
+            f.isPq = true;
+        else if (g_settings.hdrContainer == 2)
+            f.isPq = false;
     } else if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         f.isScRgb = true;
     } else if (fmt == DXGI_FORMAT_R8G8B8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
         f.isSrgbUnorm = true;
     }
     f.allowMerged = true; // single-pass path is implemented on D3D12
-    hooks::SetHdrContainerState(f.colorSpaceKnown, shaders::IsPqOutput(g_settings, f), f.isTenBit, f.displayHdr);
     return f;
 }
 
@@ -278,6 +282,9 @@ private:
     float peakNits_ = 1000.0f;
     unsigned long long lastPresentTime_ = 0;
     UINT lastBbIndex_ = ~0u;
+    bool outputPq_ = false;
+    bool outputColorSpaceInit_ = false;
+    int colorSpaceTick_ = 0;
     unsigned frame_ = 0;
     bool imguiInited_ = false;
     bool ready_ = false;
@@ -803,7 +810,41 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     // Refresh before resolving the format flags: the HDR-container fallback
     // needs the display state on the very first filtered frame.
     const auto& dinfo = display_info::Refresh(swapChain);
-    const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
+    auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
+    // The input colour space comes from the game. The output container is our
+    // choice: HDR10 PQ for HDR10 PQ/AutoHDR, native SDR for Auto/SDR. Apply it
+    // to every active swap chain so OptiScaler's frame-generation output does
+    // not present PQ values through an SDR swap chain (the washed-out HDR bug).
+    const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
+    const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
+                        (hdrMode == 1 || hdrMode == 2 ||
+                         ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+    if (!outputColorSpaceInit_ || wantPq != outputPq_) {
+        bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
+        if (!ok && wantPq) {
+            logg::Write("HDR output: PQ not supported by every active swap chain; using SDR");
+            hooks::SetAllSwapChainsColorSpace(false);
+            outputPq_ = false;
+        } else {
+            outputPq_ = wantPq;
+        }
+        outputColorSpaceInit_ = true;
+        logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
+                    fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
+    }
+    fmtFlags.outputPq = outputPq_;
+    // Re-assert periodically: OptiScaler may create the FG swap chain a few
+    // frames after the primary, and the game may reset its colour space.
+    if (++colorSpaceTick_ >= 60) {
+        colorSpaceTick_ = 0;
+        if (!hooks::SetAllSwapChainsColorSpace(outputPq_) && outputPq_) {
+            outputPq_ = false;
+            hooks::SetAllSwapChainsColorSpace(false);
+            fmtFlags.outputPq = false;
+        }
+    }
+    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
+                                fmtFlags.displayHdr);
     auto captureHistogram = [&]() {
         if (!histVisible_ || (++histCounter_ % 60) != 0)
             return;
@@ -994,6 +1035,8 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 void D3D12Renderer::OnPreResize(IDXGISwapChain*)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    outputColorSpaceInit_ = false;
+    colorSpaceTick_ = 0;
     WaitGpuIdle();
     DestroyAll();
     failed_ = false;
@@ -1002,6 +1045,8 @@ void D3D12Renderer::OnPreResize(IDXGISwapChain*)
 void D3D12Renderer::OnResize(IDXGISwapChain*)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    outputColorSpaceInit_ = false;
+    colorSpaceTick_ = 0;
     failed_ = false;
 }
 

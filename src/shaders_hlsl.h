@@ -48,7 +48,7 @@ enum {
     FLAG_RENODRT = 67108864,    // RenoDRT already produced display-relative output
 };
 
-// Matches the HLSL cbuffer CBFilters layout exactly: 18 float4 rows = 288 bytes.
+// Matches the HLSL cbuffer CBFilters layout exactly (352 bytes).
 struct CB {
     int flags;
     float frame;
@@ -91,6 +91,7 @@ struct CB {
     float hdrLocalRadius;
     float autoHdrStrength;
     float autoHdrTarget;
+    float hdrBoost;
     // Precomputed white-balance gains (linear path): R/B from temperature,
     // G from tint. Saves 4 exp2 calls per pixel.
     float tempGainR;
@@ -108,9 +109,11 @@ struct CB {
     float renoDrtMidGray, renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection;
     float renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod;
     float renoPad0, renoPad1, renoPad2, renoPad3;
+    // D3D11 constant buffers must be a multiple of 16 bytes.
+    float hdrPad0, hdrPad1, hdrPad2;
 };
-// 21 float4 rows. The D3D12 ring buffer still aligns every slice to 256 bytes.
-static_assert(sizeof(CB) == 336, "CB layout must match the HLSL cbuffer");
+// The D3D12 ring buffer still aligns every slice to 256 bytes.
+static_assert(sizeof(CB) == 352, "CB layout must match the HLSL cbuffer");
 static_assert(sizeof(CB) <= 512, "D3D12 CB slice must hold the whole struct");
 
 // Perceptual smoothing applied on the CPU before values reach the shader.
@@ -165,13 +168,14 @@ struct CBFormatFlags {
     // the conservative SDR color-space fallback when SetColorSpace1 was missed.
     bool isTenBit = false;
     // True when QuerySwapChainColorSpace (DXGI) / the Vulkan format list gave
-    // us the real container colour space. A known G22 container must stay SDR
-    // even when HdrMode forces HDR: otherwise SDR frames are decoded as PQ.
+    // us the real container colour space. This describes the *game's input*,
+    // not the container we ask DXGI to present.
     bool colorSpaceKnown = false;
-    // Display HDR state, used only while the container colour space is unknown
-    // (late injection / a game that never calls SetColorSpace1). A 10-bit swap
-    // chain on an HDR display is normally an HDR10 PQ container.
+    // Display HDR state, used only for diagnostics / the UI readout.
     bool displayHdr = false;
+    // The output container we encode into. True = HDR10 PQ (the renderer has
+    // switched the swap chain with SetColorSpace1), false = SDR/G22.
+    bool outputPq = false;
     // Renderer supports the single-pass display path (final writes rt1, then a
     // cheap copy to the back buffer). Vulkan stays two-pass for now.
     bool allowMerged = false;

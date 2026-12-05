@@ -20,7 +20,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 - **全局用户预设**：命名预设保存在 `%LOCALAPPDATA%\CameraFilters`，可按游戏自动应用。
 - **RenoDRT 完整**：高光/阴影/对比/光晕、Hermite 峰值 rolloff、OkLab 去色/饱和度/色相修正。
 - **HDR 显示管理**：峰值、SDR 白、Windows HDR 状态与一键开关。
-- **HDR 容器覆盖**（`HdrContainer`）：游戏不调用 `SetColorSpace1` 时可强制 HDR10 PQ / SDR。
+- **SDR → HDR 输出**：HDR10 PQ / 自动 HDR 会把所有活动交换链（含 OptiScaler 帧生成）切到 HDR10 PQ，并把 SDR 游戏升级到 HDR；高级 `HdrContainer` 仅用于游戏未声明输入色彩空间时。
 - **FP16 中间目标**：调色/泛光 pass 使用 FP16（D3D11 typeless / D3D12 / Vulkan）。
 - **着色器导出 / 热重载**（D3D11/D3D12）、CPU 色调曲线预览，以及真正的三后端 HDR 亮度直方图。
 - **RenoDRT 分支**：Daniele / Neutwo 色调映射与 ICtCp 色相修正。
@@ -71,7 +71,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 景深 | 屏幕空间近似 |
 | 暗角 / 颗粒 | 强度、半径、颜色 / 动态噪点或 RenoDX 风格胶片颗粒 |
 | LUT | 3D `.cube`，三线性或四面体、强度、容器 / sRGB / 线性色彩空间 |
-| HDR | HDR 模式 Auto / HDR10 PQ / AutoHDR / SDR；PQ 解码→线性调色→软肩 tone map→编码；scRGB；可选 sRGB 输入 |
+| HDR | HDR 模式 Auto / HDR10 PQ / AutoHDR / SDR；SDR→HDR10 PQ 升级与 HDR 提升；PQ 解码→线性调色→tone map→编码；scRGB；FG 交换链色彩空间 |
 | 色域 | 保色相/保亮度的超色域压缩；SDR-in-HDR 做 BT.709 → BT.2020 |
 | UI / HUD | 纯屏幕空间、柔和过渡、无时域的遮罩，让文字、图标和边缘 HUD 不参与调色与空间效果 |
 | 预设 | 默认 / 暖阳 / 冷调 / 鲜艳 / 复古 / 黑白 / 自定义 + 全局命名用户预设 |
