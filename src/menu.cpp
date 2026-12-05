@@ -543,7 +543,7 @@ void DrawMenu()
     // Sharpen ----------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::SharpenSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
-        Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius");
+        Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 0.5f, 3.0f, "%.1f", "SharpenRadius");
         ImGui::TextDisabled("%s", i18n::Tr(Key::SharpenTooltip));
     }
 
@@ -1320,7 +1320,7 @@ void LoadSettingsFromIni()
     g_settings.levelBlack = GetFloat("LevelBlack", 0.0f);
     g_settings.levelWhite = GetFloat("LevelWhite", 1.0f);
     g_settings.levelMid = GetFloat("LevelMid", 1.0f);
-    g_settings.toneCurve = GetInt("ToneCurve", 0);
+    g_settings.toneCurve = GetInt("ToneCurve", 8);
     g_settings.curveStrength = GetFloat("CurveStrength", 1.0f);
     g_settings.highlights = GetFloat("Highlights", 0.0f);
     g_settings.shadows = GetFloat("Shadows", 0.0f);
@@ -1389,7 +1389,7 @@ void LoadSettingsFromIni()
     g_settings.saturation = clamp(g_settings.saturation, 0.0f, 2.0f);
     g_settings.gamma = clamp(g_settings.gamma, 0.5f, 2.0f);
     g_settings.sharpenAmount = clamp(g_settings.sharpenAmount, 0.0f, 5.0f);
-    g_settings.sharpenRadius = clamp(g_settings.sharpenRadius, 1.0f, 3.0f);
+    g_settings.sharpenRadius = clamp(g_settings.sharpenRadius, 0.5f, 3.0f);
     g_settings.vignetteStrength = clamp(g_settings.vignetteStrength, 0.0f, 1.0f);
     g_settings.vignetteRadius = clamp(g_settings.vignetteRadius, 0.2f, 1.5f);
     for (int i = 0; i < 3; ++i)

@@ -80,10 +80,13 @@ bool CompileShader(const char* src, const char* entry, const char* profile, ID3D
 shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fmt)
 {
     shaders::CBFormatFlags f;
+    const auto& dinfo = display_info::Get();
+    f.displayHdr = dinfo.valid && dinfo.hdrEnabled;
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
         f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
+            f.colorSpaceKnown = true;
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
@@ -98,6 +101,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
         f.isSrgbUnorm = true;
     }
     f.allowMerged = true; // single-pass path writes the back buffer directly
+    hooks::SetHdrContainerState(f.colorSpaceKnown, shaders::IsPqOutput(g_settings, f), f.isTenBit, f.displayHdr);
     return f;
 }
 
@@ -535,8 +539,10 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
 
     // --- constants -----------------------------------------------------------
     shaders::CB cb = {};
-    const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
+    // Refresh before resolving the format flags so the HDR-container fallback
+    // sees the display state on the first filtered frame.
     const auto& dinfo = display_info::Refresh(swapChain);
+    const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, effectivePeak, fmtFlags);
@@ -545,7 +551,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     static bool loggedPath = false;
     if (!loggedPath) {
         loggedPath = true;
-        logg::Write("D3D11 path: %s", merged ? "single-pass (merged)" : "two-pass");
+        logg::Write("D3D11 path: %s (pq=%d known=%d displayHdr=%d)", merged ? "single-pass (merged)" : "two-pass",
+                    shaders::IsPqOutput(g_settings, fmtFlags) ? 1 : 0, fmtFlags.colorSpaceKnown ? 1 : 0,
+                    fmtFlags.displayHdr ? 1 : 0);
     }
 
     // --- save state ----------------------------------------------------------
@@ -738,11 +746,12 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     const bool wantMenu = menu::IsOpen();
     const bool histVisible = g_settings.hdrHistogram && (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
-    // Only refresh the display readout when a menu/tab can actually show it.
-    if (uiVisible)
-        display_info::Refresh(swapChain);
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible);
+    // Refresh for HDR container detection even when only the filter is active
+    // with no menu open. The query itself is throttled to one every 2 s.
+    if (wantFilter || uiVisible)
+        display_info::Refresh(swapChain);
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
     if (!wantFilter && g_guardArmed) {

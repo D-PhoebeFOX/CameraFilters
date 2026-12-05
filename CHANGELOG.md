@@ -1,5 +1,33 @@
 # Changelog
 
+## Unreleased
+
+### HDR container fixes
+
+- The swap-chain colour space is now authoritative when it was actually
+  observed. A declared G22 10-bit container stays SDR even if **HDR10 PQ** or
+  **AutoHDR** is selected; previously those modes decoded the SDR frame as PQ,
+  which looked washed out or far too dark.
+- Unknown 10-bit containers (late injection, wrapped swap chains, games that
+  never call `SetColorSpace1`) still fall back to PQ when the display is in HDR.
+  `HdrContainer=2` remains the explicit SDR override.
+- The OptiScaler tab now shows the resolved pipeline and warns when an HDR mode
+  falls back to SDR, so a no-op mode is visible instead of looking like a bug.
+- Logs include `known` / `displayHdr` alongside the existing `pq` flag.
+
+### UI / defaults
+
+- Tone curve and HDR histogram previews open on a full-tab page with a larger
+  plot and a close button. OptiScaler's plugin API (v3) has no popup/window
+  primitive, so a floating modal is not available to plugins.
+- The default tone curve is **RenoDRT Full** (8).
+- Sharpening / CAS radius minimum is now **0.5** (default remains 1.0).
+
+### Tests
+
+- 41/41 offline checks pass. The `hdr-known-sdr` pixel test declares a G22
+  10-bit swap chain and verifies that HDR10 PQ does not override it.
+
 ## v3.0.2 — 2026-12-05
 
 Performance follow-up: the first preset switch no longer compiles the full

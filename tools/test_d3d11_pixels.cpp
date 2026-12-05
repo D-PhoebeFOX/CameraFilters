@@ -47,7 +47,7 @@ void WriteTestIni()
             "Contrast=1\nSaturation=0\nGamma=1\n"
             "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
             "BloomEnable=0\nDofEnable=0\n"
-            "HdrHistogram=1\nForceFilter=1\nLutPath=\n");
+            "ToneCurve=0\nHdrHistogram=1\nForceFilter=1\nLutPath=\n");
     fclose(f);
 }
 

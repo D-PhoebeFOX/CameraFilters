@@ -118,8 +118,9 @@ struct Settings {
     float lggGain[3] = { 1.0f, 1.0f, 1.0f };
     float levelBlack = 0.0f, levelWhite = 1.0f, levelMid = 1.0f;
     // 0 off, 1 ACES, 2 Reinhard, 3 filmic (original CameraFilters curves);
-    // 4 RenoDRT (Hermite rolloff), 5 DICE, 6 Frostbite, 7 Neutral.
-    int toneCurve = 0;
+    // 4 RenoDRT (Hermite rolloff), 5 DICE, 6 Frostbite, 7 Neutral,
+    // 8 RenoDRT Full. RenoDRT Full is the default look for advanced colour.
+    int toneCurve = 8;
     float curveStrength = 1.0f;
     // RenoDX-inspired grading extensions. Neutral defaults keep the original
     // look exactly when the user does not touch them.

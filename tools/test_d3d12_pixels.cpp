@@ -77,17 +77,20 @@ void WriteTestIni(const char* mode)
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-sdr") == 0 ||
-               strcmp(mode, "hdr-paper") == 0 || strcmp(mode, "hdr-unknown-sdr") == 0) {
+               strcmp(mode, "hdr-paper") == 0 || strcmp(mode, "hdr-known-sdr") == 0) {
         // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
         // one slider unit of exposure (0.5 stop after TuneExposure). autohdr
         // enables the local adaptive path; 100 nits is already above the 0.18
         // target, so the gain must stay 1.0 (no darkening). hdr-mode1 forces
         // native HDR; hdr-sdr treats the PQ value as sRGB SDR.
-        const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0)
-                                ? 2
-                                : (strcmp(mode, "hdr-sdr") == 0 ? 3
-                                                               : (strcmp(mode, "hdr-unknown-sdr") == 0 ? 0 : 1));
-        const int hdrContainer = strcmp(mode, "hdr-unknown-sdr") == 0 ? 0 : 1;
+        //
+        // hdr-known-sdr declares a G22 (SDR) swap-chain colour space and then
+        // selects HDR10 PQ with container=Auto. The known container must win:
+        // the PQ value is graded as SDR, so this also guards against decoding
+        // an SDR frame as PQ.
+        const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0) ? 2
+                            : (strcmp(mode, "hdr-sdr") == 0 ? 3 : 1);
+        const int hdrContainer = strcmp(mode, "hdr-known-sdr") == 0 ? 0 : 1;
         const int legacyAutoHdr = hdrMode == 2 ? 1 : 0;
         const int paperWhite = strcmp(mode, "hdr-paper") == 0 ? 400 : 203;
         fprintf(f,
@@ -100,7 +103,7 @@ void WriteTestIni(const char* mode)
                 "HdrPaperWhite=%d\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\nHdrLocalRadius=4\n"
                 "HdrMode=%d\nHdrContainer=%d\nAutoHdr=%d\nAutoHdrStrength=0.5\nAutoHdrTarget=0.18\n"
                 "ForceFilter=1\nLutPath=\n",
-                (strcmp(mode, "hdr-exp") == 0 || strcmp(mode, "hdr-unknown-sdr") == 0) ? 1 : 0,
+                (strcmp(mode, "hdr-exp") == 0 || strcmp(mode, "hdr-known-sdr") == 0) ? 1 : 0,
                 paperWhite, hdrMode, hdrContainer, legacyAutoHdr);
     } else if (strcmp(mode, "advanced") == 0) {
         // All new color paths enabled but neutral: a uniform image must pass
@@ -295,6 +298,17 @@ void WriteTestIni(const char* mode)
                 "BloomEnable=0\nDofEnable=0\nLutPath=\n");
     }
     fclose(f);
+    // ToneCurve now defaults to RenoDRT Full (8). Modes that do not exercise a
+    // tone curve must pin it off so their neutral baseline stays unchanged.
+    const bool setsToneCurve = strcmp(mode, "advanced") == 0 || strcmp(mode, "toner") == 0 ||
+                               strcmp(mode, "filmic") == 0 || strncmp(mode, "reno-", 5) == 0;
+    if (!setsToneCurve) {
+        FILE* extra = fopen("CameraFilters.ini", "a");
+        if (extra) {
+            fputs("ToneCurve=0\n", extra);
+            fclose(extra);
+        }
+    }
 }
 
 } // namespace
@@ -310,7 +324,7 @@ int main(int argc, char** argv)
     const bool hdrMode1 = strcmp(mode, "hdr-mode1") == 0;
     const bool hdrSdr = strcmp(mode, "hdr-sdr") == 0;
     const bool hdrPaper = strcmp(mode, "hdr-paper") == 0;
-    const bool hdrUnknownSdr = strcmp(mode, "hdr-unknown-sdr") == 0;
+    const bool hdrKnownSdr = strcmp(mode, "hdr-known-sdr") == 0;
     const bool gamut = strcmp(mode, "gamut") == 0;
     const bool histogram = strcmp(mode, "histogram") == 0;
     const bool histogramHdr = strcmp(mode, "histogram-hdr") == 0;
@@ -328,7 +342,7 @@ int main(int argc, char** argv)
     const bool renoIctcp = strcmp(mode, "reno-ictcp") == 0;
     const bool fp16Off = strcmp(mode, "fp16-off") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr ||
-                     hdrPaper || hdrUnknownSdr || gamut || histogramHdr;
+                     hdrPaper || hdrKnownSdr || gamut || histogramHdr;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
@@ -340,7 +354,7 @@ int main(int argc, char** argv)
     else if (hdrMode1) modeName = "hdr-mode1";
     else if (hdrSdr) modeName = "hdr-sdr";
     else if (hdrPaper) modeName = "hdr-paper";
-    else if (hdrUnknownSdr) modeName = "hdr-unknown-sdr";
+    else if (hdrKnownSdr) modeName = "hdr-known-sdr";
     else if (gamut) modeName = "gamut";
     else if (histogram) modeName = "histogram";
     else if (histogramHdr) modeName = "histogram-hdr";
@@ -415,6 +429,13 @@ int main(int argc, char** argv)
     IDXGISwapChain3* sc3 = nullptr;
     swapchain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3));
     const UINT bbIndex = sc3 ? sc3->GetCurrentBackBufferIndex() : 0;
+    // Declare the real container colour space for the known-SDR regression
+    // test. SetColorSpace1 is hooked by the ASI, so QuerySwapChainColorSpace
+    // then reports G22 instead of "unknown".
+    if (hdrKnownSdr && sc3) {
+        const HRESULT csHr = sc3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+        printf("SetColorSpace1(G22) -> 0x%X\n", static_cast<unsigned>(csHr));
+    }
     if (sc3)
         sc3->Release();
 
@@ -586,13 +607,13 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 21;
         }
-        const float expected = hdrUnknownSdr
+        const float expected = hdrKnownSdr
                                    ? 0.720f
                                    : (hdrExp ? 0.5380f
                                              : (hdrSdr ? 0.4307f : (hdrPaper ? 0.5425f : 0.5092f)));
         printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
                hdrSdr ? "SDR-in-HDR" : (hdrPaper ? "HDR paper-400"
-                                                 : (hdrUnknownSdr ? "10-bit unknown -> SDR" : "HDR PQ")),
+                                                 : (hdrKnownSdr ? "10-bit known SDR -> SDR" : "HDR PQ")),
                r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive
         // the PQ decode/encode round trip; hdr-exp checks the 0.5-stop mapping.

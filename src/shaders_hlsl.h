@@ -164,6 +164,14 @@ struct CBFormatFlags {
     // 10-bit swap chain format. Used only to let an explicit HdrMode override
     // the conservative SDR color-space fallback when SetColorSpace1 was missed.
     bool isTenBit = false;
+    // True when QuerySwapChainColorSpace (DXGI) / the Vulkan format list gave
+    // us the real container colour space. A known G22 container must stay SDR
+    // even when HdrMode forces HDR: otherwise SDR frames are decoded as PQ.
+    bool colorSpaceKnown = false;
+    // Display HDR state, used only while the container colour space is unknown
+    // (late injection / a game that never calls SetColorSpace1). A 10-bit swap
+    // chain on an HDR display is normally an HDR10 PQ container.
+    bool displayHdr = false;
     // Renderer supports the single-pass display path (final writes rt1, then a
     // cheap copy to the back buffer). Vulkan stays two-pass for now.
     bool allowMerged = false;

@@ -52,6 +52,8 @@ bool g_active = false;
 bool g_startupLogged = false;
 
 char g_status[512] = { 0 };
+// 0 = normal tab, 1 = full-tab tone curve / histogram preview page.
+int g_previewMode = 0;
 int g_presetSelection = 0;
 int g_userPresetSelection = -1;
 char g_userPresetName[64] = { 0 };
@@ -680,8 +682,8 @@ void DrawAdvancedColorSection()
     if (g_api->SameLine)
         g_api->SameLine();
     if (g_api->Button && g_api->Button(i18n::Tr3("Reset##ToneCurve", "重置##ToneCurve", "リセット##ToneCurve"))) {
-        g_settings.toneCurve = 0;
-        settings::SetInt("ToneCurve", 0);
+        g_settings.toneCurve = 8;
+        settings::SetInt("ToneCurve", 8);
     }
     if (g_api->SameLine)
         g_api->SameLine();
@@ -795,7 +797,7 @@ void DrawSharpenSection()
               Help("Sharpening strength. 0 = off; 1.0 is standard CAS; 5.0 is extreme.",
                    "锐化强度。0 = 关闭；1.0 是标准 CAS；5.0 非常强。",
                    "シャープ強度。0 = オフ、1.0 が標準 CAS、5.0 で非常に強くなります。"));
-    SliderRow(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 1.0f, 3.0f, "%.1f", "SharpenRadius", 1.0f,
+    SliderRow(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 0.5f, 3.0f, "%.1f", "SharpenRadius", 1.0f,
               Help("Sharpening sample radius. Larger = wider halos.",
                    "锐化采样半径。越大光晕越宽。",
                    "シャープのサンプル半径。大きいほどハローが広がります。"));
@@ -1067,31 +1069,33 @@ void DrawLutSection()
         TextDisabled(g_status);
 }
 
-void DrawAsciiCurve(int mode, float strength)
+void DrawAsciiCurveGrid(int mode, float strength, int cols, int rows)
 {
-    // A multi-row plot reads much better in OptiScaler's text-only tab than the
-    // old one-line sparkline. The OptiScaler tab is narrow and uses a
-    // proportional font, so keep the grid at 20x6: wider grids wrap and look
-    // like a vertical zigzag.
-    constexpr int kCols = 20;
-    constexpr int kRows = 6;
+    if (cols < 4)
+        cols = 4;
+    if (rows < 3)
+        rows = 3;
+    if (cols > 60)
+        cols = 60;
+    if (rows > 20)
+        rows = 20;
     float samples[64] = {};
     curve_preview::Build(samples, 64, mode, strength);
-    char grid[kRows][kCols + 1];
-    for (int r = 0; r < kRows; ++r) {
-        std::memset(grid[r], ' ', kCols);
-        grid[r][kCols] = '\0';
+    char grid[20][61];
+    for (int r = 0; r < rows; ++r) {
+        std::memset(grid[r], ' ', static_cast<size_t>(cols));
+        grid[r][cols] = '\0';
     }
     int prevRow = -1;
-    for (int x = 0; x < kCols; ++x) {
-        const int sample = (x * 63) / (kCols - 1);
+    for (int x = 0; x < cols; ++x) {
+        const int sample = (x * 63) / (cols - 1);
         float y = samples[sample];
         y = y < 0.0f ? 0.0f : (y > 1.0f ? 1.0f : y);
-        int row = (kRows - 1) - static_cast<int>(y * (kRows - 1) + 0.5f);
+        int row = (rows - 1) - static_cast<int>(y * (rows - 1) + 0.5f);
         if (row < 0)
             row = 0;
-        if (row >= kRows)
-            row = kRows - 1;
+        if (row >= rows)
+            row = rows - 1;
         if (prevRow >= 0) {
             const int lo = prevRow < row ? prevRow : row;
             const int hi = prevRow < row ? row : prevRow;
@@ -1102,42 +1106,115 @@ void DrawAsciiCurve(int mode, float strength)
         }
         prevRow = row;
     }
-    for (int r = 0; r < kRows; ++r)
+    for (int r = 0; r < rows; ++r)
         TextDisabled(grid[r]);
     TextDisabled(i18n::Tr3("input dark -> bright", "输入 暗 -> 亮", "入力 暗 -> 明"));
 }
 
-void DrawAsciiHistogram(const float* bins, int count)
+void DrawAsciiHistogramGrid(const float* bins, int count, int cols, int rows)
 {
-    constexpr int kCols = 20;
-    constexpr int kRows = 6;
     if (!bins || count <= 0)
         return;
+    if (cols < 4)
+        cols = 4;
+    if (rows < 3)
+        rows = 3;
+    if (cols > 60)
+        cols = 60;
+    if (rows > 20)
+        rows = 20;
     float maxv = 0.0f;
     for (int i = 0; i < count; ++i)
         maxv = bins[i] > maxv ? bins[i] : maxv;
     if (maxv <= 0.0f)
         return;
-    char grid[kRows][kCols + 1];
-    for (int r = 0; r < kRows; ++r) {
-        std::memset(grid[r], ' ', kCols);
-        grid[r][kCols] = '\0';
+    char grid[20][61];
+    for (int r = 0; r < rows; ++r) {
+        std::memset(grid[r], ' ', static_cast<size_t>(cols));
+        grid[r][cols] = '\0';
     }
-    for (int c = 0; c < kCols; ++c) {
-        const int a = (c * count) / kCols;
-        const int b = ((c + 1) * count) / kCols;
+    for (int c = 0; c < cols; ++c) {
+        const int a = (c * count) / cols;
+        const int b = ((c + 1) * count) / cols;
         float v = 0.0f;
         for (int i = a; i < b && i < count; ++i)
             v = bins[i] > v ? bins[i] : v;
         const float norm = v / maxv;
-        for (int r = 0; r < kRows; ++r) {
-            if (norm >= static_cast<float>(r + 1) / static_cast<float>(kRows))
-                grid[(kRows - 1) - r][c] = '#';
+        for (int r = 0; r < rows; ++r) {
+            if (norm >= static_cast<float>(r + 1) / static_cast<float>(rows))
+                grid[(rows - 1) - r][c] = '#';
         }
     }
-    for (int r = 0; r < kRows; ++r)
+    for (int r = 0; r < rows; ++r)
         TextDisabled(grid[r]);
     TextDisabled(i18n::Tr3("shadow -> highlight", "阴影 -> 高光", "シャドウ -> ハイライト"));
+}
+
+// One-line ASCII sparkline. Unlike the multi-row grid this stays readable even
+// when OptiScaler's menu font is proportional, because the shape is encoded in
+// the glyph ramp instead of the character position.
+void DrawSparkline(const float* values, int count)
+{
+    const char* ramp = " .:-=+*#%@";
+    char line[64 + 1];
+    if (!values || count <= 0)
+        return;
+    if (count > 64)
+        count = 64;
+    for (int i = 0; i < count; ++i) {
+        float v = values[i];
+        v = v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
+        line[i] = ramp[static_cast<int>(v * 9.0f + 0.5f)];
+    }
+    line[count] = '\0';
+    TextDisabled(line);
+}
+
+// Full-tab preview page. OptiScaler's plugin API (v3) has no popup/window
+// primitive, so this replaces the tab body instead of opening a floating
+// modal: it gives the plots the whole panel width and a clear close button.
+void DrawPreviewPage()
+{
+    Section(i18n::Tr3("Preview", "预览", "プレビュー"));
+    if (g_api->Button && g_api->Button(i18n::Tr3("Close preview", "关闭预览", "プレビューを閉じる"))) {
+        g_previewMode = 0;
+        return;
+    }
+
+    TextDisabled(i18n::Tr3("Tone curve / mapper", "色调曲线 / 映射", "トーンカーブ / マッパー"));
+    {
+        float samples[64] = {};
+        curve_preview::Build(samples, 64, g_settings.toneCurve, g_settings.curveStrength);
+        DrawSparkline(samples, 64);
+    }
+    DrawAsciiCurveGrid(g_settings.toneCurve, g_settings.curveStrength, 46, 14);
+
+    if (g_api->Separator)
+        g_api->Separator();
+
+    bool hdrHist = g_settings.hdrHistogram;
+    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图",
+                                                     "HDR 輝度ヒストグラム"),
+                                           &hdrHist)) {
+        g_settings.hdrHistogram = hdrHist;
+        settings::SetBool("HdrHistogram", g_settings.hdrHistogram);
+    }
+    if (g_settings.hdrHistogram) {
+        static float bins[cfx::histogram::kBins];
+        if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
+            char spark[64 + 1] = {};
+            cfx::histogram::BuildAscii(spark, 64, bins, cfx::histogram::kBins);
+            TextDisabled(spark);
+            DrawAsciiHistogramGrid(bins, cfx::histogram::kBins, 46, 10);
+        } else {
+            TextDisabled(i18n::Tr3("Waiting for the next histogram sample...", "等待下一次直方图采样...",
+                                   "次のヒストグラムサンプルを待っています..."));
+        }
+    } else {
+        TextDisabled(i18n::Tr3("Enable the histogram to read back a 64x64 sample about once per second.",
+                               "启用后会每秒左右回读最终画面的 64x64 采样。",
+                               "有効にすると約1秒ごとに最終フレームの 64x64 サンプルを読み戻します。"));
+    }
 }
 
 void DrawHdrSection()
@@ -1251,24 +1328,54 @@ void DrawHdrSection()
                              "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
     TextDisabled(modeNote);
 
-    {
-        TextDisabled(i18n::Tr3("Tone curve preview", "色调曲线预览", "トーンカーブプレビュー"));
-        DrawAsciiCurve(g_settings.toneCurve, g_settings.curveStrength);
+    // Show the resolved pipeline so a mode that silently falls back (SDR
+    // container + explicit HDR mode) is not mistaken for "nothing happens".
+    const auto hc = hooks::HdrContainer();
+    if (hc.valid) {
+        char pbuf[192];
+        snprintf(pbuf, sizeof(pbuf), "%s: %s | %s: %s",
+                 i18n::Tr3("Pipeline", "管线", "パイプライン"),
+                 hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
+                       : (hc.tenBit ? i18n::Tr3("SDR (10-bit container)", "SDR（10 位容器）",
+                                                "SDR（10bit コンテナ）")
+                                    : i18n::Tr3("SDR (8-bit)", "SDR（8 位）", "SDR（8bit）")),
+                 i18n::Tr3("container", "容器", "コンテナ"),
+                 hc.known ? i18n::Tr3("declared", "已声明", "宣言済み")
+                          : i18n::Tr3("not declared", "未声明", "未宣言"));
+        TextDisabled(pbuf);
+        if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq) {
+            TextColored(1.0f, 0.70f, 0.20f, 1.0f,
+                        i18n::Tr3("The container is SDR, so this HDR mode falls back to SDR. Set Container "
+                                  "override to HDR10 PQ only if the game really outputs PQ.",
+                                  "容器是 SDR，因此该 HDR 模式会回退到 SDR。只有当游戏确实输出 PQ 时，才把容器覆盖设为 HDR10 PQ。",
+                                  "コンテナが SDR のため、この HDR モードは SDR にフォールバックします。ゲームが実際に PQ を"
+                                  "出力する場合のみ、コンテナ上書きを HDR10 PQ にしてください。"));
+        }
     }
 
-    CheckboxRow(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图", "HDR 輝度ヒストグラム"),
-                &g_settings.hdrHistogram, "HdrHistogram", false,
-                i18n::Tr3("Reads back a 64x64 sample of the final frame about once per second while this tab is open (-10..+6 stops around paper white).",
-                          "每秒左右回读最终画面的 64x64 采样（纸白附近 -10..+6 档）。",
-                          "最終フレームの 64x64 サンプルを約1秒ごとに読み戻します（ペーパーホワイト基準 -10..+6 段）。"));
+    // The OptiScaler plugin API has no popup/window primitive, and its panel is
+    // too narrow for a readable plot. Open a full-tab preview page instead.
+    if (g_api->Button) {
+        const char* label = i18n::Tr3("Open preview (tone curve + histogram)##OpenPreview",
+                                      "打开预览（色调曲线 + 直方图）##OpenPreview",
+                                      "プレビューを開く（トーンカーブ + ヒストグラム）##OpenPreview");
+        if (g_api->Button(label))
+            g_previewMode = 1;
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Shows the curve and HDR histogram on a full-tab page (the plugin panel cannot open "
+                         "floating windows).",
+                         "在整页预览中显示曲线和 HDR 直方图（插件面板无法打开浮动窗口）。",
+                         "タブ全体のページでカーブと HDR ヒストグラムを表示します（プラグインパネルは"
+                         "フローティングウィンドウを開けません）。"));
+
     if (g_settings.hdrHistogram) {
         static float bins[cfx::histogram::kBins];
         if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
-            TextDisabled(i18n::Tr3("Histogram", "直方图", "ヒストグラム"));
-            DrawAsciiHistogram(bins, cfx::histogram::kBins);
-        } else {
-            TextDisabled(i18n::Tr3("Histogram: waiting for a filtered frame.",
-                                   "直方图：等待滤镜帧。", "ヒストグラム：フィルター済みフレーム待ち。"));
+            TextDisabled(i18n::Tr3("Histogram ready - open the preview to inspect it.",
+                                   "直方图已就绪 - 打开预览查看。",
+                                   "ヒストグラム準備完了 - プレビューで確認できます。"));
         }
     }
 
@@ -1512,6 +1619,11 @@ void DrawTab(void*)
     TickLookTransition();
 
     try {
+        if (g_previewMode != 0) {
+            DrawPreviewPage();
+            return;
+        }
+
         Section(i18n::Tr(Key::Title));
 
         CheckboxRow(i18n::Tr(Key::EnableFilters), &g_settings.enabled, "Enable", true,

@@ -106,10 +106,13 @@ ID3D12Resource* CreateRenderTarget(ID3D12Device* dev, UINT w, UINT h, DXGI_FORMA
 shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fmt)
 {
     shaders::CBFormatFlags f;
+    const auto& dinfo = display_info::Get();
+    f.displayHdr = dinfo.valid && dinfo.hdrEnabled;
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
         f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
+            f.colorSpaceKnown = true;
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
@@ -123,6 +126,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
         f.isSrgbUnorm = true;
     }
     f.allowMerged = true; // single-pass path is implemented on D3D12
+    hooks::SetHdrContainerState(f.colorSpaceKnown, shaders::IsPqOutput(g_settings, f), f.isTenBit, f.displayHdr);
     return f;
 }
 
@@ -796,6 +800,9 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     const UINT hh = h > 1 ? h / 2 : 1;
 
     shaders::CB cbFull = {};
+    // Refresh before resolving the format flags: the HDR-container fallback
+    // needs the display state on the very first filtered frame.
+    const auto& dinfo = display_info::Refresh(swapChain);
     const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
     auto captureHistogram = [&]() {
         if (!histVisible_ || (++histCounter_ % 60) != 0)
@@ -829,11 +836,11 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     static bool loggedFlags = false;
     if (!loggedFlags) {
         loggedFlags = true;
-        logg::Write("D3D12 HDR: pq=%d scrgb=%d srgbUnorm=%d peak=%.0f nits",
-                    shaders::IsPqOutput(g_settings, fmtFlags) ? 1 : 0, fmtFlags.isScRgb ? 1 : 0,
-                    fmtFlags.isSrgbUnorm ? 1 : 0, peakNits_);
+        logg::Write("D3D12 HDR: pq=%d known=%d displayHdr=%d scrgb=%d srgbUnorm=%d peak=%.0f nits",
+                    shaders::IsPqOutput(g_settings, fmtFlags) ? 1 : 0, fmtFlags.colorSpaceKnown ? 1 : 0,
+                    fmtFlags.displayHdr ? 1 : 0, fmtFlags.isScRgb ? 1 : 0, fmtFlags.isSrgbUnorm ? 1 : 0,
+                    peakNits_);
     }
-    const auto& dinfo = display_info::Refresh(swapChain);
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, effectivePeak, fmtFlags);
@@ -1007,10 +1014,12 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     const bool wantMenu = menu::IsOpen();
     histVisible_ = g_settings.hdrHistogram && (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
-    if (uiVisible)
-        display_info::Refresh(swapChain);
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible_);
+    // Refresh for HDR container detection even when only the filter is active
+    // with no menu open. The query itself is throttled to one every 2 s.
+    if (wantFilter || uiVisible)
+        display_info::Refresh(swapChain);
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
     if (!wantFilter && g_guardArmed) {

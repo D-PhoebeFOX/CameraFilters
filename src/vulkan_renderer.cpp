@@ -1188,6 +1188,9 @@ void VkRenderer::MaybeRefreshLut(VkQueue queue)
 bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
 {
     shaders::CBFormatFlags fmtFlags;
+    // Vulkan always reports a colour space for the swap chain, so it is never
+    // an unknown container.
+    fmtFlags.colorSpaceKnown = true;
     const bool is10Bit = (scFormat_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
                           scFormat_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32);
     if (is10Bit) {
@@ -1201,11 +1204,13 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     // The final shader can tone map/encode in one pass; the composite pass
     // then only copies rt1 to the swapchain (see composite.frag).
     fmtFlags.allowMerged = true;
+    const auto& dinfo = display_info::Get();
+    fmtFlags.displayHdr = dinfo.valid && dinfo.hdrEnabled;
     histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
+    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, histPq_, is10Bit, fmtFlags.displayHdr);
     histScRgb_ = fmtFlags.isScRgb;
     histSrgb_ = fmtFlags.isSrgbUnorm;
 
-    const auto& dinfo = display_info::Get();
     const float autoPeak = (dinfo.valid && dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : 1000.0f;
     const float peak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::CB cbFull = {};

@@ -751,7 +751,7 @@ float3 ApplyDeband(float2 uv, float3 c)
 
 float3 ApplySharpen(float2 uv, float3 c)
 {
-    float2 o = texelSize * max(sharpenRadius, 1.0);
+    float2 o = texelSize * max(sharpenRadius, 0.5);
     float3 blur = (tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb +
                    tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb +
                    tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb +
@@ -764,7 +764,7 @@ float3 ApplySharpen(float2 uv, float3 c)
 // (MIT); no FidelityFX source code is included.
 float3 ApplyCAS(float2 uv, float3 c)
 {
-    float2 o = texelSize * max(sharpenRadius, 1.0);
+    float2 o = texelSize * max(sharpenRadius, 0.5);
     float3 n = tColor.SampleLevel(sLinear, uv + float2(0.0, -1.0) * o, 0.0).rgb;
     float3 s = tColor.SampleLevel(sLinear, uv + float2(0.0, 1.0) * o, 0.0).rgb;
     float3 w = tColor.SampleLevel(sLinear, uv + float2(-1.0, 0.0) * o, 0.0).rgb;
@@ -1357,9 +1357,20 @@ bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags)
         return true;
     if (!fmtFlags.isTenBit)
         return false;
-    // An explicit HDR10 (1) or AutoHDR (2) selection overrides the
-    // conservative SDR fallback used when SetColorSpace1 was not observed.
-    return s.hdrMode == 1 || s.hdrMode == 2;
+    // The container colour space is authoritative. A known G22 10-bit swap
+    // chain is SDR: decoding it as PQ (the old explicit-HdrMode behaviour)
+    // makes HDR10 PQ / AutoHDR look washed out or far too dark. Users whose
+    // game really renders PQ but never calls SetColorSpace1 can force it with
+    // HdrContainer=1.
+    if (fmtFlags.colorSpaceKnown)
+        return false;
+    // Unknown container (late injection, wrapped swap chain, or a game that
+    // never declares its colour space): an explicit HDR10/AutoHDR selection or
+    // an HDR display with a 10-bit swap chain implies PQ. HdrContainer=2 still
+    // forces SDR for misdetected 10-bit SDR games.
+    if (s.hdrMode == 1 || s.hdrMode == 2 || fmtFlags.displayHdr)
+        return true;
+    return false;
 }
 
 bool NeedsFilter(const Settings& s)

@@ -1869,6 +1869,37 @@ bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* 
     return true;
 }
 
+namespace {
+// Bit 0 valid, 1 known, 2 pq, 3 tenBit, 4 displayHdr.
+std::atomic<uint32_t> g_hdrContainerBits{ 0 };
+} // namespace
+
+void SetHdrContainerState(bool known, bool pq, bool tenBit, bool displayHdr)
+{
+    uint32_t bits = 1u; // valid
+    if (known)
+        bits |= 1u << 1;
+    if (pq)
+        bits |= 1u << 2;
+    if (tenBit)
+        bits |= 1u << 3;
+    if (displayHdr)
+        bits |= 1u << 4;
+    g_hdrContainerBits.store(bits, std::memory_order_relaxed);
+}
+
+HdrContainerState HdrContainer()
+{
+    const uint32_t bits = g_hdrContainerBits.load(std::memory_order_relaxed);
+    HdrContainerState s;
+    s.valid = (bits & 1u) != 0;
+    s.known = (bits & (1u << 1)) != 0;
+    s.pq = (bits & (1u << 2)) != 0;
+    s.tenBit = (bits & (1u << 3)) != 0;
+    s.displayHdr = (bits & (1u << 4)) != 0;
+    return s;
+}
+
 float QueryDisplayPeakNits(IDXGISwapChain* sc)
 {
     const float cached = g_cachedPeakNits.load();

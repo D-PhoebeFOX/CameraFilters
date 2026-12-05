@@ -684,7 +684,7 @@ vec3 ApplyDeband(vec2 uv, vec3 c)
 
 vec3 ApplySharpen(vec2 uv, vec3 c)
 {
-    vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 1.0);
+    vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 0.5);
     vec3 blur = (textureLod(tColor, uv + vec2(o.x, 0.0), 0.0).rgb +
                  textureLod(tColor, uv - vec2(o.x, 0.0), 0.0).rgb +
                  textureLod(tColor, uv + vec2(0.0, o.y), 0.0).rgb +
@@ -696,7 +696,7 @@ vec3 ApplySharpen(vec2 uv, vec3 c)
 // (MIT); no FidelityFX source code is included.
 vec3 ApplyCAS(vec2 uv, vec3 c)
 {
-    vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 1.0);
+    vec2 o = ubo.texelSize * max(ubo.sharpenRadius, 0.5);
     vec3 n = textureLod(tColor, uv + vec2(0.0, -1.0) * o, 0.0).rgb;
     vec3 s = textureLod(tColor, uv + vec2(0.0, 1.0) * o, 0.0).rgb;
     vec3 w = textureLod(tColor, uv + vec2(-1.0, 0.0) * o, 0.0).rgb;

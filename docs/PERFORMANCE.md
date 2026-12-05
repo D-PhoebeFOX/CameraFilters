@@ -12,7 +12,7 @@ capture on your hardware.
 
 | Case | Full-res passes | Half-res passes | Full-res copies |
 | --- | ---: | ---: | ---: |
-| Every effect neutral (default) | **0 (bypass)** | 0 | 0 |
+| Every effect neutral and Tone curve = Off | **0 (bypass)** | 0 | 0 |
 | Grade / sharpen / DoF / LUT (no bloom, AutoHDR, local tone) | **1 (merged)** | 0 | 1 on D3D12/Vulkan (rt1 → back buffer), 0 on D3D11 |
 | Bloom / AutoHDR / HDR local tone | 2 (final + composite) | 0–3 | 1 on D3D11, 0 on D3D12/Vulkan |
 | HDR10 / scRGB | 1 or 2 | 0–3 | same |
@@ -144,7 +144,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `i18n_traditional` | Simplified -> Traditional conversion and language selection | PASS |
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
 | `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
-| `pixels_hdr-unknown-sdr` | Unknown 10-bit color space falls back to SDR (no PQ decode) | PASS |
+| `pixels_hdr-known-sdr` | Declared G22 10-bit container stays SDR even when HdrMode forces HDR | PASS |
 | `pixels_dof` | DoF tap loop + single-grade path | PASS |
 | `pixels_bloom` | Brightpass/blur/composite chain | PASS |
 | `pixels_hud` | HUD mask protects a thin line, graders the background | PASS |

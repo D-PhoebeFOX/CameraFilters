@@ -48,6 +48,20 @@ float CachedDisplayPeakNits();
 // `swapChain`, writing the recorded color space to `outColorSpace`.
 bool QuerySwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE* outColorSpace);
 
+// Last resolved HDR/container state, published by the active backend for the
+// menu readout. `pq` is the pipeline decision (after the container override and
+// the display fallback), `known` is true when the container colour space was
+// actually observed.
+struct HdrContainerState {
+    bool valid = false;
+    bool known = false;
+    bool pq = false;
+    bool tenBit = false;
+    bool displayHdr = false;
+};
+void SetHdrContainerState(bool known, bool pq, bool tenBit, bool displayHdr);
+HdrContainerState HdrContainer();
+
 // D3D12 context. The device is captured from the factory's CreateSwapChain
 // pDevice parameter; the command queue via the CreateCommandQueue code hook
 // (installed with a WARP probe device at the first factory hit - never inside
