@@ -19,6 +19,8 @@
   proves `LoadLibrary(CameraFilters.asi)` succeeds in a process that has not
   loaded `d3d12.dll`. `build_mingw.bat` also rejects an import table that still
   contains d3d12/dxgi/d3dcompiler.
+- Reproduced with a deliberately failing local `d3d12.dll` proxy: the old ASI
+  failed with `0x45A`, the new ASI loaded normally in the same folder.
 - If both a game-folder copy and an `OptiScaler\plugins` copy are present, keep
   only one; `OptiPluginInit` rejects the duplicate by design.
 
