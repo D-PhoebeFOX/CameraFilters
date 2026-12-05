@@ -378,7 +378,8 @@ float RenoDrtToneMapCurve(float x, float method, float peakRel, float midGray, f
     if (method > 0.5) {
         const float v = RenoDrtDaniele(x, peakRel, midGray, flare);
         const float vp = RenoDrtDaniele(peakRel, peakRel, midGray, flare);
-        return clamp(v / max(vp, 1e-4), 0.0, 1.0);
+        const float t = clamp(v / max(vp, 1e-4), 0.0, 1.0);
+        return peakRel > 2.0 ? t * peakRel : t;
     }
     // SDR keeps the 1.5x-headroom mapping into paper white. A large HDR peak
     // (peak / paper white > 2) pushes the normalised target below the knee and

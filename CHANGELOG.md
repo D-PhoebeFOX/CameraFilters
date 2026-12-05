@@ -28,9 +28,11 @@
   image black (NTE title screen, night scenes).
 - **Fix**: for `white > 2.0`, put the Hermite target at the display peak and the
   shoulder at 1.5x that peak. Shadows and midtones stay identity; only highlights
-  roll off. The SDR mapping is unchanged (`white <= 2.0`).
-- Added `pixels_hdr-reno` and `pixels_autohdr-reno`: a 20-nit HDR input must
-  come back near 0.357 (HDR) / 0.379 (AutoHDR), not 0.
+  roll off. The SDR mapping is unchanged (`white <= 2.0`). The Daniele branch
+  gets the same HDR peak scaling; Neutwo already preserved headroom.
+- Added `pixels_hdr-reno`, `pixels_hdr-reno-daniele`, `pixels_hdr-reno-neutwo`
+  and `pixels_autohdr-reno`: a 20-nit HDR input must come back near 0.357
+  (HDR) / 0.379 (AutoHDR), not 0.
 
 ### Early-injection / non-D3D12 fix
 
@@ -79,11 +81,12 @@
 
 ### Tests
 
-- 47/47 offline checks pass. The `hdr-known-sdr`, `hdr-unknown-auto` and
-  `hdr-unknown-autohdr` pixel tests pin the SDR container default, while
-  `hdr-reno` / `autohdr-reno` guard the HDR RenoDRT shadow crush. The
-  `dynimports` and `early_load` tests verify early injection without graphics
-  DLL imports.
+- 51/51 offline checks pass. The `hdr-known-sdr`, `hdr-unknown-auto`,
+  `hdr-unknown-mode1` and `hdr-unknown-autohdr` pixel tests pin the SDR
+  container default, while `hdr-reno`, `hdr-reno-daniele`, `hdr-reno-neutwo`,
+  `hdr-sdr-reno` and `autohdr-reno` guard every RenoDRT HDR/SDR-in-HDR
+  tone-map branch against shadow crush. The `dynimports` and `early_load`
+  tests verify early injection without graphics DLL imports.
 
 ## v3.0.2 — 2026-12-05
 

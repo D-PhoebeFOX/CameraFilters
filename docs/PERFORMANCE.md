@@ -133,7 +133,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local, 2026-12-05)
 
-`tools\run_tests.bat` builds the hosts and runs all forty-seven checks:
+`tools\run_tests.bat` builds the hosts and runs all fifty-one checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -151,8 +151,12 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
 | `pixels_hdr-known-sdr` | Declared G22 10-bit container stays SDR even when HdrMode forces HDR | PASS |
 | `pixels_hdr-unknown-auto` | Unknown 10-bit container on an HDR display stays SDR (NTE/NTE-like) | PASS |
+| `pixels_hdr-unknown-mode1` | HDR10 PQ mode on an unknown 10-bit container falls back to SDR | PASS |
 | `pixels_hdr-unknown-autohdr` | AutoHDR on an unknown 10-bit container falls back to SDR | PASS |
-| `pixels_hdr-reno` | 20-nit HDR input survives HDR + RenoDRT without black-crush | PASS |
+| `pixels_hdr-reno` | 20-nit HDR input survives HDR + RenoDRT Hermite without black-crush | PASS |
+| `pixels_hdr-reno-daniele` | 20-nit HDR input survives the RenoDRT Daniele branch | PASS |
+| `pixels_hdr-reno-neutwo` | 20-nit HDR input survives the RenoDRT Neutwo branch | PASS |
+| `pixels_hdr-sdr-reno` | SDR-in-HDR + RenoDRT keeps the 100-nit round trip | PASS |
 | `pixels_autohdr-reno` | AutoHDR + RenoDRT lifts the 20-nit input instead of crushing it | PASS |
 | `pixels_dof` | DoF tap loop + single-grade path | PASS |
 | `pixels_bloom` | Brightpass/blur/composite chain | PASS |

@@ -426,7 +426,11 @@ float RenoDrtToneMapCurve(float x, float method, float peakRel, float midGray, f
     if (method > 0.5) {
         const float v = RenoDrtDaniele(x, peakRel, midGray, flare);
         const float vp = RenoDrtDaniele(peakRel, peakRel, midGray, flare);
-        return saturate(v / max(vp, 1e-4));
+        const float t = saturate(v / max(vp, 1e-4));
+        // Daniele normalises its output peak to 1 (paper white). In HDR that
+        // would pull the whole paper-white-relative range down by peakRel and
+        // darken the scene; scale it back so the peak stays at the display peak.
+        return peakRel > 2.0 ? t * peakRel : t;
     }
     // Hermite rolloff. The SDR curve maps a 1.5x-headroom scene into paper
     // white (target 1.0). With a large HDR peak (peak / paper white > 2) the
