@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+### Early-injection / non-D3D12 fix
+
+- **Root cause**: `CameraFilters.asi` statically imported `d3d12.dll`,
+  `dxgi.dll` and `d3dcompiler_47.dll`. OptiScaler loads ASI plugins from its
+  own `DllMain`, before the game's local graphics proxy is ready; the dependency
+  then failed in `DllMain` and `LoadLibrary` returned
+  `ERROR_DLL_INIT_FAILED` (`0x45A`), so the plugin never ran. This is why only
+  late/D3D12 injection appeared to work.
+- **Fix**: `src/dynimports.cpp` resolves `D3D12SerializeRootSignature`,
+  `CreateDXGIFactory1` and `D3DCompile` on first use. MinGW builds use
+  `-Wl,--wrap=...`; MSVC builds use `/DELAYLOAD`. The ASI now imports only
+  system DLLs at load time.
+- Added `tools/test_dynimports.cpp` and `tools/test_early_load.cpp` (42nd/43rd
+  offline checks): one calls the wrappers without linking the DLLs, the other
+  proves `LoadLibrary(CameraFilters.asi)` succeeds in a process that has not
+  loaded `d3d12.dll`. `build_mingw.bat` also rejects an import table that still
+  contains d3d12/dxgi/d3dcompiler.
+- If both a game-folder copy and an `OptiScaler\plugins` copy are present, keep
+  only one; `OptiPluginInit` rejects the duplicate by design.
+
 ### HDR container fixes
 
 - The swap-chain colour space is now authoritative when it was actually
@@ -27,8 +47,10 @@
 
 ### Tests
 
-- 41/41 offline checks pass. The `hdr-known-sdr` pixel test declares a G22
-  10-bit swap chain and verifies that HDR10 PQ does not override it.
+- 43/43 offline checks pass. The `hdr-known-sdr` pixel test declares a G22
+  10-bit swap chain and verifies that HDR10 PQ does not override it. The new
+  `dynimports` and `early_load` tests verify early injection without graphics
+  DLL imports.
 
 ## v3.0.2 — 2026-12-05
 

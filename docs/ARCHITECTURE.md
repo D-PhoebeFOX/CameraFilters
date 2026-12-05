@@ -149,6 +149,13 @@ game Present / QueuePresent
   `src/shader_cache.cpp` uses the embedded blob, then
   `%LOCALAPPDATA%\CameraFilters\shadercache`, and only calls `D3DCompile` for a
   real HLSL override. This removes the ~1.36 s first-preset compile hitch.
+- **Injection safety**: the ASI has no load-time dependency on `d3d12.dll`,
+  `dxgi.dll` or `d3dcompiler_47.dll`. `src/dynimports.cpp` resolves
+  `D3D12SerializeRootSignature`, `CreateDXGIFactory1` and `D3DCompile` on first
+  use (`-Wl,--wrap=...` under MinGW, `/DELAYLOAD` under MSVC). Early injection
+  from OptiScaler's `DllMain` therefore cannot fail with
+  `ERROR_DLL_INIT_FAILED` (0x45A) when the game's local graphics proxy is not
+  ready yet. `tools/test_dynimports.cpp` covers this without linking those DLLs.
 - **Upscaler status**: module probes for DLSS / Streamline / FSR / XeSS and the
   secondary-FG-swap-chain state are exposed in the Other section.
 - **Tone-curve preview**: `src/curve_preview.h` mirrors the creative curve modes

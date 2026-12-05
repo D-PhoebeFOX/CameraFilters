@@ -18,7 +18,7 @@ cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE 
    /DIMGUI_IMPL_VULKAN_NO_PROTOTYPES ^
    /Iinclude /I3rdparty /I3rdparty\imgui /I3rdparty\directx /I3rdparty\minhook\include ^
    src\main.cpp src\hooks.cpp src\shaders_hlsl.cpp src\d3d11_renderer.cpp src\d3d12_renderer.cpp ^
-   src\vulkan_renderer.cpp src\render.cpp src\lut.cpp src\menu.cpp src\opti_menu.cpp src\preset_store.cpp src\display_info.cpp src\shader_tools.cpp src\shader_cache.cpp src\histogram.cpp src\luminance_readback.cpp ^
+   src\vulkan_renderer.cpp src\render.cpp src\lut.cpp src\menu.cpp src\opti_menu.cpp src\preset_store.cpp src\display_info.cpp src\shader_tools.cpp src\shader_cache.cpp src\histogram.cpp src\luminance_readback.cpp src\dynimports.cpp ^
    src\i18n.cpp src\settings.cpp src\logg.cpp ^
    3rdparty\minhook\src\buffer.c 3rdparty\minhook\src\hook.c 3rdparty\minhook\src\trampoline.c ^
    3rdparty\minhook\src\hde\hde32.c 3rdparty\minhook\src\hde\hde64.c ^
@@ -27,7 +27,8 @@ cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE 
    3rdparty\imgui\backends\imgui_impl_win32.cpp 3rdparty\imgui\backends\imgui_impl_dx11.cpp ^
    3rdparty\imgui\backends\imgui_impl_dx12.cpp 3rdparty\imgui\backends\imgui_impl_vulkan.cpp ^
    /LD /Fe:CameraFilters.asi ^
-   /link d3d11.lib dxgi.lib user32.lib imm32.lib d3dcompiler.lib d3d12.lib gdi32.lib dwmapi.lib ^
+   /link /DELAYLOAD:d3d12.dll /DELAYLOAD:d3dcompiler_47.dll /DELAYLOAD:dxgi.dll ^
+   d3d11.lib dxgi.lib user32.lib imm32.lib d3dcompiler.lib d3d12.lib gdi32.lib dwmapi.lib delayimp.lib ^
    shaders\vk\vs.vert.o shaders\vk\final.frag.o shaders\vk\bright.frag.o ^
    shaders\vk\blurh.frag.o shaders\vk\blurv.frag.o shaders\vk\composite.frag.o
 if errorlevel 1 exit /b 1

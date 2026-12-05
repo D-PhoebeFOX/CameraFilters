@@ -71,7 +71,9 @@ buffer or temporal accumulation is allocated.
 
 The v3.0.2 `CameraFilters.asi` is **3,125,760 bytes** (~2.98 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
-extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
+extra DLLs beyond the system libraries. Since the early-injection fix, d3d12,
+dxgi and d3dcompiler are **not** load-time imports either: `src/dynimports.cpp`
+resolves them on first use.
 
 ## Shader footprint (Vulkan SPIR-V)
 
@@ -130,7 +132,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local, 2026-12-05)
 
-`tools\run_tests.bat` builds the hosts and runs all forty-one checks:
+`tools\run_tests.bat` builds the hosts and runs all forty-three checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -142,6 +144,8 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `opti_host_english` | OptiPluginInit registers one tab, 3 draws, no crash | PASS |
 | `opti_host_chinese` | CJK config path + localized draw callbacks | PASS |
 | `i18n_traditional` | Simplified -> Traditional conversion and language selection | PASS |
+| `dynimports` | On-demand d3d12/dxgi/d3dcompiler resolution works without link-time imports | PASS |
+| `early_load` | `LoadLibrary(CameraFilters.asi)` succeeds with no d3d12.dll in the process | PASS |
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
 | `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
 | `pixels_hdr-known-sdr` | Declared G22 10-bit container stays SDR even when HdrMode forces HDR | PASS |
