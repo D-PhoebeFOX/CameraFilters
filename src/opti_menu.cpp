@@ -1077,7 +1077,11 @@ void DrawAsciiCurve(int mode, float strength)
     constexpr int kRows = 6;
     float samples[64] = {};
     curve_preview::Build(samples, 64, mode, strength);
-    std::vector<std::string> grid(kRows, std::string(kCols, ' '));
+    char grid[kRows][kCols + 1];
+    for (int r = 0; r < kRows; ++r) {
+        std::memset(grid[r], ' ', kCols);
+        grid[r][kCols] = '\0';
+    }
     int prevRow = -1;
     for (int x = 0; x < kCols; ++x) {
         const int sample = (x * 63) / (kCols - 1);
@@ -1098,8 +1102,8 @@ void DrawAsciiCurve(int mode, float strength)
         }
         prevRow = row;
     }
-    for (const auto& line : grid)
-        TextDisabled(line.c_str());
+    for (int r = 0; r < kRows; ++r)
+        TextDisabled(grid[r]);
     TextDisabled(i18n::Tr3("input dark -> bright", "输入 暗 -> 亮", "入力 暗 -> 明"));
 }
 
@@ -1114,7 +1118,11 @@ void DrawAsciiHistogram(const float* bins, int count)
         maxv = bins[i] > maxv ? bins[i] : maxv;
     if (maxv <= 0.0f)
         return;
-    std::vector<std::string> grid(kRows, std::string(kCols, ' '));
+    char grid[kRows][kCols + 1];
+    for (int r = 0; r < kRows; ++r) {
+        std::memset(grid[r], ' ', kCols);
+        grid[r][kCols] = '\0';
+    }
     for (int c = 0; c < kCols; ++c) {
         const int a = (c * count) / kCols;
         const int b = ((c + 1) * count) / kCols;
@@ -1127,8 +1135,8 @@ void DrawAsciiHistogram(const float* bins, int count)
                 grid[(kRows - 1) - r][c] = '#';
         }
     }
-    for (const auto& line : grid)
-        TextDisabled(line.c_str());
+    for (int r = 0; r < kRows; ++r)
+        TextDisabled(grid[r]);
     TextDisabled(i18n::Tr3("shadow -> highlight", "阴影 -> 高光", "シャドウ -> ハイライト"));
 }
 
@@ -1547,8 +1555,10 @@ void DrawTab(void*)
         preset_store::LoadAll();
         const int userCount = preset_store::Count();
         if (userCount > 0) {
-            std::vector<const char*> userNames;
-            userNames.reserve(static_cast<size_t>(userCount));
+            static std::vector<const char*> userNames;
+            userNames.clear();
+            if (userNames.capacity() < static_cast<size_t>(userCount))
+                userNames.reserve(static_cast<size_t>(userCount));
             for (int i = 0; i < userCount; ++i) {
                 const auto* e = preset_store::Get(i);
                 userNames.push_back(e ? e->name.c_str() : "?");

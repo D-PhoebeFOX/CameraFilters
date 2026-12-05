@@ -160,13 +160,13 @@ void DumpNow()
 
 void Poll()
 {
+    if (!g_settings.shaderHotReload)
+        return;
     const ULONGLONG now = GetTickCount64();
     std::lock_guard<std::mutex> lk(g_mutex);
     if (now - g_lastPoll < 500)
         return;
     g_lastPoll = now;
-    if (!g_settings.shaderHotReload)
-        return;
 
     const auto hlsl = g_dir / L"hlsl";
     const std::uint64_t sig = FolderSignature(hlsl);

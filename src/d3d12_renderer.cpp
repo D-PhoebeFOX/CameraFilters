@@ -203,6 +203,7 @@ private:
     ID3D12QueryHeap* timestampHeap_ = nullptr;
     ID3D12Resource* timestampReadback_ = nullptr;
     UINT64 timestampFreq_ = 0;
+    bool timestampFreqTried_ = false;
     bool timestampPending_[kSlots] = {};
 
     ID3D12RootSignature* rootSig_ = nullptr;
@@ -383,6 +384,7 @@ void D3D12Renderer::DestroyAll()
     ReleaseIf(timestampReadback_);
     ReleaseIf(timestampHeap_);
     timestampFreq_ = 0;
+    timestampFreqTried_ = false;
     for (int i = 0; i < kSlots; ++i)
         timestampPending_[i] = false;
     ReleaseIf(fence_);
@@ -751,7 +753,7 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     } else {
         timestampHeap_ = nullptr;
     }
-    if (!timestampHeap_ || !timestampReadback_)
+    if (!timestampHeap_ || !timestampReadback_ || timestampFreq_ == 0)
         filter::SetGpuTimingSupported(false);
 
     ready_ = true;
@@ -1061,8 +1063,10 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
     }
     queue_ = queue;
-    if (!timestampFreq_)
+    if (!timestampFreq_ && !timestampFreqTried_) {
+        timestampFreqTried_ = true;
         queue_->GetTimestampFrequency(&timestampFreq_);
+    }
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
     UINT bbIndex = 0;

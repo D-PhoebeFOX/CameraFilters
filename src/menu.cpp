@@ -387,8 +387,10 @@ void DrawMenu()
         preset_store::LoadAll();
         const int userCount = preset_store::Count();
         if (userCount > 0) {
-            std::vector<const char*> names;
-            names.reserve(static_cast<size_t>(userCount));
+            static std::vector<const char*> names;
+            names.clear();
+            if (names.capacity() < static_cast<size_t>(userCount))
+                names.reserve(static_cast<size_t>(userCount));
             for (int i = 0; i < userCount; ++i) {
                 const auto* e = preset_store::Get(i);
                 names.push_back(e ? e->name.c_str() : "?");
@@ -1687,8 +1689,26 @@ void ApplyPresetValues(const Preset& p, bool persist)
     g_settings.shadows = p.shadows;
     g_settings.midtoneContrast = p.midtoneContrast;
     g_settings.hueShift = p.hueShift;
-    if (persist)
-        SaveSettingsToIni();
+    if (persist) {
+        // Persist only the preset-controlled fields. The old full save rewrote
+        // every INI key (~70 profile calls) on the render thread whenever a
+        // preset was selected, which could cause a visible UI/disk hitch.
+        settings::SetFloat("Exposure", p.exposure);
+        settings::SetFloat("Temperature", p.temperature);
+        settings::SetFloat("Tint", p.tint);
+        settings::SetFloat("Brightness", p.brightness);
+        settings::SetFloat("Contrast", p.contrast);
+        settings::SetFloat("Saturation", p.saturation);
+        settings::SetFloat("Gamma", p.gamma);
+        settings::SetFloat("SharpenAmount", p.sharpen);
+        settings::SetFloat("VignetteStrength", p.vignette);
+        settings::SetFloat("GrainAmount", p.grain);
+        settings::SetFloat("Highlights", p.highlights);
+        settings::SetFloat("Shadows", p.shadows);
+        settings::SetFloat("MidtoneContrast", p.midtoneContrast);
+        settings::SetFloat("HueShift", p.hueShift);
+        settings::Save();
+    }
 }
 
 void SaveCustomPreset()

@@ -1528,11 +1528,23 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
     vk.EndCommandBuffer(slot.cb);
 
-    std::vector<VkPipelineStageFlags> waitStages(info->waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    VkPipelineStageFlags fixedWaitStages[8] = {};
+    std::vector<VkPipelineStageFlags> overflowWaitStages;
+    const VkPipelineStageFlags* waitStages = nullptr;
+    if (info->waitSemaphoreCount > 0) {
+        if (info->waitSemaphoreCount <= 8) {
+            for (uint32_t i = 0; i < info->waitSemaphoreCount; ++i)
+                fixedWaitStages[i] = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+            waitStages = fixedWaitStages;
+        } else {
+            overflowWaitStages.assign(info->waitSemaphoreCount, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+            waitStages = overflowWaitStages.data();
+        }
+    }
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     si.waitSemaphoreCount = info->waitSemaphoreCount;
     si.pWaitSemaphores = info->pWaitSemaphores;
-    si.pWaitDstStageMask = waitStages.empty() ? nullptr : waitStages.data();
+    si.pWaitDstStageMask = waitStages;
     si.commandBufferCount = 1;
     si.pCommandBuffers = &slot.cb;
     VkSemaphore renderSem = (imageIndex < scRenderFinished_.size() && scRenderFinished_[imageIndex] != VK_NULL_HANDLE)
