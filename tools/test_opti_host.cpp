@@ -18,6 +18,7 @@ char g_tabName[128] = {};
 OptiDrawTabFn g_draw = nullptr;
 void* g_userData = nullptr;
 int g_widgetCalls = 0;
+bool g_sawPreview = false;
 
 bool Api_RegisterTab(OptiPlugin*, const char* name, const char* description, OptiDrawTabFn draw, void* userData)
 {
@@ -30,7 +31,14 @@ bool Api_RegisterTab(OptiPlugin*, const char* name, const char* description, Opt
     return true;
 }
 
-void Api_Section(const char* title) { ++g_widgetCalls; printf("  [section] %s\n", title ? title : "(null)"); }
+void Api_Section(const char* title)
+{
+    ++g_widgetCalls;
+    if (title && (strcmp(title, "Preview") == 0 || strcmp(title, "预览") == 0 ||
+                  strcmp(title, "プレビュー") == 0))
+        g_sawPreview = true;
+    printf("  [section] %s\n", title ? title : "(null)");
+}
 void Api_Separator() { ++g_widgetCalls; }
 void Api_SameLine() { ++g_widgetCalls; }
 void Api_Spacing() { ++g_widgetCalls; }
@@ -40,7 +48,12 @@ bool Api_ItemDeactivatedAfterEdit() { ++g_widgetCalls; return true; }
 void Api_Text(const char*) { ++g_widgetCalls; }
 void Api_TextDisabled(const char*) { ++g_widgetCalls; }
 void Api_TextColored(float, float, float, float, const char*) { ++g_widgetCalls; }
-bool Api_Button(const char*) { ++g_widgetCalls; return false; }
+bool Api_Button(const char* label)
+{
+    ++g_widgetCalls;
+    // Simulate the user opening the full-tab preview page.
+    return label && strstr(label, "OpenPreview") != nullptr;
+}
 bool Api_Checkbox(const char*, bool*) { ++g_widgetCalls; return false; }
 bool Api_SliderFloat(const char*, float* value, float, float, const char*)
 {
@@ -156,7 +169,7 @@ int main(int argc, char** argv)
     // The sidebar label is localized at registration time.
     const bool nameOk = strcmp(g_tabName, "Camera Filters") == 0 || strcmp(g_tabName, "相机滤镜") == 0 ||
                         strcmp(g_tabName, "カメラフィルター") == 0;
-    const bool ok = accepted && g_tabCount == 1 && nameOk && g_draw != nullptr;
+    const bool ok = accepted && g_tabCount == 1 && nameOk && g_draw != nullptr && g_sawPreview;
     printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 3;
 }
