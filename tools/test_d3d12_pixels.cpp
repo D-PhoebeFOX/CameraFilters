@@ -77,7 +77,8 @@ void WriteTestIni(const char* mode)
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-sdr") == 0 ||
-               strcmp(mode, "hdr-paper") == 0 || strcmp(mode, "hdr-known-sdr") == 0) {
+               strcmp(mode, "hdr-paper") == 0 || strcmp(mode, "hdr-known-sdr") == 0 ||
+               strcmp(mode, "hdr-reno") == 0 || strcmp(mode, "autohdr-reno") == 0) {
         // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
         // one slider unit of exposure (0.5 stop after TuneExposure). autohdr
         // enables the local adaptive path; 100 nits is already above the 0.18
@@ -88,8 +89,11 @@ void WriteTestIni(const char* mode)
         // selects HDR10 PQ with container=Auto. The known container must win:
         // the PQ value is graded as SDR, so this also guards against decoding
         // an SDR frame as PQ.
-        const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0) ? 2
-                            : (strcmp(mode, "hdr-sdr") == 0 ? 3 : 1);
+        const bool renoMode = strcmp(mode, "hdr-reno") == 0 || strcmp(mode, "autohdr-reno") == 0;
+        const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
+                             strcmp(mode, "autohdr-reno") == 0)
+                                ? 2
+                                : (strcmp(mode, "hdr-sdr") == 0 ? 3 : 1);
         const int hdrContainer = strcmp(mode, "hdr-known-sdr") == 0 ? 0 : 1;
         const int legacyAutoHdr = hdrMode == 2 ? 1 : 0;
         const int paperWhite = strcmp(mode, "hdr-paper") == 0 ? 400 : 203;
@@ -102,9 +106,13 @@ void WriteTestIni(const char* mode)
                 "BloomEnable=0\nDofEnable=0\n"
                 "HdrPaperWhite=%d\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\nHdrLocalRadius=4\n"
                 "HdrMode=%d\nHdrContainer=%d\nAutoHdr=%d\nAutoHdrStrength=0.5\nAutoHdrTarget=0.18\n"
+                "%s"
                 "ForceFilter=1\nLutPath=\n",
                 (strcmp(mode, "hdr-exp") == 0 || strcmp(mode, "hdr-known-sdr") == 0) ? 1 : 0,
-                paperWhite, hdrMode, hdrContainer, legacyAutoHdr);
+                paperWhite, hdrMode, hdrContainer, legacyAutoHdr,
+                renoMode ? "ToneCurve=8\nCurveStrength=1\nRenoDrtScaling=0\nRenoDrtToneMap=0\n"
+                            "RenoDrtHueMethod=0\n"
+                          : "");
     } else if (strcmp(mode, "advanced") == 0) {
         // All new color paths enabled but neutral: a uniform image must pass
         // through unchanged (verifies deband/CAS/clarity/vibrance/LGG wiring).
@@ -301,7 +309,8 @@ void WriteTestIni(const char* mode)
     // ToneCurve now defaults to RenoDRT Full (8). Modes that do not exercise a
     // tone curve must pin it off so their neutral baseline stays unchanged.
     const bool setsToneCurve = strcmp(mode, "advanced") == 0 || strcmp(mode, "toner") == 0 ||
-                               strcmp(mode, "filmic") == 0 || strncmp(mode, "reno-", 5) == 0;
+                               strcmp(mode, "filmic") == 0 || strcmp(mode, "hdr-reno") == 0 ||
+                               strcmp(mode, "autohdr-reno") == 0 || strncmp(mode, "reno-", 5) == 0;
     if (!setsToneCurve) {
         FILE* extra = fopen("CameraFilters.ini", "a");
         if (extra) {
@@ -325,6 +334,9 @@ int main(int argc, char** argv)
     const bool hdrSdr = strcmp(mode, "hdr-sdr") == 0;
     const bool hdrPaper = strcmp(mode, "hdr-paper") == 0;
     const bool hdrKnownSdr = strcmp(mode, "hdr-known-sdr") == 0;
+    const bool hdrReno = strcmp(mode, "hdr-reno") == 0;
+    const bool autoHdrReno = strcmp(mode, "autohdr-reno") == 0;
+    const bool darkInput = autoHdrDark || hdrReno || autoHdrReno;
     const bool gamut = strcmp(mode, "gamut") == 0;
     const bool histogram = strcmp(mode, "histogram") == 0;
     const bool histogramHdr = strcmp(mode, "histogram-hdr") == 0;
@@ -342,7 +354,7 @@ int main(int argc, char** argv)
     const bool renoIctcp = strcmp(mode, "reno-ictcp") == 0;
     const bool fp16Off = strcmp(mode, "fp16-off") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr ||
-                     hdrPaper || hdrKnownSdr || gamut || histogramHdr;
+                     hdrPaper || hdrKnownSdr || hdrReno || autoHdrReno || gamut || histogramHdr;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
@@ -355,6 +367,8 @@ int main(int argc, char** argv)
     else if (hdrSdr) modeName = "hdr-sdr";
     else if (hdrPaper) modeName = "hdr-paper";
     else if (hdrKnownSdr) modeName = "hdr-known-sdr";
+    else if (hdrReno) modeName = "hdr-reno";
+    else if (autoHdrReno) modeName = "autohdr-reno";
     else if (gamut) modeName = "gamut";
     else if (histogram) modeName = "histogram";
     else if (histogramHdr) modeName = "histogram-hdr";
@@ -489,7 +503,7 @@ int main(int argc, char** argv)
         // Pure BT.709 red, fed to the SDR-in-HDR path.
         list->ClearRenderTargetView(rtv, kRed, 0, nullptr);
     } else if (hdr) {
-        list->ClearRenderTargetView(rtv, autoHdrDark ? kPq20 : kPq100, 0, nullptr);
+        list->ClearRenderTargetView(rtv, darkInput ? kPq20 : kPq100, 0, nullptr);
     } else {
         list->ClearRenderTargetView(rtv, kClear, 0, nullptr);
     }
@@ -589,6 +603,17 @@ int main(int argc, char** argv)
         const float g = ((v >> 10) & 0x3FF) / 1023.0f;
         const float b = ((v >> 20) & 0x3FF) / 1023.0f;
         readback->Unmap(0, nullptr);
+        if (hdrReno || autoHdrReno) {
+            // 20-nit input must survive the HDR RenoDRT path. Before the fix the
+            // Hermite target fell below its knee and every shadow became 0.
+            const float expected = autoHdrReno ? 0.379f : 0.357f;
+            printf("%s PQ centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
+                   autoHdrReno ? "AutoHDR+RenoDRT dark" : "HDR+RenoDRT dark", r, g, b, expected);
+            const bool ok = fabsf(r - expected) < 0.02f && fabsf(g - expected) < 0.02f &&
+                            fabsf(b - expected) < 0.02f;
+            printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+            return ok ? 0 : 44;
+        }
         if (autoHdrDark) {
             printf("AutoHDR dark PQ centre = (%.4f, %.4f, %.4f), input 0.3570, expected ~0.380\n", r, g, b);
             // 20 nits is below the 0.18 paper-white target, so AutoHDR must

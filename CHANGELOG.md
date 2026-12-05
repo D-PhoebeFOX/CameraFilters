@@ -2,6 +2,20 @@
 
 ## Unreleased
 
+### HDR RenoDRT black-crush fix
+
+- **Root cause**: `RenoDrtToneMapCurve`'s Hermite branch used a fixed target
+  white of 1.0 (paper white) with `white = display peak / paper white`. On HDR
+  displays where that ratio is greater than 3, the normalised target fell below
+  the curve knee; the Hermite rolloff then returned **0 for every shadow**.
+  HDR10 PQ / AutoHDR + RenoDRT Full therefore turned the whole dark part of the
+  image black (NTE title screen, night scenes).
+- **Fix**: for `white > 2.0`, put the Hermite target at the display peak and the
+  shoulder at 1.5x that peak. Shadows and midtones stay identity; only highlights
+  roll off. The SDR mapping is unchanged (`white <= 2.0`).
+- Added `pixels_hdr-reno` and `pixels_autohdr-reno`: a 20-nit HDR input must
+  come back near 0.357 (HDR) / 0.379 (AutoHDR), not 0.
+
 ### Early-injection / non-D3D12 fix
 
 - **Root cause**: `CameraFilters.asi` statically imported `d3d12.dll`,
@@ -49,10 +63,11 @@
 
 ### Tests
 
-- 43/43 offline checks pass. The `hdr-known-sdr` pixel test declares a G22
+- 45/45 offline checks pass. The `hdr-known-sdr` pixel test declares a G22
   10-bit swap chain and verifies that HDR10 PQ does not override it. The new
   `dynimports` and `early_load` tests verify early injection without graphics
-  DLL imports.
+  DLL imports, and `hdr-reno` / `autohdr-reno` guard the HDR RenoDRT shadow
+  crush.
 
 ## v3.0.2 — 2026-12-05
 

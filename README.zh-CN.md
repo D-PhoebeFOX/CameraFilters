@@ -48,7 +48,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 最坏纹理采样 | 约 63 次/像素（四面体 LUT），只计算已启用的效果 |
 | 分发 | **单个 ASI，约 3.0 MB，无额外 DLL** |
 | 每帧分配 | **0** —— 管线、堆、纹理只在初始化和改分辨率时创建 |
-| 离线测试 | **43/43 PASS**（`tools\run_tests.bat`） |
+| 离线测试 | **45/45 PASS**（`tools\run_tests.bat`） |
 | 宿主集成 | OptiScaler **Plugin API v3** + 经典 ASI 回退 |
 
 > **界面语言：英文 / 简体中文 / 日本語。** 标签页默认跟随 Windows 显示语言，

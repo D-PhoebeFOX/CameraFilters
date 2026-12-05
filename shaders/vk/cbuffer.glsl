@@ -380,7 +380,14 @@ float RenoDrtToneMapCurve(float x, float method, float peakRel, float midGray, f
         const float vp = RenoDrtDaniele(peakRel, peakRel, midGray, flare);
         return clamp(v / max(vp, 1e-4), 0.0, 1.0);
     }
-    return HermiteRolloff(x, 1.0, white);
+    // SDR keeps the 1.5x-headroom mapping into paper white. A large HDR peak
+    // (peak / paper white > 2) pushes the normalised target below the knee and
+    // the old curve returns 0 for every shadow; anchor HDR at the display peak
+    // with a 1.5x shoulder so shadows/midtones stay identity.
+    const float w = max(white, 1.0);
+    if (w > 2.0)
+        return HermiteRolloff(x, w, w * 1.5);
+    return HermiteRolloff(x, 1.0, w);
 }
 
 vec3 RenoDrtIctcpFromBT709(vec3 c)

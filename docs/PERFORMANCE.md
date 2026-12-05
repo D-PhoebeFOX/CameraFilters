@@ -133,7 +133,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local, 2026-12-05)
 
-`tools\run_tests.bat` builds the hosts and runs all forty-three checks:
+`tools\run_tests.bat` builds the hosts and runs all forty-five checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -150,6 +150,8 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
 | `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
 | `pixels_hdr-known-sdr` | Declared G22 10-bit container stays SDR even when HdrMode forces HDR | PASS |
+| `pixels_hdr-reno` | 20-nit HDR input survives HDR + RenoDRT without black-crush | PASS |
+| `pixels_autohdr-reno` | AutoHDR + RenoDRT lifts the 20-nit input instead of crushing it | PASS |
 | `pixels_dof` | DoF tap loop + single-grade path | PASS |
 | `pixels_bloom` | Brightpass/blur/composite chain | PASS |
 | `pixels_hud` | HUD mask protects a thin line, graders the background | PASS |

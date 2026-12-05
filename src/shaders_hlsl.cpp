@@ -428,7 +428,17 @@ float RenoDrtToneMapCurve(float x, float method, float peakRel, float midGray, f
         const float vp = RenoDrtDaniele(peakRel, peakRel, midGray, flare);
         return saturate(v / max(vp, 1e-4));
     }
-    return HermiteRolloff(x, 1.0, white);
+    // Hermite rolloff. The SDR curve maps a 1.5x-headroom scene into paper
+    // white (target 1.0). With a large HDR peak (peak / paper white > 2) the
+    // normalised target falls below the knee and the curve returns 0 for every
+    // shadow - the black-crush seen with RenoDRT on HDR displays. Keep the SDR
+    // mapping unchanged, but for HDR put the target at the display peak and the
+    // shoulder at 1.5x that peak. Shadows and midtones then stay identity and
+    // only the highlights roll off.
+    const float w = max(white, 1.0);
+    if (w > 2.0)
+        return HermiteRolloff(x, w, w * 1.5);
+    return HermiteRolloff(x, 1.0, w);
 }
 
 // ICtCp-like perceptual space for the hue-correction branch. Uses the Dolby

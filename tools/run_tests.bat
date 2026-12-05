@@ -75,7 +75,7 @@ call :run test_opti_host.exe "" "opti_host_chinese"
 call :run test_i18n.exe "" "i18n_traditional"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
-for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper hdr-known-sdr autohdr autohdr-dark filmic advanced) do (
+for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper hdr-known-sdr hdr-reno autohdr-reno autohdr autohdr-dark filmic advanced) do (
     del /q OptiScaler.ini 2>nul
     call :run test_d3d12_pixels.exe "%%m" "pixels_%%m"
 )
