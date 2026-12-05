@@ -1285,6 +1285,19 @@ void DrawHdrSection()
         else
             snprintf(buf, sizeof(buf), "%s", i18n::Tr3("Auto: display peak", "自动：显示器峰值", "自動：表示ピーク"));
         TextDisabled(buf);
+    } else {
+        const auto& dinfoPeak = display_info::Get();
+        if (dinfoPeak.valid && dinfoPeak.maxLuminance > 0.0f &&
+            g_settings.hdrPeakNits > dinfoPeak.maxLuminance * 1.05f) {
+            char warn[192];
+            snprintf(warn, sizeof(warn),
+                     i18n::Tr3("Peak %.0f nits is above this display (%.0f). Highlights may clip; set 0 for auto.",
+                               "峰值 %.0f 尼特高于显示器（%.0f）。高光可能被裁剪；建议设为 0（自动）。",
+                               "ピーク %.0f nit は表示（%.0f）を超えています。ハイライトがクリップする可能性があります。"
+                               "0（自動）を推奨します。"),
+                     g_settings.hdrPeakNits, dinfoPeak.maxLuminance);
+            TextColored(1.0f, 0.70f, 0.20f, 1.0f, warn);
+        }
     }
     SliderRow(i18n::Tr3("Black point", "黑场", "黒レベル"), &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack", 0.0f,
               Help("HDR black lift. Smoothed 0.15x, so small moves stay very gentle.",

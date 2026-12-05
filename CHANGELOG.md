@@ -13,6 +13,8 @@
   `HdrContainer=2` remains the explicit SDR override.
 - The OptiScaler tab now shows the resolved pipeline and warns when an HDR mode
   falls back to SDR, so a no-op mode is visible instead of looking like a bug.
+- A manual peak above the display peak is flagged in the HDR section; values
+  that high can clip highlights even when the rest of the pipeline is correct.
 - Logs include `known` / `displayHdr` alongside the existing `pq` flag.
 
 ### UI / defaults

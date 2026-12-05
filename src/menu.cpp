@@ -639,6 +639,16 @@ void DrawMenu()
                &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
         Slider(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"),
                &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits");
+        if (g_settings.hdrPeakNits > 0.0f) {
+            const auto& dp = display_info::Get();
+            if (dp.valid && dp.maxLuminance > 0.0f && g_settings.hdrPeakNits > dp.maxLuminance * 1.05f) {
+                ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.20f, 1.0f), "%s",
+                                   i18n::Tr3("Peak is above this display. Highlights may clip; set 0 for auto.",
+                                             "峰值高于显示器。高光可能被裁剪；建议设为 0（自动）。",
+                                             "ピークが表示を超えています。ハイライトがクリップする可能性があります。"
+                                             "0（自動）を推奨します。"));
+            }
+        }
         Slider(i18n::Tr3("Black point", "黑场", "黒レベル"),
                &g_settings.hdrBlack, 0.0f, 0.1f, "%.3f", "HdrBlack");
         Slider(i18n::Tr3("Local tone map", "局部色调映射", "ローカルトーンマップ"),
@@ -669,6 +679,26 @@ void DrawMenu()
                                  "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
                                  "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
         ImGui::TextDisabled("%s", modeNote);
+
+        const auto hc = hooks::HdrContainer();
+        if (hc.valid) {
+            ImGui::TextDisabled("%s: %s | %s: %s", i18n::Tr3("Pipeline", "管线", "パイプライン"),
+                                hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
+                                      : (hc.tenBit ? i18n::Tr3("SDR (10-bit container)", "SDR（10 位容器）",
+                                                               "SDR（10bit コンテナ）")
+                                                   : i18n::Tr3("SDR (8-bit)", "SDR（8 位）", "SDR（8bit）")),
+                                i18n::Tr3("container", "容器", "コンテナ"),
+                                hc.known ? i18n::Tr3("declared", "已声明", "宣言済み")
+                                         : i18n::Tr3("not declared", "未声明", "未宣言"));
+            if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq) {
+                ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.20f, 1.0f), "%s",
+                                   i18n::Tr3("The container is SDR, so this HDR mode falls back to SDR. Set "
+                                             "Container override to HDR10 PQ only if the game really outputs PQ.",
+                                             "容器是 SDR，因此该 HDR 模式会回退到 SDR。只有当游戏确实输出 PQ 时，才把容器覆盖设为 HDR10 PQ。",
+                                             "コンテナが SDR のため、この HDR モードは SDR にフォールバックします。ゲームが実際に"
+                                             "PQ を出力する場合のみ、コンテナ上書きを HDR10 PQ にしてください。"));
+            }
+        }
 
         static float curvePreview[64];
         curve_preview::Build(curvePreview, 64, g_settings.toneCurve, g_settings.curveStrength);
