@@ -1356,6 +1356,13 @@ void DrawHdrSection()
                  hc.known ? i18n::Tr3("declared", "已声明", "宣言済み")
                           : i18n::Tr3("not declared", "未声明", "未宣言"));
         TextDisabled(pbuf);
+        if (!hc.known && hc.tenBit) {
+            TextDisabled(i18n::Tr3("Container not declared: Auto uses SDR (DXGI default). For a game that really "
+                                   "outputs HDR10 PQ, set Container override = HDR10 PQ.",
+                                   "容器未声明：自动使用 SDR（DXGI 默认）。如果游戏确实输出 HDR10 PQ，请把容器覆盖设为 HDR10 PQ。",
+                                   "コンテナ未宣言：自動は SDR（DXGI デフォルト）です。ゲームが実際に HDR10 PQ を"
+                                   "出力する場合は、コンテナ上書きを HDR10 PQ にしてください。"));
+        }
         if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq) {
             TextColored(1.0f, 0.70f, 0.20f, 1.0f,
                         i18n::Tr3("The container is SDR, so this HDR mode falls back to SDR. Set Container "
