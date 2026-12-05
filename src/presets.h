@@ -23,6 +23,14 @@ inline constexpr Preset kPresets[] = {
     // Default: exactly neutral; picking it removes the previous look.
     { i18n::Key::PresetPick, 0.00f, 0.00f, 0.00f, 0.00f, 1.00f, 1.00f, 1.00f, 0.00f, 0.00f, 0.00f,
       0.00f, 0.00f, 1.00f, 0.00f },
+    // Natural / 自然: a little more vivid and crisp, neutral white balance.
+    // Effective: +0.03 EV, contrast 1.08, saturation 1.21, light sharpening.
+    { i18n::Key::PresetNatural, 0.05f, 0.02f, 0.00f, 0.00f, 1.20f, 1.28f, 1.00f, 0.20f, 0.00f, 0.00f,
+      0.00f, 0.00f, 1.00f, 0.00f },
+    // Realistic / 写实: slightly desaturated and clean. Effective: contrast
+    // 1.04, saturation 0.87, light sharpening.
+    { i18n::Key::PresetRealistic, 0.00f, 0.00f, 0.00f, 0.00f, 1.10f, 0.82f, 1.00f, 0.15f, 0.00f, 0.00f,
+      0.00f, 0.00f, 1.00f, 0.00f },
     // Warm / 暖阳: golden hour, gentle lift, soft vignette. Effective:
     // +0.10 EV, contrast 1.06, saturation 1.11.
     { i18n::Key::PresetWarm, 0.20f, 0.20f, 0.01f, 0.00f, 1.15f, 1.15f, 1.00f, 0.15f, 0.22f, 0.00f,

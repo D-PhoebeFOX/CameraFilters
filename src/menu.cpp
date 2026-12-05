@@ -195,16 +195,16 @@ std::wstring PickCjkFontW(int language)
     const std::wstring dir = std::wstring(winDir) + L"\\Fonts\\";
 
     static const wchar_t* kChinese[] = { L"msyh.ttc", L"msyhbd.ttc", L"simhei.ttf", L"simsun.ttc", nullptr };
+    static const wchar_t* kTraditional[] = { L"msjh.ttc", L"msjhbd.ttc", L"mingliu.ttc", L"kaiu.ttf",
+                                             L"msyh.ttc", nullptr };
     static const wchar_t* kJapanese[] = { L"YuGothR.ttc", L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc",
                                           L"msmincho.ttc", nullptr };
     static const wchar_t* kAny[] = { L"msyh.ttc", L"simhei.ttf", L"msgothic.ttc", L"malgun.ttf", L"simsun.ttc",
                                      nullptr };
 
-    const wchar_t** lists[3] = {
-        language == 3 ? kJapanese : kChinese,
-        language == 3 ? kChinese : kJapanese,
-        kAny,
-    };
+    const wchar_t** primary = language == 3 ? kJapanese : (language == 4 ? kTraditional : kChinese);
+    const wchar_t** secondary = kChinese;
+    const wchar_t** lists[3] = { primary, secondary, kAny };
     for (const wchar_t** list : lists) {
         for (int i = 0; list[i]; ++i) {
             const std::wstring path = dir + list[i];
@@ -236,7 +236,8 @@ void SetupFonts()
             ImFont* font = io.Fonts->AddFontFromFileTTF(
                 path, 17.0f, nullptr,
                 lang == 3 ? io.Fonts->GetGlyphRangesJapanese()
-                          : io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+                          : (lang == 4 ? io.Fonts->GetGlyphRangesChineseFull()
+                                       : io.Fonts->GetGlyphRangesChineseSimplifiedCommon()));
             if (font) {
                 io.FontDefault = font;
                 cjk = true;
@@ -677,7 +678,7 @@ void DrawMenu()
             settings::SetBool("HdrHistogram", g_settings.hdrHistogram);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::Tr3(
-                "Reads back a 64x64 sample of the final frame about once per second and plots -10..+6 stops around paper white.",
+                "Reads back a 64x64 sample of the final frame about once per second while this menu is open and plots -10..+6 stops around paper white.",
                 "每秒左右回读最终画面的 64x64 采样，显示纸白附近 -10..+6 档的分布。",
                 "最終フレームの 64x64 サンプルを約1秒ごとに読み戻し、ペーパーホワイト基準 -10..+6 段の分布を表示します。"));
         if (g_settings.hdrHistogram) {
@@ -764,13 +765,12 @@ void DrawMenu()
         i18n::Tr3("Off", "关闭", "オフ"),
         i18n::Tr3("HUD mask", "HUD 遮罩", "HUD マスク"),
         i18n::Tr3("False colour", "伪色曝光", "フォールスカラー"),
-        i18n::Tr3("Banding ramp", "色带渐变", "バンディングランプ"),
     };
     int debugView = g_settings.debugView;
-    if (debugView < 0 || debugView > 3)
+    if (debugView < 0 || debugView > 2)
         debugView = 0;
     if (ImGui::Combo(i18n::Tr3("Debug view", "调试视图", "デバッグ表示"),
-                     &debugView, debugViews, 4)) {
+                     &debugView, debugViews, 3)) {
         g_settings.debugView = debugView;
         g_settings.hudDebug = debugView == 1; // legacy mirror
         settings::SetInt("DebugView", debugView);
@@ -778,11 +778,9 @@ void DrawMenu()
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", i18n::Tr3(
-            "HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance. "
-            "Banding ramp shows the container encode.",
-            "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。色带渐变显示容器编码。",
-            "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度、"
-            "バンディングランプはコンテナのエンコードを表示します。"));
+            "HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance.",
+            "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。",
+            "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度を表示します。"));
 
     // LUT -------------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -804,7 +802,7 @@ void DrawMenu()
         };
         int interp = g_settings.lutInterp;
         if (interp < 0 || interp > 1)
-            interp = 0;
+            interp = 1;
         if (ImGui::Combo(i18n::Tr3("LUT interpolation", "LUT 插值", "LUT 補間"),
                          &interp, interpModes, 2)) {
             g_settings.lutInterp = interp;
@@ -812,16 +810,21 @@ void DrawMenu()
         }
         const char* lutSpaces[] = {
             i18n::Tr3("Container (original)", "容器空间（原方案）", "コンテナ（元）"),
-            "sRGB", i18n::Tr3("Display linear", "显示线性", "表示リニア"),
+            "sRGB", i18n::Tr3("Display linear (RenoDX)", "显示线性（RenoDX）", "表示リニア（RenoDX）"),
         };
         int space = g_settings.lutSpace;
         if (space < 0 || space > 2)
-            space = 0;
+            space = 2;
         if (ImGui::Combo(i18n::Tr3("LUT colour space", "LUT 色彩空间", "LUT 色空間"),
                          &space, lutSpaces, 3)) {
             g_settings.lutSpace = space;
             settings::SetInt("LutSpace", space);
         }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Display linear is the RenoDX-style default. For HDR LUTs that need headroom above paper white, use Container.",
+                "显示线性是 RenoDX 风格默认值。需要保留纸白以上 HDR 余量的 LUT 请用容器空间。",
+                "表示リニアは RenoDX 風の既定値です。ペーパーホワイト超えの HDR 余裕が必要な LUT はコンテナを使ってください。"));
         Slider(i18n::Tr3("LUT strength", "LUT 强度", "LUT 強度"),
                &g_settings.lutStrength, 0.0f, 1.0f, "%.2f", "LutStrength");
         ImGui::TextDisabled("%s", g_lutStatus);
@@ -1284,14 +1287,16 @@ void LoadSettingsFromIni()
     g_settings.hudProtect = GetFloat("HudProtect", 0.85f);
     g_settings.hudMargin = GetFloat("HudMargin", 0.05f);
     g_settings.hudGradeEdges = GetBool("HudGradeEdges", false);
-    g_settings.hudHalfRes = GetBool("HudHalfRes", false);
+    g_settings.hudHalfRes = GetBool("HudHalfRes", true);
     g_settings.debugView = GetInt("DebugView", 0);
     g_settings.hudDebug = GetBool("HudDebug", g_settings.debugView == 1);
     // Older configs only know HudDebug; migrate it into the selector.
     if (g_settings.debugView == 0 && g_settings.hudDebug)
         g_settings.debugView = 1;
-    if (g_settings.debugView < 0 || g_settings.debugView > 3)
+    if (g_settings.debugView < 0 || g_settings.debugView > 2) {
+        logg::Write("settings: DebugView=%d removed; reset to 0", g_settings.debugView);
         g_settings.debugView = 0;
+    }
     g_settings.advancedColor = GetBool("AdvancedColor", false);
     g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
     g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
@@ -1336,12 +1341,13 @@ void LoadSettingsFromIni()
     g_settings.hdrHistogram = GetBool("HdrHistogram", false);
     g_settings.forceFilter = GetBool("ForceFilter", false);
     g_settings.gpuTiming = GetBool("GpuTiming", false);
+    g_settings.perfLog = GetBool("PerfLog", false);
     GetString("LutPath", g_settings.lutPath, sizeof(g_settings.lutPath), "");
-    g_settings.lutInterp = GetInt("LutInterp", 0);
+    g_settings.lutInterp = GetInt("LutInterp", 1);
     g_settings.lutStrength = GetFloat("LutStrength", 1.0f);
-    g_settings.lutSpace = GetInt("LutSpace", 0);
+    g_settings.lutSpace = GetInt("LutSpace", 2);
     g_settings.language = GetInt("Language", 0);
-    if (g_settings.language < 0 || g_settings.language > 3)
+    if (g_settings.language < 0 || g_settings.language > 4)
         g_settings.language = 0;
     GetString("CjkFontPath", g_settings.cjkFontPath, sizeof(g_settings.cjkFontPath), "");
     i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
@@ -1428,10 +1434,10 @@ void LoadSettingsFromIni()
     g_settings.debandThreshold = clamp(g_settings.debandThreshold, 0.0f, 0.2f);
     g_settings.debandRadius = clamp(g_settings.debandRadius, 1.0f, 4.0f);
     if (g_settings.lutInterp < 0 || g_settings.lutInterp > 1)
-        g_settings.lutInterp = 0;
+        g_settings.lutInterp = 1;
     g_settings.lutStrength = clamp(g_settings.lutStrength, 0.0f, 1.0f);
     if (g_settings.lutSpace < 0 || g_settings.lutSpace > 2)
-        g_settings.lutSpace = 0;
+        g_settings.lutSpace = 2;
 
     // Auto-load a configured LUT (data only; textures are created by the renderer).
     if (g_settings.lutPath[0]) {
@@ -1549,6 +1555,7 @@ void SaveSettingsToIni()
     SetBool("HdrHistogram", g_settings.hdrHistogram);
     SetBool("ForceFilter", g_settings.forceFilter);
     SetBool("GpuTiming", g_settings.gpuTiming);
+    SetBool("PerfLog", g_settings.perfLog);
     SetString("LutPath", g_settings.lutPath);
     SetInt("LutInterp", g_settings.lutInterp);
     SetFloat("LutStrength", g_settings.lutStrength);

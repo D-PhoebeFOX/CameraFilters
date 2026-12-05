@@ -33,6 +33,7 @@
 #include "shader_tools.h"
 #include "shaders_hlsl.h"
 #include "logg.h"
+#include "opti_menu.h"
 
 namespace cfx {
 namespace render {
@@ -259,6 +260,7 @@ private:
     bool histScRgb_ = false;
     bool histSrgb_ = false;
     bool histPending_ = false;
+    bool histVisible_ = false;
     unsigned histCounter_ = 0;
 
     ID3D12Resource* rt1_ = nullptr;
@@ -805,7 +807,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     shaders::CB cbFull = {};
     const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
     auto captureHistogram = [&]() {
-        if (!g_settings.hdrHistogram || (++histCounter_ % 60) != 0)
+        if (!histVisible_ || (++histCounter_ % 60) != 0)
             return;
         if (!EnsureHistReadback(dev_, w, h, fmt_))
             return;
@@ -1011,11 +1013,13 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!swapChain)
         return;
 
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive() && shaders::NeedsFilter(g_settings);
     const bool wantMenu = menu::IsOpen();
-    // Throttled internally to one query every 2 s; keeps the OptiScaler tab's
-    // display readout fresh even when the filter is bypassed.
-    display_info::Refresh(swapChain);
+    histVisible_ = g_settings.hdrHistogram && (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
+    const bool uiVisible = wantMenu || opti_menu::Visible();
+    if (uiVisible)
+        display_info::Refresh(swapChain);
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
+                            (shaders::NeedsFilter(g_settings) || histVisible_);
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
     if (!wantFilter && g_guardArmed) {

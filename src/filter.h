@@ -103,11 +103,12 @@ struct Settings {
     // flat HUD panels completely, at the cost of a soft ungraded border.
     bool hudGradeEdges = false;
     // Half-rate mask sampling (2x texel step): cheaper/softer edge estimate.
-    bool hudHalfRes = false;
+    bool hudHalfRes = true;
     // Debug view: output the detected HUD mask instead of the graded frame.
     // hudDebug is the legacy switch; debugView is the newer selector.
     bool hudDebug = false;
-    // 0 = off, 1 = HUD mask, 2 = false colour, 3 = banding ramp.
+    // 0 = off, 1 = HUD mask, 2 = false colour. The old banding-ramp mode was
+    // removed because it replaced the whole frame and could lock users out.
     int debugView = 0;
 
     // Advanced color
@@ -168,15 +169,21 @@ struct Settings {
     bool forceFilter = false;
     // Enables GPU timestamp readback (D3D11/D3D12 total filter time).
     bool gpuTiming = false;
+    // Hidden diagnostic: log present-hook FPS and the last GPU filter time
+    // every ~2 seconds. Off by default; set PerfLog=1 in the INI.
+    bool perfLog = false;
 
     // LUT
     char lutPath[520] = { 0 };
-    int lutInterp = 0;      // 0 = trilinear (original), 1 = tetrahedral
+    // LUT defaults follow the RenoDX-style path: tetrahedral interpolation and
+    // display-linear sampling. Both remain user-selectable.
+    int lutInterp = 1;      // 0 = trilinear (original), 1 = tetrahedral
     float lutStrength = 1.0f;
-    int lutSpace = 0;       // 0 = container, 1 = sRGB, 2 = display linear
+    int lutSpace = 2;       // 0 = container, 1 = sRGB, 2 = display linear
 
 
-    // Localization. 0 = Auto, 1 = English, 2 = Chinese, 3 = Japanese.
+    // Localization. 0 = Auto, 1 = English, 2 = Simplified Chinese,
+    // 3 = Japanese, 4 = Traditional Chinese.
     int language = 0;
     // Font written to OptiScaler.ini [Menu] TTFFontPath (empty = not set).
     char cjkFontPath[520] = { 0 };

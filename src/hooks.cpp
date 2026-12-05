@@ -236,6 +236,28 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
 // ---------------------------------------------------------------------------
 // DXGI / D3D11 hook implementations
 // ---------------------------------------------------------------------------
+void PerfTick()
+{
+    if (!g_settings.perfLog)
+        return;
+    static ULONGLONG last = 0;
+    static unsigned frames = 0;
+    ++frames;
+    const ULONGLONG now = GetTickCount64();
+    if (last == 0) {
+        last = now;
+        return;
+    }
+    const ULONGLONG elapsed = now - last;
+    if (elapsed < 2000)
+        return;
+    const double fps = frames * 1000.0 / static_cast<double>(elapsed);
+    logg::Write("perf: %.1f fps, gpu=%.2f ms (%u frames / %llu ms)", fps,
+                filter::GpuTimingMs(), frames, elapsed);
+    frames = 0;
+    last = now;
+}
+
 HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* This, UINT SyncInterval, UINT Flags)
 {
     if ((Flags & DXGI_PRESENT_TEST) == 0) {
@@ -244,6 +266,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* This, UINT SyncInterval, U
             logg::Write("first Present intercepted (DXGI swapchain=%p)", This);
         render::Renderer* r = GetRendererFor(This);
         if (r) {
+            PerfTick();
             menu::PollHotkey();
             opti_menu::Tick();
             r->OnPresent(This);
@@ -268,6 +291,7 @@ HRESULT STDMETHODCALLTYPE Present1Hook(void* This, UINT SyncInterval, UINT Prese
             logg::Write("first Present1 intercepted (DXGI swapchain=%p)", This);
         render::Renderer* r = GetRendererFor(sc);
         if (r) {
+            PerfTick();
             menu::PollHotkey();
             opti_menu::Tick();
             r->OnPresent(sc);
@@ -1093,6 +1117,7 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkQueuePresentKHR(VkQueue queue, const VkPresen
             render::InitVulkan(instance, phys, device, family, gq, window);
     }
 
+    PerfTick();
     return render::PresentVulkan(queue, pPresentInfo, original);
 }
 

@@ -32,6 +32,7 @@ g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_shader_dump.cpp src\shader_tools.cp
     src\settings.cpp src\shaders_hlsl.cpp src\logg.cpp ^
     -o "%RUN%\test_shader_dump.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Iinclude tools\test_opti_host.cpp -o "%RUN%\test_opti_host.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_i18n.cpp src\i18n.cpp -o "%RUN%\test_i18n.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Iinclude tools\test_dup_host.cpp -o "%RUN%\test_dup_host.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_d3d12_host.cpp ^
@@ -65,6 +66,7 @@ call :run test_opti_host.exe "" "opti_host_english"
 >> OptiScaler.ini echo UseHQFont=true
 >> OptiScaler.ini echo TTFFontPath=C:\Windows\Fonts\msyh.ttc
 call :run test_opti_host.exe "" "opti_host_chinese"
+call :run test_i18n.exe "" "i18n_traditional"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
 for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper hdr-unknown-sdr autohdr autohdr-dark filmic advanced) do (

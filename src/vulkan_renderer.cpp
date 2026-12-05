@@ -33,6 +33,7 @@
 #include "shaders_hlsl.h"
 #include "logg.h"
 #include "settings.h"
+#include "opti_menu.h"
 
 // Embedded SPIR-V (built by tools/build_vk_shaders.bat, linked with ld -b
 // binary). Keep these at global scope: GCC 15 mangles an extern "C" symbol
@@ -282,6 +283,7 @@ private:
     bool histPq_ = false;
     bool histScRgb_ = false;
     bool histSrgb_ = false;
+    bool histVisible_ = false;
     unsigned histCounter_ = 0;
     VkColorSpaceKHR scColorSpace_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     VkExtent2D scExtent_ = {};
@@ -1283,7 +1285,7 @@ void VkRenderer::RecordPasses(VkCommandBuffer cb, const FrameSlot& slot, uint32_
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
     vk.CmdEndRenderPass(cb);
 
-    if (g_settings.hdrHistogram && histBuf_ && histMap_ && histSize_ > 0 && (++histCounter_ % 60) == 0) {
+    if (histVisible_ && histBuf_ && histMap_ && histSize_ > 0 && (++histCounter_ % 60) == 0) {
         Transition(cb, scImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -1401,8 +1403,10 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     if (hooks::QueryVulkanQueueFamily(queue, &presentFamily) && presentFamily != family_)
         return original(queue, info);
 
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive() && shaders::NeedsFilter(g_settings);
     const bool menuOpen = menu::IsOpen();
+    histVisible_ = g_settings.hdrHistogram && (menuOpen || opti_menu::Visible() || g_settings.forceFilter);
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
+                            (shaders::NeedsFilter(g_settings) || histVisible_);
     if (!wantFilter && g_guardArmed) {
         g_guardArmed = false;
         g_guardStable = false;

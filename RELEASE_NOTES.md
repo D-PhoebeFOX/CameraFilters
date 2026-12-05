@@ -1,3 +1,41 @@
+## CameraFilters v3.0.1 (2026-12-05)
+
+Follow-up to 3.0.0 focused on visibility, localization and performance. The
+v3.0.0 review fixes remain credited to **TheAutomatic**'s upstream commit
+[`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+(PR #2, MIT).
+
+### Fixes and improvements
+
+- **Tone-curve preview and histogram now actually show** in the OptiScaler tab:
+  a multi-row 48x8 ASCII curve and a 32x6 histogram replace the single
+  cramped sparkline. The standalone menu keeps its ImGui plots.
+- **Histogram is tuning-only again**: readback happens only while the menu/tab
+  is visible, every 60 frames. With the menu closed, a neutral setup remains
+  a real zero-cost passthrough.
+- **LUT defaults are RenoDX-style**: tetrahedral interpolation + display-linear
+  sampling, with `(RenoDX)` labels. A tooltip warns to use Container for HDR
+  LUTs that need headroom above paper white.
+- **Natural and Realistic presets are back**: gentle Natural (vivid/crisp) and
+  Realistic (slightly desaturated/clean), retuned for the current slider easing.
+- **Traditional Chinese** is available as its own language next to Simplified
+  Chinese. Auto detects zh-TW / zh-HK / zh-MO; Microsoft JhengHei / MingLiU are
+  used for the standalone overlay. All existing Simplified strings are kept.
+- **Banding-ramp debug view removed**: it replaced the entire frame and could
+  lock users out. Debug views are now Off / HUD mask / False colour; an existing
+  `DebugView=3` is reset to 0 on load.
+- **Performance**: half-rate HUD mask (9 taps) is now the default. A hidden
+  `PerfLog=1` diagnostic logs FPS + GPU filter time every ~2 seconds. Measured
+  on NTE D3D12: neutral bypass ~180-186 fps; a Warm preset ~176 fps, i.e. only
+  a few percent for the full active pipeline (the initial 5 fps sample was the
+  game/shader warm-up, not steady state).
+
+### Tests
+
+- **41/41 offline checks pass**, including the new Simplified/Traditional
+  conversion test and all existing pixel, HDR, LUT, FP16, RenoDRT and histogram
+  tests.
+
 ## CameraFilters v3.0.0 (2026-12-05)
 
 The look/HDR update, plus fixes for the complete independent code review in

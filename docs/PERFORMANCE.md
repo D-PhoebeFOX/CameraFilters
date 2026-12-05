@@ -69,7 +69,7 @@ buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v3.0.0 `CameraFilters.asi` is **2,788,352 bytes** (~2.66 MiB). It statically
+The v3.0.1 `CameraFilters.asi` is **2,797,056 bytes** (~2.67 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
@@ -130,7 +130,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local, 2026-12-05)
 
-`tools\run_tests.bat` builds the hosts and runs all forty checks:
+`tools\run_tests.bat` builds the hosts and runs all forty-one checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -141,6 +141,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `shader_dump` | HLSL dump + hot-reload file detection | PASS |
 | `opti_host_english` | OptiPluginInit registers one tab, 3 draws, no crash | PASS |
 | `opti_host_chinese` | CJK config path + localized draw callbacks | PASS |
+| `i18n_traditional` | Simplified -> Traditional conversion and language selection | PASS |
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
 | `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
 | `pixels_hdr-unknown-sdr` | Unknown 10-bit color space falls back to SDR (no PQ decode) | PASS |

@@ -1,4 +1,6 @@
-// CameraFilters - UI strings (English / Chinese / Japanese).
+// CameraFilters - UI strings (English / Simplified Chinese / Japanese).
+// Traditional Chinese is generated from the Simplified table with the Windows
+// LCMapStringEx Traditional mapping, so every string stays in sync.
 #pragma once
 
 namespace cfx {
@@ -9,6 +11,7 @@ enum class Lang {
     English = 1,
     Chinese = 2,
     Japanese = 3,
+    Traditional = 4,
 };
 
 // All menu strings as enum keys. The tables live in i18n.cpp.
@@ -18,6 +21,8 @@ enum class Key {
     EnableTooltip,
     PresetSection,
     PresetPick,
+    PresetNatural,
+    PresetRealistic,
     PresetWarm,
     PresetCool,
     PresetVivid,

@@ -84,19 +84,19 @@ int main()
     }
 
     // Locked look ranges (effective values after the UI easing).
-    const cfx::Preset& warm = cfx::kPresets[1];
+    const cfx::Preset& warm = cfx::kPresets[3];
     check("warm-contrast", TuneContrast(warm.contrast), 1.06f);
     check("warm-saturation", TuneSaturation(warm.saturation), 1.1125f);
-    const cfx::Preset& cool = cfx::kPresets[2];
+    const cfx::Preset& cool = cfx::kPresets[4];
     check("cool-contrast", TuneContrast(cool.contrast), 1.072f);
     check("cool-saturation", TuneSaturation(cool.saturation), 1.075f);
-    const cfx::Preset& vivid = cfx::kPresets[3];
+    const cfx::Preset& vivid = cfx::kPresets[5];
     check("vivid-contrast", TuneContrast(vivid.contrast), 1.152f);
     check("vivid-saturation", TuneSaturation(vivid.saturation), 1.3525f);
-    const cfx::Preset& vintage = cfx::kPresets[4];
+    const cfx::Preset& vintage = cfx::kPresets[6];
     check("vintage-contrast", TuneContrast(vintage.contrast), 0.94f);
     check("vintage-saturation", TuneSaturation(vintage.saturation), 0.78f);
-    const cfx::Preset& bw = cfx::kPresets[5];
+    const cfx::Preset& bw = cfx::kPresets[7];
     check("bw-contrast", TuneContrast(bw.contrast), 1.14f);
     check("bw-saturation", TuneSaturation(bw.saturation), 0.0f);
 
@@ -105,12 +105,14 @@ int main()
 
     // Keep the enum/table order in sync with the menus.
     if (cfx::kPresets[0].name != cfx::i18n::Key::PresetPick ||
-        cfx::kPresets[1].name != cfx::i18n::Key::PresetWarm ||
-        cfx::kPresets[2].name != cfx::i18n::Key::PresetCool ||
-        cfx::kPresets[3].name != cfx::i18n::Key::PresetVivid ||
-        cfx::kPresets[4].name != cfx::i18n::Key::PresetVintage ||
-        cfx::kPresets[5].name != cfx::i18n::Key::PresetBW ||
-        cfx::kPresets[6].name != cfx::i18n::Key::PresetCustom) {
+        cfx::kPresets[1].name != cfx::i18n::Key::PresetNatural ||
+        cfx::kPresets[2].name != cfx::i18n::Key::PresetRealistic ||
+        cfx::kPresets[3].name != cfx::i18n::Key::PresetWarm ||
+        cfx::kPresets[4].name != cfx::i18n::Key::PresetCool ||
+        cfx::kPresets[5].name != cfx::i18n::Key::PresetVivid ||
+        cfx::kPresets[6].name != cfx::i18n::Key::PresetVintage ||
+        cfx::kPresets[7].name != cfx::i18n::Key::PresetBW ||
+        cfx::kPresets[8].name != cfx::i18n::Key::PresetCustom) {
         ok = false;
         std::printf("FAIL preset order\n");
     }

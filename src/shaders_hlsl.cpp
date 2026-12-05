@@ -1059,14 +1059,6 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     // Debug views. HUD mask: red = text/icon, green = spatial, blue = edge.
     if (flags & FLAG_HUD_DEBUG)
     {
-        if (debugView > 2.5)
-        {
-            // Banding ramp: a smooth container-encoded gradient. It exercises
-            // the same encode path as the final image, so banding in the
-            // output is visible instead of being a UI-only pattern.
-            float g = uv.x;
-            return float4(FinishOutput(EncodeWork(float3(g, g, g))), 1.0);
-        }
         if (debugView > 1.5)
         {
             // False colour: log luminance over roughly -8..+4 stops.
@@ -1407,10 +1399,9 @@ bool NeedsFilter(const Settings& s)
     if (s.lutPath[0] != '\0' || s.debugView > 0 || s.hudDebug)
         return true;
 
-    // The histogram is populated from the filtered final frame; keep running
-    // the (otherwise neutral) pipeline while the user has it enabled.
-    if (s.hdrHistogram)
-        return true;
+    // The histogram is populated from the filtered final frame. Renderers add
+    // it to the active set only while the menu/tab is visible, so a neutral
+    // configuration stays zero-cost when nobody can see the histogram.
 
     // HDR pipeline changes that are visible even without a creative effect.
     if (s.hdrMode == 2 || s.hdrMode == 3 || s.hdrLocal > 0.001f || s.hdrBlack > 0.001f ||

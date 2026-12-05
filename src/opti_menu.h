@@ -24,6 +24,11 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin);
 // case so only one UI/input owner exists in the process.
 bool Active();
 
+// True while the OptiScaler tab was drawn recently. Used to gate expensive
+// tuning-only work (the HDR histogram readback) to the time the user can
+// actually see it.
+bool Visible();
+
 // Advances the preset crossfade. Called from the present hook so it keeps
 // running when the menu/tab is closed.
 void Tick();

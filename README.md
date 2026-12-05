@@ -96,7 +96,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
 | Distribution | **one ASI, ~2.6 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **40/40 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **41/41 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
@@ -231,7 +231,7 @@ per-effect render target and no per-frame pipeline creation. See
 | Half-resolution passes | 3 (bright + blurH + blurV), bloom only |
 | Worst-case texture taps | ~55 per pixel, only for enabled effects |
 | VRAM at 1440p, 8-byte HDR format | ~44 MB (D3D12/Vulkan), ~74 MB (D3D11 copy) |
-| Vulkan SPIR-V total | 160,396 bytes |
+| Vulkan SPIR-V total | 159,932 bytes |
 | Shader compile | ~0.4–0.5 s once at pipeline creation, never per frame |
 
 Reference cost on an RX 9070-class GPU (estimates; measure on your system):

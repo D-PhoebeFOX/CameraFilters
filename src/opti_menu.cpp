@@ -43,6 +43,7 @@ namespace opti_menu {
 namespace {
 
 const OptiPluginApi* g_api = nullptr;
+ULONGLONG g_visibleUntil = 0;
 OptiPlugin* g_plugin = nullptr;
 bool g_active = false;
 // Registration happens under OptiScaler's loader lock, so the diagnostic log
@@ -175,9 +176,11 @@ std::wstring PickCjkFontW(int language)
     GetWindowsDirectoryW(winDir, MAX_PATH);
     const std::wstring dir = std::wstring(winDir) + L"\\Fonts\\";
     const wchar_t* zh[] = { L"msyh.ttc", L"msyhbd.ttc", L"simhei.ttf", L"simsun.ttc", nullptr };
+    const wchar_t* tw[] = { L"msjh.ttc", L"msjhbd.ttc", L"mingliu.ttc", L"kaiu.ttf", L"msyh.ttc", nullptr };
     const wchar_t* ja[] = { L"YuGothR.ttc", L"YuGothM.ttc", L"meiryo.ttc", L"msgothic.ttc", L"msmincho.ttc", nullptr };
     const wchar_t* any[] = { L"msyh.ttc", L"simhei.ttf", L"msgothic.ttc", L"malgun.ttf", L"simsun.ttc", nullptr };
-    const wchar_t** lists[3] = { language == 3 ? ja : zh, language == 3 ? zh : ja, any };
+    const wchar_t** primary = language == 3 ? ja : (language == 4 ? tw : zh);
+    const wchar_t** lists[3] = { primary, zh, any };
     for (const wchar_t** list : lists) {
         for (int i = 0; list[i]; ++i) {
             const std::wstring p = dir + list[i];
@@ -910,13 +913,12 @@ void DrawHudSection()
         i18n::Tr3("Off", "关闭", "オフ"),
         i18n::Tr3("HUD mask", "HUD 遮罩", "HUD マスク"),
         i18n::Tr3("False colour", "伪色曝光", "フォールスカラー"),
-        i18n::Tr3("Banding ramp", "色带渐变", "バンディングランプ"),
     };
     int debugView = g_settings.debugView;
-    if (debugView < 0 || debugView > 3)
+    if (debugView < 0 || debugView > 2)
         debugView = 0;
     if (g_api->Combo && g_api->Combo(i18n::Tr3("Debug view", "调试视图", "デバッグ表示"),
-                                     &debugView, kDebugViews, 4, nullptr)) {
+                                     &debugView, kDebugViews, 3, nullptr)) {
         g_settings.debugView = debugView;
         g_settings.hudDebug = debugView == 1; // legacy mirror
         settings::SetInt("DebugView", debugView);
@@ -924,9 +926,9 @@ void DrawHudSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    HelpMarker(Help("HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance. Banding ramp shows the container encode.",
-                    "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。色带渐变显示容器编码。",
-                    "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度、バンディングランプはコンテナのエンコードを表示します。"));
+    HelpMarker(Help("HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance.",
+                    "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。",
+                    "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度を表示します。"));
 }
 
 void DrawBloomSection()
@@ -1039,11 +1041,11 @@ void DrawLutSection()
 
     const char* kSpaces[] = {
         i18n::Tr3("Container (original)", "容器空间（原方案）", "コンテナ（元）"),
-        "sRGB", i18n::Tr3("Display linear", "显示线性", "表示リニア"),
+        "sRGB", i18n::Tr3("Display linear (RenoDX)", "显示线性（RenoDX）", "表示リニア（RenoDX）"),
     };
     int space = g_settings.lutSpace;
     if (space < 0 || space > 2)
-        space = 0;
+        space = 2;
     if (g_api->Combo && g_api->Combo(i18n::Tr3("LUT colour space", "LUT 色彩空间", "LUT 色空間"),
                                      &space, kSpaces, 3, nullptr)) {
         g_settings.lutSpace = space;
@@ -1051,8 +1053,8 @@ void DrawLutSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    HelpMarker(Help("Container keeps the old behaviour. sRGB / display linear convert before and after the LUT, for LUTs authored in those spaces.",
-                    "容器空间保持原行为。sRGB / 显示线性会在 LUT 前后转换，适用于在这些空间中制作的 LUT。",
+    HelpMarker(Help("Container keeps the old behaviour. sRGB / display linear convert before and after the LUT, for LUTs authored in those spaces. Display linear is the RenoDX-style default; use Container for HDR LUTs that need headroom above paper white.",
+                    "容器空间保持原行为。sRGB / 显示线性会在 LUT 前后转换，适用于在这些空间中制作的 LUT。显示线性是 RenoDX 风格默认值；需要纸白以上 HDR 余量的 LUT 请用容器空间。",
                     "コンテナは従来通り。sRGB / 表示リニアは LUT の前後で変換し、その空間向け LUT に使います。"));
 
     SliderRow(i18n::Tr3("LUT strength", "LUT 强度", "LUT 強度"),
@@ -1063,6 +1065,70 @@ void DrawLutSection()
 
     if (g_status[0])
         TextDisabled(g_status);
+}
+
+void DrawAsciiCurve(int mode, float strength)
+{
+    // A multi-row plot reads much better in OptiScaler's text-only tab than the
+    // old one-line sparkline. 48x8 is wide enough for the log2 input ramp and
+    // still fits the tab width.
+    constexpr int kCols = 48;
+    constexpr int kRows = 8;
+    float samples[64] = {};
+    curve_preview::Build(samples, 64, mode, strength);
+    std::vector<std::string> grid(kRows, std::string(kCols, ' '));
+    int prevRow = -1;
+    for (int x = 0; x < kCols; ++x) {
+        const int sample = (x * 63) / (kCols - 1);
+        float y = samples[sample];
+        y = y < 0.0f ? 0.0f : (y > 1.0f ? 1.0f : y);
+        int row = (kRows - 1) - static_cast<int>(y * (kRows - 1) + 0.5f);
+        if (row < 0)
+            row = 0;
+        if (row >= kRows)
+            row = kRows - 1;
+        if (prevRow >= 0) {
+            const int lo = prevRow < row ? prevRow : row;
+            const int hi = prevRow < row ? row : prevRow;
+            for (int r = lo; r <= hi; ++r)
+                grid[r][x] = '*';
+        } else {
+            grid[row][x] = '*';
+        }
+        prevRow = row;
+    }
+    for (const auto& line : grid)
+        TextDisabled(line.c_str());
+    TextDisabled(i18n::Tr3("input dark -> bright", "输入 暗 -> 亮", "入力 暗 -> 明"));
+}
+
+void DrawAsciiHistogram(const float* bins, int count)
+{
+    constexpr int kCols = 32;
+    constexpr int kRows = 6;
+    if (!bins || count <= 0)
+        return;
+    float maxv = 0.0f;
+    for (int i = 0; i < count; ++i)
+        maxv = bins[i] > maxv ? bins[i] : maxv;
+    if (maxv <= 0.0f)
+        return;
+    std::vector<std::string> grid(kRows, std::string(kCols, ' '));
+    for (int c = 0; c < kCols; ++c) {
+        const int a = (c * count) / kCols;
+        const int b = ((c + 1) * count) / kCols;
+        float v = 0.0f;
+        for (int i = a; i < b && i < count; ++i)
+            v = bins[i] > v ? bins[i] : v;
+        const float norm = v / maxv;
+        for (int r = 0; r < kRows; ++r) {
+            if (norm >= static_cast<float>(r + 1) / static_cast<float>(kRows))
+                grid[(kRows - 1) - r][c] = '#';
+        }
+    }
+    for (const auto& line : grid)
+        TextDisabled(line.c_str());
+    TextDisabled(i18n::Tr3("shadow -> highlight", "阴影 -> 高光", "シャドウ -> ハイライト"));
 }
 
 void DrawHdrSection()
@@ -1177,24 +1243,20 @@ void DrawHdrSection()
     TextDisabled(modeNote);
 
     {
-        char spark[49];
-        curve_preview::BuildAscii(spark, sizeof(spark), g_settings.toneCurve, g_settings.curveStrength);
         TextDisabled(i18n::Tr3("Tone curve preview", "色调曲线预览", "トーンカーブプレビュー"));
-        TextDisabled(spark);
+        DrawAsciiCurve(g_settings.toneCurve, g_settings.curveStrength);
     }
 
     CheckboxRow(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图", "HDR 輝度ヒストグラム"),
                 &g_settings.hdrHistogram, "HdrHistogram", false,
-                i18n::Tr3("Reads back a 64x64 sample of the final frame about once per second (-10..+6 stops around paper white).",
+                i18n::Tr3("Reads back a 64x64 sample of the final frame about once per second while this tab is open (-10..+6 stops around paper white).",
                           "每秒左右回读最终画面的 64x64 采样（纸白附近 -10..+6 档）。",
                           "最終フレームの 64x64 サンプルを約1秒ごとに読み戻します（ペーパーホワイト基準 -10..+6 段）。"));
     if (g_settings.hdrHistogram) {
         static float bins[cfx::histogram::kBins];
         if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
-            char spark[cfx::histogram::kBins + 1];
-            cfx::histogram::BuildAscii(spark, sizeof(spark), bins, cfx::histogram::kBins);
             TextDisabled(i18n::Tr3("Histogram", "直方图", "ヒストグラム"));
-            TextDisabled(spark);
+            DrawAsciiHistogram(bins, cfx::histogram::kBins);
         } else {
             TextDisabled(i18n::Tr3("Histogram: waiting for a filtered frame.",
                                    "直方图：等待滤镜帧。", "ヒストグラム：フィルター済みフレーム待ち。"));
@@ -1245,16 +1307,17 @@ void DrawLanguageSection()
     Section(i18n::Tr3("Language", "语言", "言語"));
 
     const bool ready = g_optiFontReadyAtLaunch;
-    const char* items[4] = {
+    const char* items[5] = {
         i18n::Tr3("Auto", "自动", "自動"),
         "English",
-        ready ? "中文" : "Chinese",
+        ready ? "简体中文" : "Chinese (Simplified)",
         ready ? "日本語" : "Japanese",
+        ready ? "繁體中文" : "Chinese (Traditional)",
     };
     int sel = g_settings.language;
-    if (sel < 0 || sel > 3)
+    if (sel < 0 || sel > 4)
         sel = 0;
-    if (g_api->Combo && g_api->Combo("##cfx_lang", &sel, items, 4, nullptr)) {
+    if (g_api->Combo && g_api->Combo("##cfx_lang", &sel, items, 5, nullptr)) {
         g_settings.language = sel;
         settings::SetInt("Language", sel);
         i18n::SetLanguage(static_cast<i18n::Lang>(sel));
@@ -1270,9 +1333,9 @@ void DrawLanguageSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    HelpMarker(i18n::Tr3("UI language. Auto follows Windows; CJK needs a font in OptiScaler.ini.",
-                         "界面语言。自动跟随 Windows；中日文需要 OptiScaler.ini 里的字体。",
-                         "UI 言語。自動は Windows に追従。CJK は OptiScaler.ini のフォントが必要です。"));
+    HelpMarker(i18n::Tr3("UI language. Auto follows Windows; CJK needs a font in OptiScaler.ini. Simplified and Traditional Chinese are separate.",
+                         "界面语言。自动跟随 Windows；中日文需要 OptiScaler.ini 里的字体。简体和繁体中文是独立选项。",
+                         "UI 言語。自動は Windows に追従。CJK は OptiScaler.ini のフォントが必要です。簡体字と繁体字は別々に選べます。"));
 
     if (!ready) {
         TextColored(0.95f, 0.78f, 0.25f, 1.0f,
@@ -1411,6 +1474,7 @@ void DrawTab(void*)
     if (!g_api || !g_active)
         return;
 
+    g_visibleUntil = GetTickCount64() + 250;
     EnsureStartupLogged();
 
     // Snapshot the font state BEFORE TickFontGuard can write the INI. If it
@@ -1638,6 +1702,11 @@ bool Register(const OptiPluginApi* api, OptiPlugin* plugin)
 bool Active()
 {
     return g_active;
+}
+
+bool Visible()
+{
+    return g_active && g_visibleUntil != 0 && GetTickCount64() < g_visibleUntil;
 }
 
 } // namespace opti_menu

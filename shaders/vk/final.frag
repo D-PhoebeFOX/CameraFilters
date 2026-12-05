@@ -130,12 +130,6 @@ void main()
     // Debug views. HUD mask: red = text/icon, green = spatial, blue = edge.
     if ((ubo.flags & FLAG_HUD_DEBUG) != 0)
     {
-        if (ubo.debugView > 2.5)
-        {
-            float g = vUv.x;
-            outColor = vec4(FinishOutput(EncodeWork(vec3(g))), 1.0);
-            return;
-        }
         if (ubo.debugView > 1.5)
         {
             vec3 lin = raw;

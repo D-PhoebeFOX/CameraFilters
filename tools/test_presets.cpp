@@ -11,9 +11,10 @@
 
 int main()
 {
-    wchar_t tmp[MAX_PATH] = {};
-    GetCurrentDirectoryW(MAX_PATH, tmp);
-    const std::filesystem::path root = std::filesystem::path(tmp) / L"preset_test";
+    wchar_t tmpPath[MAX_PATH] = {};
+    GetTempPathW(MAX_PATH, tmpPath);
+    const std::filesystem::path root =
+        std::filesystem::path(tmpPath) / (L"cfx_preset_test_" + std::to_wstring(GetCurrentProcessId()));
     std::error_code ec;
     std::filesystem::remove_all(root, ec);
     std::filesystem::create_directories(root, ec);
@@ -28,11 +29,17 @@ int main()
     p.midtoneContrast = 1.05f;
 
     bool ok = true;
+    std::printf("root=%ls\n", root.c_str());
+    std::fflush(stdout);
     if (!cfx::preset_store::Save("Test Look", p)) {
         std::printf("save failed\n");
         ok = false;
     }
+    std::printf("save done\n");
+    std::fflush(stdout);
     const int idx = cfx::preset_store::Find("test look"); // case-insensitive
+    std::printf("find idx=%d\n", idx);
+    std::fflush(stdout);
     if (idx < 0) {
         std::printf("find failed\n");
         ok = false;
@@ -48,6 +55,8 @@ int main()
         std::printf("delete failed\n");
         ok = false;
     }
+    std::printf("delete done\n");
+    std::fflush(stdout);
     if (cfx::preset_store::Find("Test Look") >= 0) {
         std::printf("delete did not remove the entry\n");
         ok = false;

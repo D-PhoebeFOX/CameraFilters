@@ -1,5 +1,47 @@
 # Changelog
 
+## v3.0.1 — 2026-12-05
+
+Follow-up to 3.0.0: UI/visibility fixes, Traditional Chinese, the restored
+Natural/Realistic presets, and performance work. The v3.0.0 review fixes are
+still based on **TheAutomatic**'s upstream commit
+[`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+(PR #2), merged under the MIT license.
+
+### Fixes
+
+- **Tone-curve preview and histogram are visible again**: the OptiScaler tab now
+  draws a multi-row 48x8 ASCII curve and a 32x6 histogram instead of a single
+  cramped line; the standalone menu keeps its ImGui plots.
+- **Histogram no longer costs gameplay FPS**: readback is gated to while the
+  standalone menu / OptiScaler tab is visible, and refreshed every 60 frames
+  instead of every 60. A neutral configuration stays a true zero-cost bypass
+  when the menu is closed.
+- **LUT defaults now follow the RenoDX-style path**: tetrahedral interpolation
+  and display-linear sampling are selected by default and labelled
+  `(RenoDX)`. The UI warns to use Container for HDR LUTs that need headroom
+  above paper white.
+- **Natural and Realistic presets restored**: the old gentle Natural
+  (vivid/crisp) and Realistic (slightly desaturated/clean) looks are back,
+  adapted to the current eased slider ranges.
+- **Traditional Chinese**: added as a separate language next to Simplified
+  Chinese. Auto detects zh-TW / zh-HK / zh-MO; the Traditional UI is generated
+  from the Simplified table with `LCMapStringEx` and uses Microsoft JhengHei /
+  MingLiU fonts.
+- **Banding-ramp debug view removed**: it replaced the whole frame and could
+  lock users out. Debug views are now Off / HUD mask / False colour; stale
+  `DebugView=3` values reset to 0 on load.
+- **Performance**: half-rate HUD mask is now the default (9 taps instead of 13),
+  and a hidden `PerfLog=1` diagnostic logs present-hook FPS + GPU filter time
+  every ~2 seconds. Neutral bypass and active-preset cost were measured on the
+  NTE D3D12 build.
+
+### Tests
+
+- **41/41 offline checks pass**, including the new Simplified/Traditional
+  conversion test, all LUT/FP16/HDR/RenoDRT pixel tests, histogram readback and
+  the neutral passthrough.
+
 ## v3.0.0 — 2026-12-05
 
 3.0.0 rolls up the 2.3/2.4 look and HDR work and fixes the full independent
