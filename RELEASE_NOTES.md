@@ -10,6 +10,82 @@ Several fixes are based on **TheAutomatic**'s upstream commit
 ("SWF(bug): fix verified v2.2.1 review findings from issue #1 (#2)"),
 merged and extended here under the project's MIT license. Thank you!
 
+### What's new since v2.2.1
+
+v3.0.0 is the largest color, HDR and workflow update since 2.2.1. The full
+technical breakdown:
+
+#### RenoDX / color pipeline
+
+- **RenoDRT full** - a complete RenoDX-style display transform: luminance
+  highlights, shadows, 18%-grey midtone contrast, flare, Hermite-spline peak
+  rolloff, OkLab dechroma / saturation / hue correction, and luminance or
+  per-channel scaling. Neutral defaults keep the previous look.
+- **RenoDRT tone-map branches** - choose **Hermite**, **Daniele** or
+  **Neutwo**. Daniele is normalized to peak = 1; Neutwo keeps
+  paper-white-relative HDR headroom.
+- **OkLab / ICtCp hue handling** - the RenoDRT hue stage can work in OkLab or
+  ICtCp. ICtCp uses the Dolby BT.709 -> LMS matrix, PQ-encoded LMS and the
+  standard IPT matrices.
+- **New tone curves** - **DICE**, **Frostbite** and **Neutral** join the
+  existing ACES, Reinhard and Filmic curves. Curve strength blends back to the
+  uncurved image.
+- **RenoDX-style grading** - highlights, shadows, midtone contrast and
+  grey-axis hue rotation, all neutral by default.
+- **LUT 2.0** - tetrahedral interpolation, LUT strength, a container / sRGB /
+  display-linear colour-space bridge, PQ-shaped sampling so scRGB highlights
+  above 80 nits survive, and a 65^3 size cap with exception-safe loading.
+- **Film grain and debug views** - density-weighted, coloured grain with
+  highlight falloff; HUD-mask, false-colour log-luminance and banding-ramp
+  debug views (`HudDebug` migrates to `DebugView=1`).
+
+#### HDR / display
+
+- **HDR display management** - peak luminance, SDR white and Windows HDR state
+  from IDXGIOutput6 + DisplayConfig, a one-click Windows HDR toggle, and
+  "use display SDR white".
+- **HdrContainer override** - force HDR10 PQ or SDR when a game never calls
+  `SetColorSpace1` (late injection, launchers, engine quirks).
+- **Gamut and scRGB fixes** - gamut mapping now actually compresses
+  out-of-gamut colours, negative scRGB components survive, and the LUT no
+  longer clips scRGB highlights above 80 nits.
+- **Unknown 10-bit fallback** - a 10-bit swap chain with no observed colour
+  space now defaults to G22 SDR instead of being decoded as PQ.
+- **FP16 intermediates** - optional R16G16B16A16_FLOAT graded/bloom targets on
+  D3D11 (typeless), D3D12 and Vulkan: less bandwidth, more precision for
+  HDR/LUT work.
+- **Real HDR luminance histogram** - 64 log2 bins, 64x64 sample readback of the
+  final frame, -10..+6 stops around paper white, PQ / scRGB / sRGB / UNORM
+  support on D3D11, D3D12 and Vulkan. Off by default; enable only while tuning.
+
+#### Performance
+
+- **Zero-cost neutral passthrough** - when every effect is neutral, the
+  renderers skip the filter pipeline entirely: no back-buffer work, no PSOs,
+  no intermediate targets, no shader passes.
+- **Histogram opt-in** - `HdrHistogram=0` by default, so there is no periodic
+  full-frame readback unless requested.
+- **Existing 2.2.x wins remain** - merged single-pass grade/tone/LUT, Vulkan
+  single-pass, LUT in the merged pass, and the 9-tap half-rate HUD mask.
+
+#### Workflow / UI
+
+- **Global user presets** - named looks in
+  `%LOCALAPPDATA%\CameraFilters\presets.ini`, with load/delete and optional
+  per-game auto-apply, shared by the standalone menu and the OptiScaler tab.
+- **Updated built-in presets** - all presets carry the new RenoDRT / highlight /
+  shadow / contrast / hue fields.
+- **Shader dump / hot reload** - dump the embedded HLSL to
+  `CameraFilters_shaders/hlsl`; D3D11/D3D12 recompile edited files without a
+  restart. Vulkan stays precompiled SPIR-V.
+- **CPU tone-curve preview** - an ImGui plot in the standalone menu and an
+  ASCII sparkline in the OptiScaler tab, with no shader compile or extra pass.
+- **DLSS / Streamline / FG status** - detects loaded upscalers and shows when a
+  secondary frame-generation output owns the filter.
+- **UI/QoL fixes** - focus-gated F10/F12, balanced cursor, scrollable menu,
+  Reset preserves language/font, long-path-safe INI/log, and no failed-ImGui
+  init leak.
+
 ### Stability / correctness (issue #1)
 
 - Thread-safe ImGui input, Vulkan bloom orientation, and the D3D12 menu on the
@@ -35,30 +111,30 @@ merged and extended here under the project's MIT license. Thank you!
 - Smaller UI/hook fixes: focus-gated hotkeys, balanced cursor, scrollable menu,
   Reset preserves language, long-path-safe INI/log, no failed-init leak.
 
-### New
+### New (quick list)
 
-- **Global user presets** — save named looks to
+- **Global user presets** - save named looks to
   `%LOCALAPPDATA%\CameraFilters\presets.ini`, load/delete them, and optionally
   remember one per game.
-- **RenoDRT full** — luminance highlights/shadows/contrast/flare, Hermite peak
+- **RenoDRT full** - luminance highlights/shadows/contrast/flare, Hermite peak
   rolloff, OkLab dechroma/saturation/hue correction, luminance or per-channel
   scaling.
-- **HDR display management** — peak / SDR white / Windows HDR state from
+- **HDR display management** - peak / SDR white / Windows HDR state from
   IDXGIOutput6 + DisplayConfig, with a Windows HDR toggle and "use display SDR
   white".
-- **FP16 intermediate targets** — D3D11 typeless + D3D12/Vulkan
+- **FP16 intermediate targets** - D3D11 typeless + D3D12/Vulkan
   R16G16B16A16_FLOAT targets for the graded/bloom passes.
-- **Shader dump / hot reload** — dump the HLSL passes and let D3D11/D3D12
+- **Shader dump / hot reload** - dump the HLSL passes and let D3D11/D3D12
   recompile edited files without restarting.
-- **Upscaler / FG status** — detects DLSS, Streamline, FSR and XeSS modules and
+- **Upscaler / FG status** - detects DLSS, Streamline, FSR and XeSS modules and
   shows when a frame-generation output is active.
-- **Tone-curve preview** — a CPU-drawn curve in the standalone menu and an ASCII
+- **Tone-curve preview** - a CPU-drawn curve in the standalone menu and an ASCII
   sparkline in the OptiScaler tab, so it costs no shader compile time.
-- **HDR luminance histogram** — real low-rate readback of the final frame on
+- **HDR luminance histogram** - real low-rate readback of the final frame on
   D3D11/D3D12/Vulkan, plotted in the HDR section.
-- **RenoDRT branches** — Daniele and Neutwo tone-map methods and an ICtCp hue
+- **RenoDRT branches** - Daniele and Neutwo tone-map methods and an ICtCp hue
   space option.
-- **Zero-cost neutral passthrough** — with every setting at its default, the
+- **Zero-cost neutral passthrough** - with every setting at its default, the
   plugin performs no shader passes. The HDR histogram is off by default and can
   be enabled only when tuning.
 
@@ -68,6 +144,35 @@ merged and extended here under the project's MIT license. Thank you!
 - Old INI keys keep working; FP16 can be disabled in **Other**.
 - Vulkan still uses precompiled SPIR-V; shader hot reload is D3D11/D3D12 only.
 - 40/40 offline checks pass.
+
+### Install
+
+1. Remove every old `CameraFilters.asi` from the game folder and other plugin
+   folders. Keep exactly one:
+   ```
+   <game>\OptiScaler\plugins\CameraFilters.asi
+   ```
+2. Start the game and open the OptiScaler menu (**Insert** by default).
+3. Open **PLUGINS -> Camera Filters**, tick **Enable filters**, then pick a
+   preset.
+4. The log should start with `CameraFilters 3.0.0 loaded`. The status line
+   under the checkbox should read **Filter is running** (or
+   **Filters are neutral (zero-cost passthrough)** when everything is neutral).
+
+If your OptiScaler build does not render plugin tabs, add this to
+`CameraFilters.ini` to keep the F12 standalone menu:
+
+```ini
+[CameraFilters]
+StandaloneMenu=1
+```
+
+### SHA-256
+
+```
+CameraFilters.asi                  1070913B7AB67D33BED4D30ED228CEEA277CF14DF5473973C2BFE8A95C38386A
+CameraFilters-v3.0.0-win64.zip     AA7708D6146030CD8793DAF771F86CCDDD60BEBE58784FCC93A87324BFF35F01
+```
 
 ## CameraFilters v2.3.0 (unreleased)
 
