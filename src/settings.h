@@ -30,6 +30,8 @@ void SetString(const char* key, const char* value);
 // paper white / peak so sharing one ASI between games does not leak settings.
 float GetGameFloat(const char* key, float defaultValue);
 void SetGameFloat(const char* key, float value);
+void GetGameString(const char* key, char* out, size_t outSize, const char* defaultValue);
+void SetGameString(const char* key, const char* value);
 const char* GameName();
 
 // Full path of the INI file (for the menu to display).

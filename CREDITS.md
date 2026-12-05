@@ -30,6 +30,23 @@ lifetimes and resize safety, loader-lock-safe hooks, HDR/bloom/sharpen/grain/DoF
 shader fixes, `.cube` DOMAIN_MIN/MAX, C-locale settings and the CJK font
 sentinel out-of-bounds fix.
 
+## Independent code review
+
+**Matheus Ferreira de Souza ([@MatheusFerreiraS](https://github.com/MatheusFerreiraS))**
+
+The v3.0.0 stability work is based on his full independent review of v2.2.1
+([issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1)): ImGui
+thread safety, Vulkan orientation/queue/semaphore handling, D3D12 swap-chain and
+descriptor lifetimes, unload/hook races, HDR gamut/LUT/color-space correctness,
+LUT allocation limits, build/CI hygiene, and the long list of smaller findings.
+His severity triage and concrete reproductions made every fix verifiable.
+Thank you!
+
+Several of the v3.0.0 fixes were first drafted in
+[TheAutomatic/CameraFilters PR #2](https://github.com/TheAutomatic/CameraFilters/pull/2),
+upstream commit [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+(MIT), and were merged/extended here. Thank you, **TheAutomatic**.
+
 ## Host and plugin API
 
 **OptiScaler — OptiScaler contributors**
@@ -61,6 +78,16 @@ sentinel out-of-bounds fix.
 
 - The `(2.51, 0.03, 2.43, 0.59, 0.14)` ACES approximation used by the tone-curve
   option.
+
+**RenoDX — RenoDRT Hermite rolloff and HDR tooling ideas**
+<https://github.com/clshortfuse/renodx> (MIT, Copyright (c) 2025 Carlos Lopez Jr.)
+
+- The normalised Hermite-spline rolloff used by the optional RenoDRT tone curve
+  is adapted from RenoDX's `src/shaders/tonemap/hermite_spline.hlsl`.
+- DICE / Frostbite curve selection, density-weighted film grain, tetrahedral LUT
+  interpolation and the highlight/shadow grading controls are independent
+  implementations based on the same public techniques.
+- Full license text: `LICENSES/MIT-RenoDX.txt`.
 
 **Erik Reinhard et al. — Reinhard tone mapping**
 

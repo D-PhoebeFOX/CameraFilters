@@ -42,9 +42,13 @@ enum {
     FLAG_MERGED = 1048576,
     FLAG_HUD_DEBUG = 2097152,
     FLAG_HUD_HALF = 4194304,
+    FLAG_GRADE_EXT = 8388608,   // highlights/shadows/midtone/hue active
+    FLAG_LUT_TETRA = 16777216,  // tetrahedral LUT interpolation
+    FLAG_GRAIN_FILM = 33554432, // RenoDX-style film grain
+    FLAG_RENODRT = 67108864,    // RenoDRT already produced display-relative output
 };
 
-// Matches the HLSL cbuffer CBFilters layout exactly: 16 float4 rows = 256 bytes.
+// Matches the HLSL cbuffer CBFilters layout exactly: 18 float4 rows = 288 bytes.
 struct CB {
     int flags;
     float frame;
@@ -98,8 +102,16 @@ struct CB {
     float levelBlack, levelWhite, levelMid, curveStrength;
     float toneCurve, clarityStrength, clarityRadius, debandThreshold;
     float debandRadius, multiScaleBloom, hudProtect, hudMargin;
+    // RenoDX-inspired additions. Neutral defaults keep the old image.
+    float highlights, shadows, midtoneContrast, hueShift;
+    float lutStrength, lutInterp, lutSpace, debugView;
+    float renoDrtMidGray, renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection;
+    float renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod;
+    float renoPad0, renoPad1, renoPad2, renoPad3;
 };
-static_assert(sizeof(CB) == 256, "CB layout must match the HLSL cbuffer");
+// 21 float4 rows. The D3D12 ring buffer still aligns every slice to 256 bytes.
+static_assert(sizeof(CB) == 336, "CB layout must match the HLSL cbuffer");
+static_assert(sizeof(CB) <= 512, "D3D12 CB slice must hold the whole struct");
 
 // Perceptual smoothing applied on the CPU before values reach the shader.
 // The UI keeps a readable range, but exposure/brightness are scaled down so a
@@ -149,6 +161,9 @@ struct CBFormatFlags {
     bool isPq = false;
     bool isScRgb = false;
     bool isSrgbUnorm = false;
+    // 10-bit swap chain format. Used only to let an explicit HdrMode override
+    // the conservative SDR color-space fallback when SetColorSpace1 was missed.
+    bool isTenBit = false;
     // Renderer supports the single-pass display path (final writes rt1, then a
     // cheap copy to the back buffer). Vulkan stays two-pass for now.
     bool allowMerged = false;
@@ -157,6 +172,15 @@ struct CBFormatFlags {
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
             int lutSize, float peakNits, const CBFormatFlags& fmtFlags);
+
+// True when at least one effect would change the image. When false the
+// renderers bypass the filter completely (zero extra GPU passes).
+bool NeedsFilter(const Settings& s);
+
+// Effective PQ output decision. SetColorSpace1 is not always observed, so a
+// 10-bit UNORM swap chain defaults to SDR unless the user explicitly selects
+// HDR10/AutoHDR. Shared by FillCB and the histogram readback paths.
+bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags);
 
 } // namespace shaders
 } // namespace cfx

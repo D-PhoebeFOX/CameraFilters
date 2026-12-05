@@ -101,15 +101,20 @@ void main()
         if (ubo.hdrLocal > 0.001)
             knee = mix(peakRel * 0.85, peakRel * 0.55, clamp(avg / max(peakRel, 1e-3), 0.0, 1.0) * ubo.hdrLocal);
 
-        // Native HDR: higher paper white = brighter (203 = neutral). SDR-in-HDR
-        // already maps SDR white to paper white in FromDisplayLinear.
-        if ((ubo.flags & FLAG_SDR_IN_HDR) == 0)
-            c *= pow(max(ubo.hdrPaperWhite, 1.0) / 203.0, 0.5);
+        if ((ubo.flags & FLAG_RENODRT) == 0)
+        {
+            // Native HDR: higher paper white = brighter (203 = neutral). SDR-in-HDR
+            // already maps SDR white to paper white in FromDisplayLinear.
+            if ((ubo.flags & FLAG_SDR_IN_HDR) == 0)
+                c *= pow(max(ubo.hdrPaperWhite, 1.0) / 203.0, 0.5);
 
-        if ((ubo.flags & FLAG_BLOOM) != 0)
+            if ((ubo.flags & FLAG_BLOOM) != 0)
+                c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity * (1.0 - hudSpatial);
+
+            c = ToneMapDisplayLinear(c, knee);
+        }
+        if (((ubo.flags & FLAG_RENODRT) != 0) && ((ubo.flags & FLAG_BLOOM) != 0))
             c += SampleBloomWorkLinear(vUv) * ubo.bloomIntensity * (1.0 - hudSpatial);
-
-        c = ToneMapDisplayLinear(c, knee);
         c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
     }
     else if (srgb)

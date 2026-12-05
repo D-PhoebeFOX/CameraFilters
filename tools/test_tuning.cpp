@@ -73,6 +73,14 @@ int main()
         range(label, p.vignette, 0.0f, 1.0f);
         std::snprintf(label, sizeof(label), "preset[%d].grain", i);
         range(label, p.grain, 0.0f, 0.5f);
+        std::snprintf(label, sizeof(label), "preset[%d].highlights", i);
+        range(label, p.highlights, -1.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].shadows", i);
+        range(label, p.shadows, -1.0f, 1.0f);
+        std::snprintf(label, sizeof(label), "preset[%d].midtoneContrast", i);
+        range(label, p.midtoneContrast, 0.5f, 1.5f);
+        std::snprintf(label, sizeof(label), "preset[%d].hueShift", i);
+        range(label, p.hueShift, -1.0f, 1.0f);
     }
 
     // Locked look ranges (effective values after the UI easing).
@@ -91,6 +99,9 @@ int main()
     const cfx::Preset& bw = cfx::kPresets[5];
     check("bw-contrast", TuneContrast(bw.contrast), 1.14f);
     check("bw-saturation", TuneSaturation(bw.saturation), 0.0f);
+
+    static_assert(sizeof(CB) == 336, "CB layout changed; update the Vulkan UBO and D3D12 slice size");
+    static_assert(sizeof(CB) <= 512, "D3D12 constant-buffer slices are 512 bytes");
 
     // Keep the enum/table order in sync with the menus.
     if (cfx::kPresets[0].name != cfx::i18n::Key::PresetPick ||

@@ -22,8 +22,9 @@ namespace settings {
 
 namespace {
 
-wchar_t g_iniPathW[MAX_PATH] = {};
-char g_iniPathUtf8[MAX_PATH] = {};
+constexpr DWORD kMaxPath = 32768;
+wchar_t g_iniPathW[kMaxPath] = {};
+char g_iniPathUtf8[kMaxPath * 4] = {};
 char g_gameName[128] = {};
 const wchar_t* kSection = L"CameraFilters";
 const wchar_t* kGamesSection = L"Games";
@@ -92,13 +93,64 @@ std::wstring FormatFloatC(float value)
 
 void Load()
 {
-    wchar_t exePath[MAX_PATH] = {};
-    GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+    wchar_t exePath[kMaxPath] = {};
+    const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, kMaxPath);
+    if (exeLen == 0 || exeLen >= kMaxPath)
+        exePath[kMaxPath - 1] = L'\0';
     wcscpy_s(g_iniPathW, exePath);
     wchar_t* slash = wcsrchr(g_iniPathW, L'\\');
     if (slash)
         slash[1] = L'\0';
     wcscat_s(g_iniPathW, L"CameraFilters.ini");
+
+    // Some editors save the INI as UTF-8 with a BOM. Windows profile APIs do
+    // not recognise the first section then, which looks like "all settings
+    // reset". Convert it to UTF-16LE with a BOM (the format the profile APIs
+    // write) so non-ASCII paths survive later saves too.
+    {
+        HANDLE in = CreateFileW(g_iniPathW, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (in != INVALID_HANDLE_VALUE) {
+            BYTE bom[3] = {};
+            DWORD got = 0;
+            const BOOL ok = ReadFile(in, bom, 3, &got, nullptr);
+            if (ok && got == 3 && bom[0] == 0xEF && bom[1] == 0xBB && bom[2] == 0xBF) {
+                LARGE_INTEGER zero = {};
+                SetFilePointerEx(in, zero, nullptr, FILE_BEGIN);
+                std::vector<char> data;
+                char chunk[4096];
+                DWORD n = 0;
+                while (ReadFile(in, chunk, sizeof(chunk), &n, nullptr) && n > 0)
+                    data.insert(data.end(), chunk, chunk + n);
+                CloseHandle(in);
+                if (data.size() >= 3) {
+                    const char* utf8 = data.data() + 3;
+                    const int utf8Len = static_cast<int>(data.size() - 3);
+                    const int wlen = MultiByteToWideChar(CP_UTF8, 0, utf8, utf8Len, nullptr, 0);
+                    std::wstring wide;
+                    if (wlen > 0) {
+                        wide.resize(static_cast<size_t>(wlen));
+                        MultiByteToWideChar(CP_UTF8, 0, utf8, utf8Len, wide.data(), wlen);
+                    }
+                    HANDLE out = CreateFileW(g_iniPathW, GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS,
+                                             FILE_ATTRIBUTE_NORMAL, nullptr);
+                    if (out != INVALID_HANDLE_VALUE) {
+                        if (!wide.empty()) {
+                            const unsigned char utf16Bom[2] = { 0xFF, 0xFE };
+                            WriteFile(out, utf16Bom, sizeof(utf16Bom), &n, nullptr);
+                            WriteFile(out, wide.data(), static_cast<DWORD>(wide.size() * sizeof(wchar_t)), &n,
+                                      nullptr);
+                        } else {
+                            WriteFile(out, utf8, static_cast<DWORD>(utf8Len), &n, nullptr);
+                        }
+                        CloseHandle(out);
+                    }
+                }
+            } else {
+                CloseHandle(in);
+            }
+        }
+    }
 
     // Game executable name for the [Games] per-game overrides.
     const wchar_t* exeName = wcsrchr(exePath, L'\\');
@@ -113,10 +165,22 @@ void Load()
     // Keep a copy of the config as it was at startup. WritePrivateProfileString
     // is not atomic, so a crash during a save can otherwise leave a truncated
     // INI with no way back.
-    wchar_t backup[MAX_PATH + 8] = {};
+    wchar_t backup[kMaxPath + 8] = {};
     wcscpy_s(backup, g_iniPathW);
     wcscat_s(backup, L".bak");
-    CopyFileW(g_iniPathW, backup, TRUE);
+    CopyFileW(g_iniPathW, backup, FALSE);
+
+    // If the INI does not exist yet, create it with a UTF-16LE BOM so
+    // WritePrivateProfileStringW preserves non-ASCII paths (e.g. CJK LUT paths)
+    // instead of falling back to the legacy ANSI code page.
+    HANDLE hNew = CreateFileW(g_iniPathW, GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_NEW,
+                              FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (hNew != INVALID_HANDLE_VALUE) {
+        const unsigned char bom[2] = { 0xFF, 0xFE };
+        DWORD written = 0;
+        WriteFile(hNew, bom, sizeof(bom), &written, nullptr);
+        CloseHandle(hNew);
+    }
 
     std::string utf8 = ToUtf8(g_iniPathW);
     strncpy_s(g_iniPathUtf8, utf8.c_str(), sizeof(g_iniPathUtf8) - 1);
@@ -230,6 +294,38 @@ void SetGameFloat(const char* key, float value)
     k += L'.';
     k += ToWide(key);
     std::wstring v = FormatFloatC(value);
+    WritePrivateProfileStringW(kGamesSection, k.c_str(), v.c_str(), g_iniPathW);
+}
+
+void GetGameString(const char* key, char* out, size_t outSize, const char* defaultValue)
+{
+    if (!out || outSize == 0)
+        return;
+    out[0] = '\0';
+    if (!g_gameName[0] || !g_iniPathW[0]) {
+        if (defaultValue)
+            strncpy_s(out, outSize, defaultValue, _TRUNCATE);
+        return;
+    }
+    std::wstring k = ToWide(g_gameName);
+    k += L'.';
+    k += ToWide(key);
+    std::wstring def = ToWide(defaultValue ? defaultValue : "");
+    std::vector<wchar_t> buf(1024);
+    GetPrivateProfileStringW(kGamesSection, k.c_str(), def.c_str(), buf.data(),
+                             static_cast<DWORD>(buf.size()), g_iniPathW);
+    std::string utf8 = ToUtf8(buf.data());
+    strncpy_s(out, outSize, utf8.c_str(), _TRUNCATE);
+}
+
+void SetGameString(const char* key, const char* value)
+{
+    if (!g_gameName[0] || !g_iniPathW[0])
+        return;
+    std::wstring k = ToWide(g_gameName);
+    k += L'.';
+    k += ToWide(key);
+    std::wstring v = ToWide(value ? value : "");
     WritePrivateProfileStringW(kGamesSection, k.c_str(), v.c_str(), g_iniPathW);
 }
 

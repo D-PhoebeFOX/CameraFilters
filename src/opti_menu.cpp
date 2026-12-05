@@ -22,13 +22,19 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <vector>
 
+#include "curve_preview.h"
+#include "display_info.h"
 #include "filter.h"
+#include "histogram.h"
 #include "hooks.h"
 #include "i18n.h"
 #include "logg.h"
+#include "preset_store.h"
 #include "presets.h"
 #include "settings.h"
+#include "shader_tools.h"
 #include "version.h"
 
 namespace cfx {
@@ -46,6 +52,8 @@ bool g_startupLogged = false;
 
 char g_status[512] = { 0 };
 int g_presetSelection = 0;
+int g_userPresetSelection = -1;
+char g_userPresetName[64] = { 0 };
 
 using i18n::Key;
 
@@ -232,7 +240,7 @@ void TickFontGuard()
 // Preset changes crossfade over ~220 ms instead of snapping, so switching a
 // look does not tear the picture. The INI is written with the final target
 // immediately; only the live g_settings values are animated.
-constexpr int kLookFields = 10;
+constexpr int kLookFields = 14;
 float g_lookFrom[kLookFields] = {};
 float g_lookTo[kLookFields] = {};
 bool g_lookActive = false;
@@ -250,6 +258,10 @@ void ReadPresetFields(const Preset& p, float* v)
     v[7] = p.sharpen;
     v[8] = p.vignette;
     v[9] = p.grain;
+    v[10] = p.highlights;
+    v[11] = p.shadows;
+    v[12] = p.midtoneContrast;
+    v[13] = p.hueShift;
 }
 
 void ReadCurrentLook(float* v)
@@ -264,6 +276,10 @@ void ReadCurrentLook(float* v)
     v[7] = g_settings.sharpenAmount;
     v[8] = g_settings.vignetteStrength;
     v[9] = g_settings.grainAmount;
+    v[10] = g_settings.highlights;
+    v[11] = g_settings.shadows;
+    v[12] = g_settings.midtoneContrast;
+    v[13] = g_settings.hueShift;
 }
 
 void WriteLiveLook(const float* v)
@@ -278,6 +294,10 @@ void WriteLiveLook(const float* v)
     g_settings.sharpenAmount = v[7];
     g_settings.vignetteStrength = v[8];
     g_settings.grainAmount = v[9];
+    g_settings.highlights = v[10];
+    g_settings.shadows = v[11];
+    g_settings.midtoneContrast = v[12];
+    g_settings.hueShift = v[13];
 }
 
 void TickLookTransition()
@@ -314,6 +334,10 @@ void ApplyPreset(const Preset& p)
     settings::SetFloat("SharpenAmount", actual.sharpen);
     settings::SetFloat("VignetteStrength", actual.vignette);
     settings::SetFloat("GrainAmount", actual.grain);
+    settings::SetFloat("Highlights", actual.highlights);
+    settings::SetFloat("Shadows", actual.shadows);
+    settings::SetFloat("MidtoneContrast", actual.midtoneContrast);
+    settings::SetFloat("HueShift", actual.hueShift);
 
     // Animate the live values from whatever is on screen to the target.
     ReadCurrentLook(g_lookFrom);
@@ -392,6 +416,13 @@ void RuntimeStatusLine()
         b = 1.0f;
         text = i18n::Tr3("Comparing (filter bypassed)", "对比中（滤镜已旁路）",
                          "比較中（フィルター一時停止）");
+        break;
+    case filter::RuntimeState::Passthrough:
+        r = 0.55f;
+        g = 0.75f;
+        b = 0.95f;
+        text = i18n::Tr3("Filters are neutral (zero-cost passthrough)", "滤镜全中性（零开销直通）",
+                         "フィルターはニュートラル（ゼロコストでパススルー）");
         break;
     case filter::RuntimeState::WaitingForSwapchain:
         r = 1.0f;
@@ -503,7 +534,8 @@ void CheckboxRow(const char* label, bool* value, const char* key, bool defaultVa
 void ColorRow(const char* label, float* rgba, const char* keyR, const char* keyG, const char* keyB,
               float defR, float defG, float defB, const char* help)
 {
-    if (g_api->ColorEdit && g_api->ColorEdit(label, rgba, false)) {
+    if (g_api->ColorEdit) {
+        g_api->ColorEdit(label, rgba, false);
         if (g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit()) {
             settings::SetFloat(keyR, rgba[0]);
             settings::SetFloat(keyG, rgba[1]);
@@ -629,11 +661,16 @@ void DrawAdvancedColorSection()
                        "レベル段階の中間調ガンマ。"));
     }
 
-    const char* kCurves[] = { i18n::Tr3("Off", "关闭", "オフ"), "ACES", "Reinhard", "Filmic" };
+    const char* kCurves[] = {
+        i18n::Tr3("Off", "关闭", "オフ"), "ACES", "Reinhard", "Filmic",
+        "RenoDRT", "DICE", "Frostbite", i18n::Tr3("Neutral", "中性", "ニュートラル"),
+        i18n::Tr3("RenoDRT Full", "RenoDRT 完整", "RenoDRT フル"),
+    };
     int curve = g_settings.toneCurve;
-    if (curve < 0 || curve > 3)
+    if (curve < 0 || curve > 8)
         curve = 0;
-    if (g_api->Combo && g_api->Combo(i18n::Tr3("Tone curve", "色调曲线", "トーンカーブ"), &curve, kCurves, 4, nullptr)) {
+    if (g_api->Combo && g_api->Combo(i18n::Tr3("Tone curve / mapper", "色调曲线 / 映射", "トーンカーブ / マッパー"),
+                                     &curve, kCurves, 9, nullptr)) {
         g_settings.toneCurve = curve;
         settings::SetInt("ToneCurve", curve);
     }
@@ -645,13 +682,88 @@ void DrawAdvancedColorSection()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    HelpMarker(i18n::Tr3("Creative tone curve: ACES, Reinhard or Filmic. Filmic is now a stable shoulder, not a clamped smoothstep.",
-                         "创意色调曲线：ACES、Reinhard 或 Filmic。Filmic 已改为稳定的肩部曲线，不再使用会突变的 smoothstep。",
-                         "クリエイティブなトーンカーブ：ACES / Reinhard / Filmic。Filmic は急変しない安定したショルダーに変更。"));
+    HelpMarker(i18n::Tr3("Creative tone curve: original ACES/Reinhard/Filmic plus RenoDRT, DICE, Frostbite and Neutral.",
+                         "创意色调曲线：原 ACES/Reinhard/Filmic，以及 RenoDRT、DICE、Frostbite、中性。",
+                         "クリエイティブなトーンカーブ：元の ACES/Reinhard/Filmic に RenoDRT、DICE、Frostbite、ニュートラルを追加。"));
     SliderRow(i18n::Tr3("Curve strength", "曲线强度", "カーブ強度"), &g_settings.curveStrength, 0.0f, 1.0f, "%.2f", "CurveStrength", 1.0f,
               Help("Blend between the graded image and the tone curve.",
                    "在调色结果和色调曲线之间混合。",
                    "調色結果とトーンカーブのブレンド。"));
+
+    SliderRow(i18n::Tr3("Highlights", "高光", "ハイライト"), &g_settings.highlights, -1.0f, 1.0f, "%.2f", "Highlights", 0.0f,
+              Help("Luminance-weighted highlight lift. 0 = neutral.",
+                   "按亮度加权的高光提升。0 = 中性。",
+                   "輝度で重み付けしたハイライトの持ち上げ。0 = ニュートラル。"));
+    SliderRow(i18n::Tr3("Shadows", "阴影", "シャドウ"), &g_settings.shadows, -1.0f, 1.0f, "%.2f", "Shadows", 0.0f,
+              Help("Luminance-weighted shadow lift. 0 = neutral.",
+                   "按亮度加权的阴影提升。0 = 中性。",
+                   "輝度で重み付けしたシャドウの持ち上げ。0 = ニュートラル。"));
+    SliderRow(i18n::Tr3("Midtone contrast", "中间调对比", "中間調コントラスト"),
+              &g_settings.midtoneContrast, 0.5f, 1.5f, "%.2f", "MidtoneContrast", 1.0f,
+              Help("Power-law contrast around 18% grey. 1 = neutral.",
+                   "围绕 18% 灰的幂律对比。1 = 中性。",
+                   "18% グレーを中心にしたべき乗コントラスト。1 = ニュートラル。"));
+    SliderRow(i18n::Tr3("Hue shift", "色相偏移", "色相シフト"), &g_settings.hueShift, -1.0f, 1.0f, "%.2f", "HueShift", 0.0f,
+              Help("Rotate hue around the grey axis, up to +-60 degrees. 0 = neutral.",
+                   "围绕灰轴旋转色相，最大 ±60°。0 = 中性。",
+                   "グレー軸まわりに色相を最大 ±60° 回転。0 = ニュートラル。"));
+
+    if (g_settings.toneCurve == 8) {
+        SliderRow(i18n::Tr3("RenoDRT mid grey", "RenoDRT 中灰", "RenoDRT ミドルグレー"),
+                  &g_settings.renoDrtMidGray, 0.05f, 0.35f, "%.3f", "RenoDrtMidGray", 0.18f,
+                  Help("Scene-referred middle grey for the RenoDRT contrast/highlight/shadow stages.",
+                       "RenoDRT 对比度/高光/阴影阶段使用的场景中灰。",
+                       "RenoDRT のコントラスト/ハイライト/シャドウ段階で使うシーン中間グレー。"));
+        SliderRow(i18n::Tr3("RenoDRT dechroma", "RenoDRT 去色", "RenoDRT 脱彩度"),
+                  &g_settings.renoDrtDechroma, 0.0f, 1.0f, "%.2f", "RenoDrtDechroma", 0.0f,
+                  Help("Removes chroma as luminance approaches the peak. 0 = off.",
+                       "亮度接近峰值时去除彩度。0 = 关闭。",
+                       "輝度がピークに近づくにつれて彩度を落とします。0 = オフ。"));
+        SliderRow(i18n::Tr3("RenoDRT flare", "RenoDRT 光晕", "RenoDRT フレア"),
+                  &g_settings.renoDrtFlare, 0.0f, 0.3f, "%.3f", "RenoDrtFlare", 0.0f,
+                  Help("Shadow toe / flare in the RenoDRT contrast stage.",
+                       "RenoDRT 对比阶段中的阴影 toe / 光晕。",
+                       "RenoDRT コントラスト段階のシャドウ toe / フレア。"));
+        SliderRow(i18n::Tr3("RenoDRT hue correction", "RenoDRT 色相修正", "RenoDRT 色相補正"),
+                  &g_settings.renoDrtHueCorrection, 0.0f, 1.0f, "%.2f", "RenoDrtHueCorrection", 1.0f,
+                  Help("Restores the original OkLab hue after the luminance rolloff. 1 = full.",
+                       "亮度 rolloff 后用 OkLab 恢复原始色相。1 = 完全。",
+                       "輝度ロールオフ後に OkLab で元の色相を復元します。1 = 完全。"));
+        SliderRow(i18n::Tr3("RenoDRT white clip (0 = auto)", "RenoDRT 白点裁剪 (0 = 自动)",
+                           "RenoDRT ホワイトクリップ (0 = 自動)"),
+                  &g_settings.renoDrtWhiteClip, 0.0f, 16.0f, "%.2f", "RenoDrtWhiteClip", 0.0f,
+                  Help("White clip in paper-white-relative units. 0 = display peak / 2.0.",
+                       "纸白相对单位的白点裁剪。0 = 显示器峰值 / 2.0。",
+                       "ペーパーホワイト相対のホワイトクリップ。0 = 表示ピーク / 2.0。"));
+        const char* kScaling[] = { i18n::Tr3("Luminance", "亮度", "輝度"),
+                                   i18n::Tr3("Per channel", "逐通道", "チャンネル別") };
+        int sc = g_settings.renoDrtScaling;
+        if (sc < 0 || sc > 1)
+            sc = 0;
+        if (g_api->Combo && g_api->Combo(i18n::Tr3("RenoDRT scaling", "RenoDRT 缩放", "RenoDRT スケーリング"),
+                                         &sc, kScaling, 2, nullptr)) {
+            g_settings.renoDrtScaling = sc;
+            settings::SetInt("RenoDrtScaling", sc);
+        }
+        const char* kToneMaps[] = { "Hermite", "Daniele", "Neutwo" };
+        int tm = g_settings.renoDrtToneMap;
+        if (tm < 0 || tm > 2)
+            tm = 0;
+        if (g_api->Combo && g_api->Combo(i18n::Tr3("RenoDRT tone map", "RenoDRT 色调映射", "RenoDRT トーンマップ"),
+                                         &tm, kToneMaps, 3, nullptr)) {
+            g_settings.renoDrtToneMap = tm;
+            settings::SetInt("RenoDrtToneMap", tm);
+        }
+        const char* kHueSpaces[] = { "OkLab", "ICtCp" };
+        int hm = g_settings.renoDrtHueMethod;
+        if (hm < 0 || hm > 1)
+            hm = 0;
+        if (g_api->Combo && g_api->Combo(i18n::Tr3("RenoDRT hue space", "RenoDRT 色相空间", "RenoDRT 色相空間"),
+                                         &hm, kHueSpaces, 2, nullptr)) {
+            g_settings.renoDrtHueMethod = hm;
+            settings::SetInt("RenoDrtHueMethod", hm);
+        }
+    }
 }
 
 void DrawSharpenSection()
@@ -751,6 +863,11 @@ void DrawGrainSection()
               Help("Animated film grain. 0 = off.",
                    "动态胶片颗粒。0 = 关闭。",
                    "アニメーションするフィルムグレイン。0 = オフ。"));
+    CheckboxRow(i18n::Tr3("Film grain model", "胶片颗粒模型", "フィルムグレインモデル"),
+                &g_settings.grainFilm, "GrainFilm", false,
+                Help("RenoDX-style density-weighted, coloured grain that fades in highlights.",
+                     "RenoDX 风格：按密度加权、带颜色，并在高光中减弱。",
+                     "RenoDX 風：濃度で重み付けし、色付きで、ハイライトでは弱まります。"));
     TextDisabled(i18n::Tr(Key::GrainTooltip));
 }
 
@@ -789,11 +906,27 @@ void DrawHudSection()
                 Help("Samples the mask on a 2x texel grid: softer, less sensitive to single-pixel UI and cheaper-looking edges. The debug view shows the result.",
                      "以 2 倍像素间隔计算遮罩：更柔和、对单像素 UI 不敏感，边缘更省。调试视图可查看结果。",
                      "2 倍のテクセル間隔でマスクを計算します。より滑らかで単一ピクセルの UI に敏感になりにくく、デバッグ表示で結果を確認できます。"));
-    CheckboxRow(i18n::Tr3("Show HUD mask (debug)", "显示 HUD 遮罩（调试）", "HUD マスクを表示（デバッグ）"),
-                &g_settings.hudDebug, "HudDebug", false,
-                Help("Outputs the mask instead of the graded frame: red = text/icon, green = spatial mask, blue = edge band.",
-                     "输出遮罩而不是调色画面：红 = 文字/图标，绿 = 空间遮罩，蓝 = 边缘带。",
-                     "調色済み画面の代わりにマスクを出力します。赤 = 文字/アイコン、緑 = 空間マスク、青 = エッジバンド。"));
+    const char* kDebugViews[] = {
+        i18n::Tr3("Off", "关闭", "オフ"),
+        i18n::Tr3("HUD mask", "HUD 遮罩", "HUD マスク"),
+        i18n::Tr3("False colour", "伪色曝光", "フォールスカラー"),
+        i18n::Tr3("Banding ramp", "色带渐变", "バンディングランプ"),
+    };
+    int debugView = g_settings.debugView;
+    if (debugView < 0 || debugView > 3)
+        debugView = 0;
+    if (g_api->Combo && g_api->Combo(i18n::Tr3("Debug view", "调试视图", "デバッグ表示"),
+                                     &debugView, kDebugViews, 4, nullptr)) {
+        g_settings.debugView = debugView;
+        g_settings.hudDebug = debugView == 1; // legacy mirror
+        settings::SetInt("DebugView", debugView);
+        settings::SetBool("HudDebug", g_settings.hudDebug);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(Help("HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance. Banding ramp shows the container encode.",
+                    "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。色带渐变显示容器编码。",
+                    "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度、バンディングランプはコンテナのエンコードを表示します。"));
 }
 
 void DrawBloomSection()
@@ -856,14 +989,17 @@ void DrawLutSection()
 {
     Section(i18n::Tr(Key::LutSection));
 
-    bool edited = false;
-    if (g_api->InputText)
-        edited = g_api->InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
+    bool lutDeactivated = false;
+    if (g_api->InputText) {
+        g_api->InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
+        lutDeactivated = g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit();
+    }
     if (g_api->SameLine)
         g_api->SameLine();
     if (g_api->Button && g_api->Button(i18n::Tr3("Reset##LutPath", "重置##LutPath", "リセット##LutPath"))) {
         g_settings.lutPath[0] = '\0';
         ReloadLut();
+        lutDeactivated = false;
     }
     if (g_api->SameLine)
         g_api->SameLine();
@@ -871,7 +1007,7 @@ void DrawLutSection()
                          "3D .cube LUT 路径。输入框失焦时重新加载；重置按钮会清空。",
                          "3D .cube LUT のパス。フォーカスを外すと再読み込みし、リセットでクリアします。"));
     // Apply once the text field loses focus, not on every keystroke.
-    if (edited && g_api->ItemDeactivatedAfterEdit && g_api->ItemDeactivatedAfterEdit())
+    if (lutDeactivated)
         ReloadLut();
 
     if (g_api->Button && g_api->Button(i18n::Tr(Key::LutReload)))
@@ -882,6 +1018,49 @@ void DrawLutSection()
         g_settings.lutPath[0] = '\0';
         ReloadLut();
     }
+
+    const char* kInterp[] = {
+        i18n::Tr3("Trilinear (original)", "三线性（原方案）", "トライリニア（元）"),
+        i18n::Tr3("Tetrahedral (RenoDX)", "四面体（RenoDX）", "テトラヘドラル（RenoDX）"),
+    };
+    int interp = g_settings.lutInterp;
+    if (interp < 0 || interp > 1)
+        interp = 0;
+    if (g_api->Combo && g_api->Combo(i18n::Tr3("LUT interpolation", "LUT 插值", "LUT 補間"),
+                                     &interp, kInterp, 2, nullptr)) {
+        g_settings.lutInterp = interp;
+        settings::SetInt("LutInterp", interp);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(Help("Tetrahedral interpolation avoids the colour shifts of trilinear sampling near LUT cell edges.",
+                    "四面体插值可避免三线性采样在 LUT 单元边缘产生的偏色。",
+                    "テトラヘドラル補間は LUT セル境界付近の三線形補間による色ズレを抑えます。"));
+
+    const char* kSpaces[] = {
+        i18n::Tr3("Container (original)", "容器空间（原方案）", "コンテナ（元）"),
+        "sRGB", i18n::Tr3("Display linear", "显示线性", "表示リニア"),
+    };
+    int space = g_settings.lutSpace;
+    if (space < 0 || space > 2)
+        space = 0;
+    if (g_api->Combo && g_api->Combo(i18n::Tr3("LUT colour space", "LUT 色彩空间", "LUT 色空間"),
+                                     &space, kSpaces, 3, nullptr)) {
+        g_settings.lutSpace = space;
+        settings::SetInt("LutSpace", space);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(Help("Container keeps the old behaviour. sRGB / display linear convert before and after the LUT, for LUTs authored in those spaces.",
+                    "容器空间保持原行为。sRGB / 显示线性会在 LUT 前后转换，适用于在这些空间中制作的 LUT。",
+                    "コンテナは従来通り。sRGB / 表示リニアは LUT の前後で変換し、その空間向け LUT に使います。"));
+
+    SliderRow(i18n::Tr3("LUT strength", "LUT 强度", "LUT 強度"),
+              &g_settings.lutStrength, 0.0f, 1.0f, "%.2f", "LutStrength", 1.0f,
+              Help("Blend between the graded image and the LUT result. 1 = full LUT.",
+                   "在调色结果和 LUT 结果之间混合。1 = 完全使用 LUT。",
+                   "調色結果と LUT 結果のブレンド。1 = LUT を完全適用。"));
+
     if (g_status[0])
         TextDisabled(g_status);
 }
@@ -916,6 +1095,25 @@ void DrawHdrSection()
     HelpMarker(i18n::Tr3("Auto follows the swap chain; HDR10 PQ / AutoHDR / SDR force a pipeline.",
                          "自动跟随交换链；HDR10 PQ / 自动 HDR / SDR 强制使用对应管线。",
                          "自動はスワップチェーンに追従。HDR10 PQ / オート HDR / SDR は明示的に選択します。"));
+
+    const char* containers[] = {
+        i18n::Tr3("Auto (DXGI default = SDR)", "自动（DXGI 默认 = SDR）", "自動（DXGI デフォルト = SDR）"),
+        i18n::Tr3("HDR10 PQ container", "HDR10 PQ 容器", "HDR10 PQ コンテナ"),
+        i18n::Tr3("SDR container", "SDR 容器", "SDR コンテナ"),
+    };
+    int hdrContainer = g_settings.hdrContainer;
+    if (hdrContainer < 0 || hdrContainer > 2)
+        hdrContainer = 0;
+    if (g_api->Combo && g_api->Combo(i18n::Tr3("Container override", "容器覆盖", "コンテナ上書き"),
+                                     &hdrContainer, containers, 3, nullptr)) {
+        g_settings.hdrContainer = hdrContainer;
+        settings::SetInt("HdrContainer", hdrContainer);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Use only when HDR10 is not detected (late injection or no SetColorSpace1 call).",
+                         "仅在 HDR10 未被识别时使用（注入较晚，或游戏不调用 SetColorSpace1）。",
+                         "HDR10 が認識されない場合のみ使用します（遅延注入、SetColorSpace1 を呼ばないゲームなど）。"));
 
     SliderRow(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite", 203.0f,
               Help("HDR reference white in nits. Higher = brighter; 203 = neutral. SDR-in-HDR maps SDR white directly to this value.",
@@ -977,6 +1175,69 @@ void DrawHdrSection()
                              "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
                              "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
     TextDisabled(modeNote);
+
+    {
+        char spark[49];
+        curve_preview::BuildAscii(spark, sizeof(spark), g_settings.toneCurve, g_settings.curveStrength);
+        TextDisabled(i18n::Tr3("Tone curve preview", "色调曲线预览", "トーンカーブプレビュー"));
+        TextDisabled(spark);
+    }
+
+    CheckboxRow(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图", "HDR 輝度ヒストグラム"),
+                &g_settings.hdrHistogram, "HdrHistogram", false,
+                i18n::Tr3("Reads back a 64x64 sample of the final frame about once per second (-10..+6 stops around paper white).",
+                          "每秒左右回读最终画面的 64x64 采样（纸白附近 -10..+6 档）。",
+                          "最終フレームの 64x64 サンプルを約1秒ごとに読み戻します（ペーパーホワイト基準 -10..+6 段）。"));
+    if (g_settings.hdrHistogram) {
+        static float bins[cfx::histogram::kBins];
+        if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
+            char spark[cfx::histogram::kBins + 1];
+            cfx::histogram::BuildAscii(spark, sizeof(spark), bins, cfx::histogram::kBins);
+            TextDisabled(i18n::Tr3("Histogram", "直方图", "ヒストグラム"));
+            TextDisabled(spark);
+        } else {
+            TextDisabled(i18n::Tr3("Histogram: waiting for a filtered frame.",
+                                   "直方图：等待滤镜帧。", "ヒストグラム：フィルター済みフレーム待ち。"));
+        }
+    }
+
+    // RenoDX-style display readout: peak / SDR white / HDR state.
+    const auto& dinfo = display_info::Get();
+    char dbuf[256];
+    if (dinfo.valid) {
+        snprintf(dbuf, sizeof(dbuf), "%s: %s | HDR=%d | Peak=%.0f | SDR white=%.0f | Full=%.0f",
+                 i18n::Tr3("Display", "显示器", "ディスプレイ"),
+                 dinfo.name[0] ? dinfo.name : "?",
+                 dinfo.hdrEnabled ? 1 : 0, dinfo.maxLuminance, dinfo.sdrWhiteNits,
+                 dinfo.maxFullFrameLuminance);
+        TextDisabled(dbuf);
+        if (g_api->Button && g_api->Button(i18n::Tr3("Use display SDR white", "使用显示器 SDR 白",
+                                                     "表示の SDR 白を使用"))) {
+            g_settings.hdrPaperWhite = dinfo.sdrWhiteNits > 50.0f ? dinfo.sdrWhiteNits : 203.0f;
+            settings::SetFloat("HdrPaperWhite", g_settings.hdrPaperWhite);
+        }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        if (g_api->Button) {
+            const char* label = dinfo.hdrEnabled
+                                    ? i18n::Tr3("Disable Windows HDR", "关闭 Windows HDR", "Windows HDR を無効化")
+                                    : i18n::Tr3("Enable Windows HDR", "开启 Windows HDR", "Windows HDR を有効化");
+            if (g_api->Button(label)) {
+                IDXGISwapChain* sc = hooks::ActiveSwapChain();
+                if (sc) {
+                    display_info::SetHdrEnabled(sc, !dinfo.hdrEnabled);
+                    snprintf(g_status, sizeof(g_status), "%s",
+                             i18n::Tr3("Display HDR state changed. Restart the game if the image does not update.",
+                                       "已切换显示器 HDR 状态。若画面未更新，请重启游戏。",
+                                       "表示の HDR 状態を変更しました。画面が更新されない場合はゲームを再起動してください。"));
+                }
+            }
+        }
+    } else {
+        TextDisabled(i18n::Tr3("Display info: waiting for the first filtered frame.",
+                               "显示器信息：等待首帧滤镜画面。",
+                               "表示情報：最初のフィルター済みフレームを待っています。"));
+    }
 }
 
 void DrawLanguageSection()
@@ -1061,6 +1322,41 @@ void DrawOtherSection()
                           "跳过 1 毫秒内对同一后台缓冲区的重复 Present。避免帧生成重复支付滤镜开销。",
                           "1ms 以内に同じバックバッファが再 Present された場合にスキップします。フレーム生成でフィルタコストを二重に払わないようにします。"));
 
+    CheckboxRow(i18n::Tr3("Force filter when neutral", "中性时也强制滤镜", "ニュートラルでもフィルター"),
+                &g_settings.forceFilter, "ForceFilter", false,
+                i18n::Tr3("Debug/testing only. Normally every-neutral settings bypass the filter with zero extra GPU passes.",
+                          "仅调试/测试。通常所有设置中性时会零开销直通，不执行滤镜。",
+                          "デバッグ/テスト用。通常は全設定ニュートラル時にゼロコストでパススルーします。"));
+    CheckboxRow(i18n::Tr3("FP16 intermediate targets", "FP16 中间目标", "FP16 中間ターゲット"),
+                &g_settings.internalFp16, "InternalFp16", true,
+                i18n::Tr3("Uses R16G16B16A16_FLOAT for the graded/bloom targets. More precision for HDR/LUT; slightly more VRAM/bandwidth. Vulkan applies the change on resize/restart.",
+                          "调色/泛光中间目标改用 R16G16B16A16_FLOAT。HDR/LUT 精度更高，显存/带宽略增。Vulkan 在改分辨率/重启后生效。",
+                          "調色/ブルームの中間ターゲットを R16G16B16A16_FLOAT にします。HDR/LUT の精度が上がり、VRAM/帯域が少し増えます。Vulkan はリサイズ/再起動後に反映されます。"));
+
+    CheckboxRow(i18n::Tr3("Dump shaders on next launch", "下次启动导出着色器", "次回起動時にシェーダーを出力"),
+                &g_settings.shaderDump, "ShaderDump", false,
+                i18n::Tr3("Writes the embedded HLSL passes to CameraFilters_shaders/hlsl.",
+                          "把内嵌 HLSL pass 写到 CameraFilters_shaders/hlsl。",
+                          "埋め込み HLSL パスを CameraFilters_shaders/hlsl に書き出します。"));
+    CheckboxRow(i18n::Tr3("Hot reload HLSL overrides", "热重载 HLSL 覆盖文件", "HLSL 上書きをホットリロード"),
+                &g_settings.shaderHotReload, "ShaderHotReload", false,
+                i18n::Tr3("D3D11/D3D12 only. Edit the dumped files and the pipeline recompiles automatically.",
+                          "仅 D3D11/D3D12。编辑导出的文件后管线会自动重编译。",
+                          "D3D11/D3D12 のみ。出力したファイルを編集すると自動で再コンパイルします。"));
+    if (g_api->Button && g_api->Button(i18n::Tr3("Dump shaders now", "立即导出着色器", "今すぐシェーダーを出力"))) {
+        shader_tools::DumpNow();
+        snprintf(g_status, sizeof(g_status), "%s",
+                 i18n::Tr3("Shaders dumped.", "着色器已导出。", "シェーダーを出力しました。"));
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reload shaders", "重新加载着色器", "シェーダーを再読み込み"))) {
+        shader_tools::RequestReload();
+        snprintf(g_status, sizeof(g_status), "%s",
+                 i18n::Tr3("Shader reload requested.", "已请求重新加载着色器。", "シェーダーの再読み込みを要求しました。"));
+    }
+    TextDisabled(shader_tools::Directory());
+
     CheckboxRow(i18n::Tr3("GPU timing (D3D11/D3D12)", "GPU 计时 (D3D11/D3D12)", "GPU タイミング (D3D11/D3D12)"),
                 &g_settings.gpuTiming, "GpuTiming", false,
                 i18n::Tr3("Reads timestamp queries once the GPU finishes the frame. The last total filter time is shown below.",
@@ -1080,6 +1376,15 @@ void DrawOtherSection()
                      i18n::Tr3("GPU timing: waiting for a filtered frame", "GPU 计时：等待滤镜绘制首帧",
                                "GPU タイミング：フィルター初回フレーム待機中"));
         TextDisabled(gpu);
+    }
+    {
+        char up[192];
+        snprintf(up, sizeof(up), "%s: %s | %s: %s",
+                 i18n::Tr3("Upscalers", "超分", "アップスケーラー"), hooks::UpscalerStatus(),
+                 i18n::Tr3("FG output", "帧生成输出", "FG 出力"),
+                 hooks::FrameGenerationActive() ? i18n::Tr3("active", "活动", "有効")
+                                                : i18n::Tr3("inactive", "未活动", "無効"));
+        TextDisabled(up);
     }
 
     // The tab has no F12/standalone entry: OptiScaler's menu font is Latin-only
@@ -1166,6 +1471,82 @@ void DrawTab(void*)
             snprintf(g_status, sizeof(g_status), "%s",
                      i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
         }
+
+        // Global user presets (shared across games) -------------------------
+        TextDisabled(i18n::Tr3("Global user presets", "全局用户预设", "グローバルユーザープリセット"));
+        preset_store::LoadAll();
+        const int userCount = preset_store::Count();
+        if (userCount > 0) {
+            std::vector<const char*> userNames;
+            userNames.reserve(static_cast<size_t>(userCount));
+            for (int i = 0; i < userCount; ++i) {
+                const auto* e = preset_store::Get(i);
+                userNames.push_back(e ? e->name.c_str() : "?");
+            }
+            if (g_userPresetSelection < 0 || g_userPresetSelection >= userCount)
+                g_userPresetSelection = 0;
+            if (g_api->Combo && g_api->Combo("##userpreset", &g_userPresetSelection,
+                                             userNames.data(), userCount, nullptr)) {
+                const auto* e = preset_store::Get(g_userPresetSelection);
+                if (e)
+                    snprintf(g_userPresetName, sizeof(g_userPresetName), "%s", e->name.c_str());
+            }
+            if (g_api->Button && g_api->Button(i18n::Tr3("Load##UserPreset", "加载##UserPreset",
+                                                         "読む##UserPreset"))) {
+                const auto* e = preset_store::Get(g_userPresetSelection);
+                if (e) {
+                    ApplyPreset(e->values);
+                    if (g_settings.autoApplyPreset)
+                        settings::SetGameString("Preset", e->name.c_str());
+                    snprintf(g_status, sizeof(g_status), "%s%s",
+                             i18n::Tr3("Loaded: ", "已加载：", "読み込み："), e->name.c_str());
+                }
+            }
+            if (g_api->SameLine)
+                g_api->SameLine();
+            if (g_api->Button && g_api->Button(i18n::Tr3("Delete##UserPreset", "删除##UserPreset",
+                                                         "削除##UserPreset"))) {
+                if (preset_store::Delete(g_userPresetSelection)) {
+                    g_userPresetSelection = 0;
+                    snprintf(g_status, sizeof(g_status), "%s",
+                             i18n::Tr3("User preset deleted.", "用户预设已删除。", "ユーザープリセットを削除しました。"));
+                }
+            }
+        } else {
+            TextDisabled(i18n::Tr3("No user presets yet.", "还没有用户预设。", "ユーザープリセットはまだありません。"));
+        }
+        if (g_api->InputText)
+            g_api->InputText(i18n::Tr3("Preset name", "预设名称", "プリセット名"),
+                             g_userPresetName, sizeof(g_userPresetName));
+        if (g_api->Button && g_api->Button(i18n::Tr3("Save current as user preset",
+                                                     "保存为全局用户预设",
+                                                     "グローバルユーザープリセットとして保存"))) {
+            Preset captured;
+            filter::CapturePreset(captured);
+            if (preset_store::Save(g_userPresetName, captured)) {
+                g_userPresetSelection = preset_store::Find(g_userPresetName);
+                if (g_settings.autoApplyPreset)
+                    settings::SetGameString("Preset", g_userPresetName);
+                snprintf(g_status, sizeof(g_status), "%s%s",
+                         i18n::Tr3("Saved: ", "已保存：", "保存："), g_userPresetName);
+            } else {
+                snprintf(g_status, sizeof(g_status), "%s",
+                         i18n::Tr3("Enter a preset name first.", "请先输入预设名称。", "先にプリセット名を入力してください。"));
+            }
+        }
+        if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("Auto-apply for this game",
+                                                         "本游戏自动应用", "このゲームで自動適用"),
+                                               &g_settings.autoApplyPreset)) {
+            settings::SetBool("AutoApplyPreset", g_settings.autoApplyPreset);
+            if (g_settings.autoApplyPreset && g_userPresetName[0])
+                settings::SetGameString("Preset", g_userPresetName);
+        }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        HelpMarker(i18n::Tr3("Stores the selected user preset name in CameraFilters.ini [Games] and applies it at launch.",
+                             "把当前用户预设名写入 CameraFilters.ini 的 [Games]，启动时自动应用。",
+                             "選択中のユーザープリセット名を CameraFilters.ini の [Games] に保存し、起動時に適用します。"));
+        TextDisabled(preset_store::PathUtf8());
 
         if (g_api->Button && g_api->Button(i18n::Tr(Key::SaveSettings))) {
             filter::SaveSettingsToIni();

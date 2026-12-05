@@ -56,7 +56,16 @@ void WriteTestIni(const char* mode)
     FILE* f = nullptr;
     if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
         return;
-    if (strcmp(mode, "bloom") == 0) {
+    if (strcmp(mode, "neutral") == 0) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HdrHistogram=0\nLutPath=\n");
+    } else if (strcmp(mode, "bloom") == 0) {
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -68,7 +77,7 @@ void WriteTestIni(const char* mode)
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-sdr") == 0 ||
-               strcmp(mode, "hdr-paper") == 0) {
+               strcmp(mode, "hdr-paper") == 0 || strcmp(mode, "hdr-unknown-sdr") == 0) {
         // HDR10 PQ: neutral grade, 100-nit input below the knee. hdr-exp adds
         // one slider unit of exposure (0.5 stop after TuneExposure). autohdr
         // enables the local adaptive path; 100 nits is already above the 0.18
@@ -76,9 +85,9 @@ void WriteTestIni(const char* mode)
         // native HDR; hdr-sdr treats the PQ value as sRGB SDR.
         const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0)
                                 ? 2
-                                : (strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-paper") == 0
-                                       ? 1
-                                       : (strcmp(mode, "hdr-sdr") == 0 ? 3 : 0));
+                                : (strcmp(mode, "hdr-sdr") == 0 ? 3
+                                                               : (strcmp(mode, "hdr-unknown-sdr") == 0 ? 0 : 1));
+        const int hdrContainer = strcmp(mode, "hdr-unknown-sdr") == 0 ? 0 : 1;
         const int legacyAutoHdr = hdrMode == 2 ? 1 : 0;
         const int paperWhite = strcmp(mode, "hdr-paper") == 0 ? 400 : 203;
         fprintf(f,
@@ -89,9 +98,10 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "HdrPaperWhite=%d\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\nHdrLocalRadius=4\n"
-                "HdrMode=%d\nAutoHdr=%d\nAutoHdrStrength=0.5\nAutoHdrTarget=0.18\n"
-                "LutPath=\n",
-                strcmp(mode, "hdr-exp") == 0 ? 1 : 0, paperWhite, hdrMode, legacyAutoHdr);
+                "HdrMode=%d\nHdrContainer=%d\nAutoHdr=%d\nAutoHdrStrength=0.5\nAutoHdrTarget=0.18\n"
+                "ForceFilter=1\nLutPath=\n",
+                (strcmp(mode, "hdr-exp") == 0 || strcmp(mode, "hdr-unknown-sdr") == 0) ? 1 : 0,
+                paperWhite, hdrMode, hdrContainer, legacyAutoHdr);
     } else if (strcmp(mode, "advanced") == 0) {
         // All new color paths enabled but neutral: a uniform image must pass
         // through unchanged (verifies deband/CAS/clarity/vibrance/LGG wiring).
@@ -105,6 +115,25 @@ void WriteTestIni(const char* mode)
                 "Clarity=1\nClarityRadius=2\nVibranceMode=1\nAdvancedColor=1\n"
                 "ToneCurve=1\nCurveStrength=0\n"
                 "BloomEnable=0\nDofEnable=0\nLutPath=\n");
+    } else if (strcmp(mode, "histogram-hdr") == 0) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HdrMode=1\nHdrContainer=1\nHdrPaperWhite=203\nHdrPeakNits=1000\n"
+                "HdrHistogram=1\nForceFilter=1\nLutPath=\n");
+    } else if (strcmp(mode, "histogram") == 0) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HdrHistogram=1\nForceFilter=1\nLutPath=\n");
     } else if (strcmp(mode, "grain") == 0) {
         // Grain moved to the final pass; two neighbouring centre pixels must
         // still differ, and the overall level must stay near the input.
@@ -139,7 +168,98 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "HdrPaperWhite=203\nHdrPeakNits=1000\nHdrBlack=0\nHdrLocal=0\n"
-                "HdrMode=3\nGamutMap=1\nLutPath=\n");
+                "HdrMode=3\nHdrContainer=1\nGamutMap=1\nLutPath=\n");
+    } else if (strcmp(mode, "lut-bi") == 0 || strcmp(mode, "lut-tetra") == 0) {
+        // An identity 2x2x2 LUT must round-trip a uniform grey exactly for both
+        // the original trilinear path and the newer tetrahedral path.
+        FILE* lut = nullptr;
+        if (fopen_s(&lut, "cfx_test_lut.cube", "w") == 0 && lut) {
+            fputs("LUT_3D_SIZE 2\n"
+                  "0 0 0\n1 0 0\n0 1 0\n1 1 0\n"
+                  "0 0 1\n1 0 1\n0 1 1\n1 1 1\n",
+                  lut);
+            fclose(lut);
+        }
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "LutPath=cfx_test_lut.cube\nLutInterp=%d\nLutStrength=1\nLutSpace=0\n",
+                strcmp(mode, "lut-tetra") == 0 ? 1 : 0);
+    } else if (strcmp(mode, "toner") == 0) {
+        // RenoDRT starts rolling off at 0.75 (paper-white-relative). A +1.5
+        // stop exposure turns the 0.3203 grey into 0.906, which maps to ~0.876
+        // (223/255) instead of the uncurved ~231/255.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=3\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "ToneCurve=4\nCurveStrength=1\nLutPath=\n");
+    } else if (strcmp(mode, "reno-full") == 0) {
+        // RenoDRT full, luminance scaling, neutral highlights/shadows/contrast.
+        // 0.906 (paper-white-relative) with a 2.0 white point maps to ~0.806.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=3\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "ToneCurve=8\nCurveStrength=1\nRenoDrtMidGray=0.18\n"
+                "RenoDrtDechroma=0\nRenoDrtFlare=0\nRenoDrtHueCorrection=1\n"
+                "RenoDrtScaling=0\nRenoDrtWhiteClip=0\nLutPath=\n");
+    } else if (strcmp(mode, "fp16-off") == 0) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "InternalFp16=0\nLutPath=\n");
+    } else if (strcmp(mode, "reno-daniele") == 0 || strcmp(mode, "reno-neutwo") == 0 ||
+               strcmp(mode, "reno-ictcp") == 0) {
+        const int toneMap = strcmp(mode, "reno-daniele") == 0 ? 1 : (strcmp(mode, "reno-neutwo") == 0 ? 2 : 0);
+        const int hueMethod = strcmp(mode, "reno-ictcp") == 0 ? 1 : 0;
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=3\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "ToneCurve=8\nCurveStrength=1\nRenoDrtMidGray=0.18\n"
+                "RenoDrtDechroma=0\nRenoDrtFlare=0\nRenoDrtHueCorrection=1\n"
+                "RenoDrtScaling=0\nRenoDrtWhiteClip=0\n"
+                "RenoDrtToneMap=%d\nRenoDrtHueMethod=%d\nLutPath=\n",
+                toneMap, hueMethod);
+    } else if (strcmp(mode, "debug-false") == 0) {
+        // False colour maps 0.32 linear luma to ~(0, 1, 0.35).
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "DebugView=2\nHudDebug=0\nLutPath=\n");
+    } else if (strcmp(mode, "filmgrain") == 0) {
+        // Coloured, density-weighted grain: neighbours must differ, and the
+        // level must stay near the input instead of blowing out.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0.5\nGrainFilm=1\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HudProtectEnable=0\nLutPath=\n");
     } else if (strcmp(mode, "filmic") == 0) {
         // Filmic tone curve on a uniform SDR image: saturation 0 produces a
         // 0.3203 grey, and the stable 1-exp(-c) curve maps it to ~0.274.
@@ -182,6 +302,7 @@ void WriteTestIni(const char* mode)
 int main(int argc, char** argv)
 {
     const char* mode = argc > 1 ? argv[1] : "gray";
+    const bool neutral = strcmp(mode, "neutral") == 0;
     const bool bloom = strcmp(mode, "bloom") == 0;
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
     const bool autoHdr = strcmp(mode, "autohdr") == 0;
@@ -189,29 +310,56 @@ int main(int argc, char** argv)
     const bool hdrMode1 = strcmp(mode, "hdr-mode1") == 0;
     const bool hdrSdr = strcmp(mode, "hdr-sdr") == 0;
     const bool hdrPaper = strcmp(mode, "hdr-paper") == 0;
+    const bool hdrUnknownSdr = strcmp(mode, "hdr-unknown-sdr") == 0;
     const bool gamut = strcmp(mode, "gamut") == 0;
+    const bool histogram = strcmp(mode, "histogram") == 0;
+    const bool histogramHdr = strcmp(mode, "histogram-hdr") == 0;
     const bool hud = strcmp(mode, "hud") == 0;
     const bool grain = strcmp(mode, "grain") == 0;
     const bool filmic = strcmp(mode, "filmic") == 0;
+    const bool lutBi = strcmp(mode, "lut-bi") == 0;
+    const bool lutTetra = strcmp(mode, "lut-tetra") == 0;
+    const bool toner = strcmp(mode, "toner") == 0;
+    const bool debugFalse = strcmp(mode, "debug-false") == 0;
+    const bool filmGrain = strcmp(mode, "filmgrain") == 0;
+    const bool renoFull = strcmp(mode, "reno-full") == 0;
+    const bool renoDaniele = strcmp(mode, "reno-daniele") == 0;
+    const bool renoNeutwo = strcmp(mode, "reno-neutwo") == 0;
+    const bool renoIctcp = strcmp(mode, "reno-ictcp") == 0;
+    const bool fp16Off = strcmp(mode, "fp16-off") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || hdrMode1 || hdrSdr ||
-                     hdrPaper || gamut;
+                     hdrPaper || hdrUnknownSdr || gamut || histogramHdr;
     const bool advanced = strcmp(mode, "advanced") == 0;
     const bool dof = strcmp(mode, "dof") == 0;
     WriteTestIni(mode);
     const char* modeName = "gray";
-    if (hdrExp) modeName = "hdr-exp";
+    if (neutral) modeName = "neutral";
+    else if (hdrExp) modeName = "hdr-exp";
     else if (autoHdrDark) modeName = "autohdr-dark";
     else if (autoHdr) modeName = "autohdr";
     else if (hdrMode1) modeName = "hdr-mode1";
     else if (hdrSdr) modeName = "hdr-sdr";
     else if (hdrPaper) modeName = "hdr-paper";
+    else if (hdrUnknownSdr) modeName = "hdr-unknown-sdr";
     else if (gamut) modeName = "gamut";
+    else if (histogram) modeName = "histogram";
+    else if (histogramHdr) modeName = "histogram-hdr";
     else if (hdr) modeName = "hdr";
     else if (bloom) modeName = "bloom";
     else if (advanced) modeName = "advanced";
     else if (filmic) modeName = "filmic";
     else if (hud) modeName = "hud";
     else if (grain) modeName = "grain";
+    else if (lutBi) modeName = "lut-bi";
+    else if (lutTetra) modeName = "lut-tetra";
+    else if (toner) modeName = "toner";
+    else if (debugFalse) modeName = "debug-false";
+    else if (filmGrain) modeName = "filmgrain";
+    else if (renoFull) modeName = "reno-full";
+    else if (renoDaniele) modeName = "reno-daniele";
+    else if (renoNeutwo) modeName = "reno-neutwo";
+    else if (renoIctcp) modeName = "reno-ictcp";
+    else if (fp16Off) modeName = "fp16-off";
     else if (dof) modeName = "dof";
     printf("mode = %s\n", modeName);
 
@@ -336,6 +484,24 @@ int main(int argc, char** argv)
     if (FAILED(hr))
         return 12;
 
+    if (histogram || histogramHdr) {
+        for (int i = 0; i < 65; ++i) {
+            swapchain->Present(1, 0);
+            Sleep(16);
+        }
+        auto getHistogram = reinterpret_cast<int (*)(float*, int)>(
+            GetProcAddress(module, "CameraFilters_GetHistogram"));
+        float bins[64] = {};
+        const int ready = getHistogram ? getHistogram(bins, 64) : 0;
+        float sum = 0.0f;
+        for (float v : bins)
+            sum += v;
+        printf("D3D12 histogram ready=%d sum=%.0f\n", ready, sum);
+        const bool ok = ready == 1 && sum > 0.0f;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 31;
+    }
+
     // Read the buffer that was just presented (now the front buffer).
     const UINT rowPitch = kW * 4;
     D3D12_RESOURCE_DESC rbDesc = CD3DX12_RESOURCE_DESC::Buffer(rowPitch * kH);
@@ -385,6 +551,16 @@ int main(int argc, char** argv)
         return p;
     };
 
+    if (neutral) {
+        const BYTE* p = at(kW / 2, kH / 2);
+        const int r = p[0], g = p[1], b = p[2];
+        readback->Unmap(0, nullptr);
+        printf("neutral passthrough = (%d,%d,%d), expected original (204,51,26)\n", r, g, b);
+        const bool ok = std::abs(r - 204) <= 2 && std::abs(g - 51) <= 2 && std::abs(b - 26) <= 2;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 33;
+    }
+
     if (hdr) {
         const BYTE* p = at(kW / 2, kH / 2);
         const unsigned int v = *reinterpret_cast<const unsigned int*>(p);
@@ -410,9 +586,14 @@ int main(int argc, char** argv)
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 21;
         }
-        const float expected = hdrExp ? 0.5380f : (hdrSdr ? 0.4307f : (hdrPaper ? 0.5425f : 0.5092f));
+        const float expected = hdrUnknownSdr
+                                   ? 0.720f
+                                   : (hdrExp ? 0.5380f
+                                             : (hdrSdr ? 0.4307f : (hdrPaper ? 0.5425f : 0.5092f)));
         printf("%s centre = (%.4f, %.4f, %.4f), expected ~%.4f\n",
-               hdrSdr ? "SDR-in-HDR" : (hdrPaper ? "HDR paper-400" : "HDR PQ"), r, g, b, expected);
+               hdrSdr ? "SDR-in-HDR" : (hdrPaper ? "HDR paper-400"
+                                                 : (hdrUnknownSdr ? "10-bit unknown -> SDR" : "HDR PQ")),
+               r, g, b, expected);
         // Neutral grade + 100-nit input below the tone-map knee must survive
         // the PQ decode/encode round trip; hdr-exp checks the 0.5-stop mapping.
         const bool ok = fabsf(r - expected) < 0.02f && fabsf(g - expected) < 0.02f &&
@@ -448,6 +629,82 @@ int main(int argc, char** argv)
         const bool ok = lineProtected && bgGraded;
         printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 22;
+    }
+
+    if (lutBi || lutTetra) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        printf("%s identity LUT = (%d,%d,%d), expected ~82 grey\n",
+               lutTetra ? "tetrahedral" : "trilinear", r, g, b);
+        const bool ok = std::abs(r - 82) <= 3 && std::abs(g - 82) <= 3 && std::abs(b - 82) <= 3;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 24;
+    }
+
+    if (toner) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        printf("RenoDRT grey = (%d,%d,%d), expected ~223\n", r, g, b);
+        const bool ok = std::abs(r - 223) <= 3 && std::abs(g - 223) <= 3 && std::abs(b - 223) <= 3;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 25;
+    }
+
+    if (renoFull) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        printf("RenoDRT full grey = (%d,%d,%d), expected ~224\n", r, g, b);
+        const bool ok = std::abs(r - 224) <= 4 && std::abs(g - 224) <= 4 && std::abs(b - 224) <= 4;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 28;
+    }
+
+    if (renoDaniele || renoNeutwo || renoIctcp) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        const bool grey = std::abs(r - g) <= 4 && std::abs(r - b) <= 4;
+        const bool changed = std::abs(r - 204) > 3 || std::abs(g - 51) > 3 || std::abs(b - 26) > 3;
+        printf("RenoDRT branch grey=(%d,%d,%d) grey=%d changed=%d\n", r, g, b, grey ? 1 : 0, changed ? 1 : 0);
+        const bool ok = grey && changed && r > 10 && r < 255;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 32;
+    }
+
+    if (fp16Off) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        printf("FP16-off grey = (%d,%d,%d), expected ~82\n", r, g, b);
+        const bool ok = std::abs(r - 82) <= 3 && std::abs(g - 82) <= 3 && std::abs(b - 82) <= 3;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 29;
+    }
+
+    if (debugFalse) {
+        const BYTE* px = at(kW / 2, kH / 2);
+        const int r = px[0], g = px[1], b = px[2];
+        readback->Unmap(0, nullptr);
+        printf("false colour = (%d,%d,%d), expected ~(0,255,90)\n", r, g, b);
+        const bool ok = r < 20 && g > 220 && b > 55 && b < 130;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 26;
+    }
+
+    if (filmGrain) {
+        const BYTE* a = at(32, 32);
+        const BYTE* c = at(34, 32);
+        const int ar = a[0], ag = a[1], ab = a[2];
+        const int cr = c[0], cg = c[1], cb = c[2];
+        readback->Unmap(0, nullptr);
+        const int diff = std::abs(ar - cr) + std::abs(ag - cg) + std::abs(ab - cb);
+        printf("film grain A=(%d,%d,%d) B=(%d,%d,%d) diff=%d\n", ar, ag, ab, cr, cg, cb, diff);
+        const bool ok = diff >= 4 && ar > 30 && ar < 170 && cr > 30 && cr < 170;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 27;
     }
 
     if (advanced) {

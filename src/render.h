@@ -29,5 +29,9 @@ void InitVulkan(VkInstance instance, VkPhysicalDevice physicalDevice, VkDevice d
 // semaphore instead.
 VkResult PresentVulkan(VkQueue queue, const VkPresentInfoKHR* pPresentInfo, PFN_vkQueuePresentKHR original);
 
+// Tears down the Vulkan renderer before the game destroys our tracked
+// VkDevice (device recreation / TDR recovery).
+void DestroyVulkan();
+
 } // namespace render
 } // namespace cfx

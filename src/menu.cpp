@@ -8,10 +8,13 @@
 #include <windows.h>
 
 #include <atomic>
+#include <algorithm>
+#include <cfloat>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <vector>
 
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -19,17 +22,24 @@
 #include "backends/imgui_impl_dx12.h"
 #include "backends/imgui_impl_vulkan.h"
 
+#include "curve_preview.h"
+#include "display_info.h"
 #include "filter.h"
+#include "histogram.h"
 #include "i18n.h"
 #include "opti_menu.h"
+#include "preset_store.h"
 #include "presets.h"
 #include "settings.h"
+#include "shader_tools.h"
+#include "shaders_hlsl.h"
 #include "hooks.h"
 #include "logg.h"
 
 // ImGui 1.9x intentionally comments this declaration out (it drags <windows.h>
 // into the header), so forward declare it here.
-extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
+extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandlerEx(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam,
+                                                               ImGuiIO& io);
 
 namespace cfx {
 
@@ -45,6 +55,54 @@ bool g_initialized = false;
 bool g_open = false;
 bool g_standaloneEnabled = true;
 ImGuiContext* g_ctx = nullptr;
+ImGuiIO* g_io = nullptr;
+// Cursor visibility is a process-wide counter. Track what we did so closing the
+// menu (F12, the window X, or switching to the OptiScaler tab) always restores
+// it instead of leaving a visible or permanently hidden cursor.
+bool g_cursorShown = false;
+int g_cursorShowCalls = 0;
+bool g_wndProcInstalled = false;
+
+void SyncCursor()
+{
+    const bool want = g_open && g_standaloneEnabled;
+    if (want == g_cursorShown)
+        return;
+    if (want) {
+        // The game may have hidden the cursor several times; raise the counter
+        // until it is visible and remember how many calls to undo on close.
+        g_cursorShowCalls = 0;
+        int c = ShowCursor(TRUE);
+        ++g_cursorShowCalls;
+        while (c < 0) {
+            c = ShowCursor(TRUE);
+            ++g_cursorShowCalls;
+        }
+        g_cursorShown = true;
+    } else {
+        while (g_cursorShowCalls > 0) {
+            ShowCursor(FALSE);
+            --g_cursorShowCalls;
+        }
+        g_cursorShown = false;
+    }
+}
+
+bool GameFocused()
+{
+    const HWND fg = GetForegroundWindow();
+    if (!fg)
+        return true; // Unknown: do not lock the user out of the menu.
+    DWORD pid = 0;
+    GetWindowThreadProcessId(fg, &pid);
+    return pid == GetCurrentProcessId();
+}
+
+// Recursive because ImGui_ImplWin32_WndProcHandlerEx calls ReleaseCapture()
+// on mouse release, synchronously reentering MenuWndProc with WM_CAPTURECHANGED.
+std::recursive_mutex g_inputMutex;
+std::atomic<bool> g_wantCaptureMouse{ false };
+std::atomic<bool> g_wantCaptureKeyboard{ false };
 RenderApi g_activeBackend = RenderApi::None;
 void* g_backendOwner = nullptr;
 void (*g_backendShutdown)(void*) = nullptr;
@@ -54,6 +112,8 @@ char g_lutStatus[512] = { 0 };
 // OptiScaler tab has its own readiness flag (its font belongs to OptiScaler).
 bool g_standaloneCjk = false;
 int g_presetSel = 0;
+int g_userPresetSel = -1;
+char g_userPresetName[64] = { 0 };
 
 // Presets live in presets.h so the OptiScaler tab and this menu cannot drift.
 void ApplyPreset(const Preset& p)
@@ -76,6 +136,10 @@ void ApplyPreset(const Preset& p)
     g_settings.sharpenAmount = actual.sharpen;
     g_settings.vignetteStrength = actual.vignette;
     g_settings.grainAmount = actual.grain;
+    g_settings.highlights = actual.highlights;
+    g_settings.shadows = actual.shadows;
+    g_settings.midtoneContrast = actual.midtoneContrast;
+    g_settings.hueShift = actual.hueShift;
 
     settings::SetFloat("Exposure", actual.exposure);
     settings::SetFloat("Temperature", actual.temperature);
@@ -87,6 +151,10 @@ void ApplyPreset(const Preset& p)
     settings::SetFloat("SharpenAmount", actual.sharpen);
     settings::SetFloat("VignetteStrength", actual.vignette);
     settings::SetFloat("GrainAmount", actual.grain);
+    settings::SetFloat("Highlights", actual.highlights);
+    settings::SetFloat("Shadows", actual.shadows);
+    settings::SetFloat("MidtoneContrast", actual.midtoneContrast);
+    settings::SetFloat("HueShift", actual.hueShift);
 }
 
 // ---------------------------------------------------------------------------
@@ -184,26 +252,24 @@ void SetupFonts()
 // ---------------------------------------------------------------------------
 LRESULT CALLBACK MenuWndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam)
 {
-    ImGuiContext* prevCtx = ImGui::GetCurrentContext();
-    if (g_initialized) {
-        // OptiScaler also owns an ImGui context on this thread; make ours
-        // current before touching it.
-        if (g_ctx)
-            ImGui::SetCurrentContext(g_ctx);
-        ImGui_ImplWin32_WndProcHandler(hWnd, msg, wParam, lParam);
+    bool initialized = false;
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_inputMutex);
+        if (g_initialized && g_standaloneEnabled && g_io) {
+            initialized = true;
+            // Use WndProcHandlerEx so the window thread never mutates the
+            // process-wide GImGui pointer while the render thread is drawing.
+            ImGui_ImplWin32_WndProcHandlerEx(hWnd, msg, wParam, lParam, *g_io);
+        }
     }
-    if (g_initialized && g_open) {
-        ImGuiIO& io = ImGui::GetIO();
+    if (initialized && g_open) {
         const bool isMouse = msg >= WM_MOUSEFIRST && msg <= WM_MOUSELAST;
         const bool isKey = msg >= WM_KEYFIRST && msg <= WM_KEYLAST;
-        if ((isMouse && io.WantCaptureMouse) || (isKey && io.WantCaptureKeyboard)) {
-            if (g_ctx)
-                ImGui::SetCurrentContext(prevCtx);
+        if ((isMouse && g_wantCaptureMouse.load(std::memory_order_relaxed)) ||
+            (isKey && g_wantCaptureKeyboard.load(std::memory_order_relaxed))) {
             return 0;
         }
     }
-    if (g_ctx)
-        ImGui::SetCurrentContext(prevCtx);
     return g_origWndProc ? CallWindowProcW(g_origWndProc, hWnd, msg, wParam, lParam)
                          : DefWindowProcW(hWnd, msg, wParam, lParam);
 }
@@ -240,6 +306,11 @@ void DrawRuntimeStatusLine()
         text = i18n::Tr3("Comparing (filter bypassed)", "对比中（滤镜已旁路）",
                          "比較中（フィルター一時停止）");
         break;
+    case filter::RuntimeState::Passthrough:
+        color = ImVec4(0.55f, 0.75f, 0.95f, 1.0f);
+        text = i18n::Tr3("Filters are neutral (zero-cost passthrough)", "滤镜全中性（零开销直通）",
+                         "フィルターはニュートラル（ゼロコストでパススルー）");
+        break;
     case filter::RuntimeState::WaitingForSwapchain:
         color = ImVec4(1.0f, 0.65f, 0.10f, 1.0f);
         text = i18n::Tr3("Waiting for the game swapchain", "等待游戏交换链", "ゲームのスワップチェーン待機中");
@@ -266,8 +337,11 @@ void DrawMenu()
     i18n::SetCjkAvailable(g_standaloneCjk);
     ImGui::SetNextWindowSize(ImVec2(460, 560), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 60), ImGuiCond_FirstUseEver);
-    if (!ImGui::Begin(i18n::Tr(Key::Title), &g_open, ImGuiWindowFlags_AlwaysAutoResize)) {
+    const float maxH = ImGui::GetIO().DisplaySize.y > 240.0f ? ImGui::GetIO().DisplaySize.y - 120.0f : 240.0f;
+    ImGui::SetNextWindowSizeConstraints(ImVec2(420, 320), ImVec2(FLT_MAX, maxH));
+    if (!ImGui::Begin(i18n::Tr(Key::Title), &g_open, ImGuiWindowFlags_None)) {
         ImGui::End();
+        SyncCursor();
         return;
     }
 
@@ -306,6 +380,75 @@ void DrawMenu()
             filter::SaveCustomPreset();
             SetStatus(i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
         }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", i18n::Tr3("Global user presets", "全局用户预设", "グローバルユーザープリセット"));
+        preset_store::LoadAll();
+        const int userCount = preset_store::Count();
+        if (userCount > 0) {
+            std::vector<const char*> names;
+            names.reserve(static_cast<size_t>(userCount));
+            for (int i = 0; i < userCount; ++i) {
+                const auto* e = preset_store::Get(i);
+                names.push_back(e ? e->name.c_str() : "?");
+            }
+            if (g_userPresetSel < 0 || g_userPresetSel >= userCount)
+                g_userPresetSel = 0;
+            if (ImGui::Combo("##userpreset", &g_userPresetSel, names.data(), userCount)) {
+                const auto* e = preset_store::Get(g_userPresetSel);
+                if (e)
+                    snprintf(g_userPresetName, sizeof(g_userPresetName), "%s", e->name.c_str());
+            }
+            if (ImGui::Button(i18n::Tr3("Load user preset", "加载用户预设", "ユーザープリセットを読む"))) {
+                const auto* e = preset_store::Get(g_userPresetSel);
+                if (e) {
+                    ApplyPreset(e->values);
+                    if (g_settings.autoApplyPreset)
+                        settings::SetGameString("Preset", e->name.c_str());
+                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s",
+                             i18n::Tr3("Loaded: ", "已加载：", "読み込み："), e->name.c_str());
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(i18n::Tr3("Delete##UserPreset", "删除##UserPreset", "削除##UserPreset"))) {
+                if (preset_store::Delete(g_userPresetSel)) {
+                    g_userPresetSel = 0;
+                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
+                             i18n::Tr3("User preset deleted.", "用户预设已删除。", "ユーザープリセットを削除しました。"));
+                }
+            }
+        } else {
+            ImGui::TextDisabled("%s", i18n::Tr3("No user presets yet.", "还没有用户预设。", "ユーザープリセットはまだありません。"));
+        }
+        ImGui::InputText(i18n::Tr3("Preset name", "预设名称", "プリセット名"),
+                         g_userPresetName, sizeof(g_userPresetName));
+        if (ImGui::Button(i18n::Tr3("Save current as user preset", "保存为全局用户预设",
+                                    "グローバルユーザープリセットとして保存"))) {
+            Preset captured;
+            filter::CapturePreset(captured);
+            if (preset_store::Save(g_userPresetName, captured)) {
+                g_userPresetSel = preset_store::Find(g_userPresetName);
+                if (g_settings.autoApplyPreset)
+                    settings::SetGameString("Preset", g_userPresetName);
+                snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s",
+                         i18n::Tr3("Saved: ", "已保存：", "保存："), g_userPresetName);
+            } else {
+                snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
+                         i18n::Tr3("Enter a preset name first.", "请先输入预设名称。", "先にプリセット名を入力してください。"));
+            }
+        }
+        if (ImGui::Checkbox(i18n::Tr3("Auto-apply for this game", "本游戏自动应用", "このゲームで自動適用"),
+                            &g_settings.autoApplyPreset)) {
+            settings::SetBool("AutoApplyPreset", g_settings.autoApplyPreset);
+            if (g_settings.autoApplyPreset && g_userPresetName[0])
+                settings::SetGameString("Preset", g_userPresetName);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Stores the selected user preset name in CameraFilters.ini [Games] and applies it at launch.",
+                "把当前用户预设名写入 CameraFilters.ini 的 [Games]，启动时自动应用。",
+                "選択中のユーザープリセット名を CameraFilters.ini の [Games] に保存し、起動時に適用します。"));
+        ImGui::TextDisabled("%s", preset_store::PathUtf8());
     }
 
     // Color ----------------------------------------------------------------
@@ -317,6 +460,81 @@ void DrawMenu()
         Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast");
         Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
         Slider(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma");
+    }
+
+    // RenoDX-inspired grading ------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("RenoDX-style grading", "RenoDX 风格调色", "RenoDX 風の色調整"),
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        const char* curves[] = {
+            i18n::Tr3("Off", "关闭", "オフ"),
+            "ACES", "Reinhard", "Filmic",
+            "RenoDRT", "DICE", "Frostbite",
+            i18n::Tr3("Neutral", "中性", "ニュートラル"),
+            i18n::Tr3("RenoDRT Full", "RenoDRT 完整", "RenoDRT フル"),
+        };
+        int curve = g_settings.toneCurve;
+        if (curve < 0 || curve > 8)
+            curve = 0;
+        if (ImGui::Combo(i18n::Tr3("Tone curve / mapper", "色调曲线 / 映射", "トーンカーブ / マッパー"),
+                         &curve, curves, 9)) {
+            g_settings.toneCurve = curve;
+            settings::SetInt("ToneCurve", curve);
+        }
+        Slider(i18n::Tr3("Curve strength", "曲线强度", "カーブ強度"),
+               &g_settings.curveStrength, 0.0f, 1.0f, "%.2f", "CurveStrength");
+        Slider(i18n::Tr3("Highlights", "高光", "ハイライト"),
+               &g_settings.highlights, -1.0f, 1.0f, "%.2f", "Highlights");
+        Slider(i18n::Tr3("Shadows", "阴影", "シャドウ"),
+               &g_settings.shadows, -1.0f, 1.0f, "%.2f", "Shadows");
+        Slider(i18n::Tr3("Midtone contrast", "中间调对比", "中間調コントラスト"),
+               &g_settings.midtoneContrast, 0.5f, 1.5f, "%.2f", "MidtoneContrast");
+        Slider(i18n::Tr3("Hue shift", "色相偏移", "色相シフト"),
+               &g_settings.hueShift, -1.0f, 1.0f, "%.2f", "HueShift");
+        if (g_settings.toneCurve == 8) {
+            Slider(i18n::Tr3("RenoDRT mid grey", "RenoDRT 中灰", "RenoDRT ミドルグレー"),
+                   &g_settings.renoDrtMidGray, 0.05f, 0.35f, "%.3f", "RenoDrtMidGray");
+            Slider(i18n::Tr3("RenoDRT dechroma", "RenoDRT 去色", "RenoDRT 脱彩度"),
+                   &g_settings.renoDrtDechroma, 0.0f, 1.0f, "%.2f", "RenoDrtDechroma");
+            Slider(i18n::Tr3("RenoDRT flare", "RenoDRT 光晕", "RenoDRT フレア"),
+                   &g_settings.renoDrtFlare, 0.0f, 0.3f, "%.3f", "RenoDrtFlare");
+            Slider(i18n::Tr3("RenoDRT hue correction", "RenoDRT 色相修正", "RenoDRT 色相補正"),
+                   &g_settings.renoDrtHueCorrection, 0.0f, 1.0f, "%.2f", "RenoDrtHueCorrection");
+            Slider(i18n::Tr3("RenoDRT white clip (0 = auto)", "RenoDRT 白点裁剪 (0 = 自动)",
+                             "RenoDRT ホワイトクリップ (0 = 自動)"),
+                   &g_settings.renoDrtWhiteClip, 0.0f, 16.0f, "%.2f", "RenoDrtWhiteClip");
+            const char* scaling[] = { i18n::Tr3("Luminance", "亮度", "輝度"),
+                                      i18n::Tr3("Per channel", "逐通道", "チャンネル別") };
+            int sc = g_settings.renoDrtScaling;
+            if (sc < 0 || sc > 1)
+                sc = 0;
+            if (ImGui::Combo(i18n::Tr3("RenoDRT scaling", "RenoDRT 缩放", "RenoDRT スケーリング"),
+                             &sc, scaling, 2)) {
+                g_settings.renoDrtScaling = sc;
+                settings::SetInt("RenoDrtScaling", sc);
+            }
+            const char* toneMaps[] = { "Hermite", "Daniele", "Neutwo" };
+            int tm = g_settings.renoDrtToneMap;
+            if (tm < 0 || tm > 2)
+                tm = 0;
+            if (ImGui::Combo(i18n::Tr3("RenoDRT tone map", "RenoDRT 色调映射", "RenoDRT トーンマップ"),
+                             &tm, toneMaps, 3)) {
+                g_settings.renoDrtToneMap = tm;
+                settings::SetInt("RenoDrtToneMap", tm);
+            }
+            const char* hueMethods[] = { "OkLab", "ICtCp" };
+            int hm = g_settings.renoDrtHueMethod;
+            if (hm < 0 || hm > 1)
+                hm = 0;
+            if (ImGui::Combo(i18n::Tr3("RenoDRT hue space", "RenoDRT 色相空间", "RenoDRT 色相空間"),
+                             &hm, hueMethods, 2)) {
+                g_settings.renoDrtHueMethod = hm;
+                settings::SetInt("RenoDrtHueMethod", hm);
+            }
+        }
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Neutral values reproduce the original CameraFilters grade. RenoDRT / DICE / Frostbite are creative tone curves.",
+            "中性值等同原 CameraFilters 调色。RenoDRT / DICE / Frostbite 是创意色调曲线。",
+            "ニュートラル値は元の CameraFilters 調色と同じです。RenoDRT / DICE / Frostbite はクリエイティブなトーンカーブです。"));
     }
 
     // Sharpen ----------------------------------------------------------------
@@ -341,6 +559,14 @@ void DrawMenu()
     // Grain --------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::GrainSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         Slider(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f", "GrainAmount");
+        if (ImGui::Checkbox(i18n::Tr3("Film grain model", "胶片颗粒模型", "フィルムグレインモデル"),
+                            &g_settings.grainFilm))
+            settings::SetBool("GrainFilm", g_settings.grainFilm);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "RenoDX-style density-weighted, coloured grain that fades in highlights.",
+                "RenoDX 风格：按密度加权、带颜色，并在高光中减弱。",
+                "RenoDX 風：濃度で重み付けし、色付きで、ハイライトでは弱まります。"));
         ImGui::TextDisabled("%s", i18n::Tr(Key::GrainTooltip));
     }
 
@@ -387,6 +613,24 @@ void DrawMenu()
             settings::SetInt("HdrMode", hdrMode);
             settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
         }
+        const char* containers[] = {
+            i18n::Tr3("Auto (DXGI default = SDR)", "自动（DXGI 默认 = SDR）", "自動（DXGI デフォルト = SDR）"),
+            i18n::Tr3("HDR10 PQ container", "HDR10 PQ 容器", "HDR10 PQ コンテナ"),
+            i18n::Tr3("SDR container", "SDR 容器", "SDR コンテナ"),
+        };
+        int hdrContainer = g_settings.hdrContainer;
+        if (hdrContainer < 0 || hdrContainer > 2)
+            hdrContainer = 0;
+        if (ImGui::Combo(i18n::Tr3("Container override", "容器覆盖", "コンテナ上書き"),
+                         &hdrContainer, containers, 3)) {
+            g_settings.hdrContainer = hdrContainer;
+            settings::SetInt("HdrContainer", hdrContainer);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Use only when HDR10 is not detected (late injection or a game that never calls SetColorSpace1).",
+                "仅在 HDR10 未被识别时使用（注入较晚，或游戏从不调用 SetColorSpace1）。",
+                "HDR10 が認識されない場合のみ使用します（遅延注入、SetColorSpace1 を呼ばないゲームなど）。"));
 
         Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
                &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
@@ -422,6 +666,66 @@ void DrawMenu()
                                  "把画面当作 sRGB SDR；在 HDR10/scRGB 上会重新编码到 HDR 容器。",
                                  "フレームを sRGB SDR として扱い、HDR10/scRGB では HDR コンテナに再エンコードします。");
         ImGui::TextDisabled("%s", modeNote);
+
+        static float curvePreview[64];
+        curve_preview::Build(curvePreview, 64, g_settings.toneCurve, g_settings.curveStrength);
+        ImGui::PlotLines(i18n::Tr3("Tone curve preview", "色调曲线预览", "トーンカーブプレビュー"),
+                         curvePreview, 64, 0, nullptr, 0.0f, 1.0f, ImVec2(0, 72));
+
+        if (ImGui::Checkbox(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图", "HDR 輝度ヒストグラム"),
+                            &g_settings.hdrHistogram))
+            settings::SetBool("HdrHistogram", g_settings.hdrHistogram);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Reads back a 64x64 sample of the final frame about once per second and plots -10..+6 stops around paper white.",
+                "每秒左右回读最终画面的 64x64 采样，显示纸白附近 -10..+6 档的分布。",
+                "最終フレームの 64x64 サンプルを約1秒ごとに読み戻し、ペーパーホワイト基準 -10..+6 段の分布を表示します。"));
+        if (g_settings.hdrHistogram) {
+            static float bins[cfx::histogram::kBins];
+            if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
+                float maxv = 1.0f;
+                for (float v : bins)
+                    maxv = v > maxv ? v : maxv;
+                ImGui::PlotHistogram("##hdrhist", bins, cfx::histogram::kBins, 0, nullptr, 0.0f, maxv,
+                                     ImVec2(0, 80));
+            } else {
+                ImGui::TextDisabled("%s", i18n::Tr3("Histogram: waiting for a filtered frame.",
+                                                   "直方图：等待滤镜帧。", "ヒストグラム：フィルター済みフレーム待ち。"));
+            }
+        }
+
+        const auto& dinfo = display_info::Get();
+        char dbuf[256];
+        if (dinfo.valid) {
+            snprintf(dbuf, sizeof(dbuf), "%s: %s | HDR=%d | Peak=%.0f | SDR white=%.0f | Full=%.0f",
+                     i18n::Tr3("Display", "显示器", "ディスプレイ"),
+                     dinfo.name[0] ? dinfo.name : "?",
+                     dinfo.hdrEnabled ? 1 : 0, dinfo.maxLuminance, dinfo.sdrWhiteNits,
+                     dinfo.maxFullFrameLuminance);
+            ImGui::TextDisabled("%s", dbuf);
+            if (ImGui::Button(i18n::Tr3("Use display SDR white", "使用显示器 SDR 白", "表示の SDR 白を使用"))) {
+                g_settings.hdrPaperWhite = dinfo.sdrWhiteNits > 50.0f ? dinfo.sdrWhiteNits : 203.0f;
+                settings::SetFloat("HdrPaperWhite", g_settings.hdrPaperWhite);
+            }
+            ImGui::SameLine();
+            const char* hdrLabel = dinfo.hdrEnabled
+                                       ? i18n::Tr3("Disable Windows HDR", "关闭 Windows HDR", "Windows HDR を無効化")
+                                       : i18n::Tr3("Enable Windows HDR", "开启 Windows HDR", "Windows HDR を有効化");
+            if (ImGui::Button(hdrLabel)) {
+                IDXGISwapChain* sc = hooks::ActiveSwapChain();
+                if (sc) {
+                    display_info::SetHdrEnabled(sc, !dinfo.hdrEnabled);
+                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
+                             i18n::Tr3("Display HDR state changed. Restart the game if the image does not update.",
+                                       "已切换显示器 HDR 状态。若画面未更新，请重启游戏。",
+                                       "表示の HDR 状態を変更しました。画面が更新されない場合はゲームを再起動してください。"));
+                }
+            }
+        } else {
+            ImGui::TextDisabled("%s", i18n::Tr3("Display info: waiting for the first filtered frame.",
+                                               "显示器信息：等待首帧滤镜画面。",
+                                               "表示情報：最初のフィルター済みフレームを待っています。"));
+        }
     }
 
     // UI / HUD --------------------------------------------------------------------
@@ -456,21 +760,36 @@ void DrawMenu()
             "Samples the mask on a 2x texel grid: softer and less sensitive to single-pixel UI.",
             "以 2 倍像素间隔计算遮罩：更柔和，对单像素 UI 不敏感。",
             "2 倍のテクセル間隔でマスクを計算します。より滑らかで単一ピクセルの UI に敏感になりにくくなります。"));
-    if (ImGui::Checkbox(i18n::Tr3("Show HUD mask (debug)", "显示 HUD 遮罩（调试）", "HUD マスクを表示（デバッグ）"),
-                        &g_settings.hudDebug))
+    const char* debugViews[] = {
+        i18n::Tr3("Off", "关闭", "オフ"),
+        i18n::Tr3("HUD mask", "HUD 遮罩", "HUD マスク"),
+        i18n::Tr3("False colour", "伪色曝光", "フォールスカラー"),
+        i18n::Tr3("Banding ramp", "色带渐变", "バンディングランプ"),
+    };
+    int debugView = g_settings.debugView;
+    if (debugView < 0 || debugView > 3)
+        debugView = 0;
+    if (ImGui::Combo(i18n::Tr3("Debug view", "调试视图", "デバッグ表示"),
+                     &debugView, debugViews, 4)) {
+        g_settings.debugView = debugView;
+        g_settings.hudDebug = debugView == 1; // legacy mirror
+        settings::SetInt("DebugView", debugView);
         settings::SetBool("HudDebug", g_settings.hudDebug);
+    }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", i18n::Tr3(
-            "Outputs the mask instead of the graded frame: red = text/icon, green = spatial, blue = edge band.",
-            "输出遮罩而不是调色画面：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。",
-            "調色済み画面の代わりにマスクを出力します。赤 = 文字/アイコン、緑 = 空間、青 = エッジバンド。"));
+            "HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance. "
+            "Banding ramp shows the container encode.",
+            "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。色带渐变显示容器编码。",
+            "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度、"
+            "バンディングランプはコンテナのエンコードを表示します。"));
 
     // LUT -------------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        bool edited = ImGui::InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
+        ImGui::InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::Tr(Key::LutTooltip));
-        if (edited && ImGui::IsItemDeactivatedAfterEdit())
+        if (ImGui::IsItemDeactivatedAfterEdit())
             ReloadLut();
         if (ImGui::Button(i18n::Tr(Key::LutReload)))
             ReloadLut();
@@ -479,6 +798,32 @@ void DrawMenu()
             g_settings.lutPath[0] = '\0';
             ReloadLut();
         }
+        const char* interpModes[] = {
+            i18n::Tr3("Trilinear (original)", "三线性（原方案）", "トライリニア（元）"),
+            i18n::Tr3("Tetrahedral (RenoDX)", "四面体（RenoDX）", "テトラヘドラル（RenoDX）"),
+        };
+        int interp = g_settings.lutInterp;
+        if (interp < 0 || interp > 1)
+            interp = 0;
+        if (ImGui::Combo(i18n::Tr3("LUT interpolation", "LUT 插值", "LUT 補間"),
+                         &interp, interpModes, 2)) {
+            g_settings.lutInterp = interp;
+            settings::SetInt("LutInterp", interp);
+        }
+        const char* lutSpaces[] = {
+            i18n::Tr3("Container (original)", "容器空间（原方案）", "コンテナ（元）"),
+            "sRGB", i18n::Tr3("Display linear", "显示线性", "表示リニア"),
+        };
+        int space = g_settings.lutSpace;
+        if (space < 0 || space > 2)
+            space = 0;
+        if (ImGui::Combo(i18n::Tr3("LUT colour space", "LUT 色彩空间", "LUT 色空間"),
+                         &space, lutSpaces, 3)) {
+            g_settings.lutSpace = space;
+            settings::SetInt("LutSpace", space);
+        }
+        Slider(i18n::Tr3("LUT strength", "LUT 强度", "LUT 強度"),
+               &g_settings.lutStrength, 0.0f, 1.0f, "%.2f", "LutStrength");
         ImGui::TextDisabled("%s", g_lutStatus);
     }
 
@@ -494,6 +839,46 @@ void DrawMenu()
             g_presetSel = 0;
             snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(Key::ResetDone));
         }
+        if (ImGui::Checkbox(i18n::Tr3("Force filter when neutral", "中性时也强制滤镜", "ニュートラルでもフィルター"),
+                            &g_settings.forceFilter))
+            settings::SetBool("ForceFilter", g_settings.forceFilter);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Debug/testing only. Normally every-neutral settings bypass the filter with zero extra GPU passes.",
+                "仅调试/测试。通常所有设置中性时会零开销直通，不执行滤镜。",
+                "デバッグ/テスト用。通常は全設定ニュートラル時にゼロコストでパススルーします。"));
+        if (ImGui::Checkbox(i18n::Tr3("FP16 intermediate targets", "FP16 中间目标", "FP16 中間ターゲット"),
+                            &g_settings.internalFp16))
+            settings::SetBool("InternalFp16", g_settings.internalFp16);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Uses R16G16B16A16_FLOAT for the graded/bloom targets. More precision for HDR/LUT; slightly more VRAM/bandwidth. Vulkan applies the change on resize/restart.",
+                "调色/泛光中间目标改用 R16G16B16A16_FLOAT。HDR/LUT 精度更高，显存/带宽略增。Vulkan 在改分辨率/重启后生效。",
+                "調色/ブルームの中間ターゲットを R16G16B16A16_FLOAT にします。HDR/LUT の精度が上がり、VRAM/帯域が少し増えます。Vulkan はリサイズ/再起動後に反映されます。"));
+
+        if (ImGui::Checkbox(i18n::Tr3("Dump shaders on next launch", "下次启动导出着色器", "次回起動時にシェーダーを出力"),
+                            &g_settings.shaderDump))
+            settings::SetBool("ShaderDump", g_settings.shaderDump);
+        if (ImGui::Checkbox(i18n::Tr3("Hot reload HLSL overrides", "热重载 HLSL 覆盖文件", "HLSL 上書きをホットリロード"),
+                            &g_settings.shaderHotReload))
+            settings::SetBool("ShaderHotReload", g_settings.shaderHotReload);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "D3D11/D3D12 only. Edit CameraFilters_shaders/hlsl/*.hlsl; Vulkan uses precompiled SPIR-V.",
+                "仅 D3D11/D3D12。编辑 CameraFilters_shaders/hlsl/*.hlsl；Vulkan 使用预编译 SPIR-V。",
+                "D3D11/D3D12 のみ。CameraFilters_shaders/hlsl/*.hlsl を編集してください。Vulkan はプリコンパイル済み SPIR-V を使用します。"));
+        if (ImGui::Button(i18n::Tr3("Dump shaders now", "立即导出着色器", "今すぐシェーダーを出力"))) {
+            shader_tools::DumpNow();
+            snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr3("Shaders dumped.", "着色器已导出。",
+                                                                      "シェーダーを出力しました。"));
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Reload shaders", "重新加载着色器", "シェーダーを再読み込み"))) {
+            shader_tools::RequestReload();
+            snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr3("Shader reload requested.", "已请求重新加载着色器。",
+                                                                      "シェーダーの再読み込みを要求しました。"));
+        }
+        ImGui::TextDisabled("%s", shader_tools::Directory());
 
         // Status
         long hooked = hooks::HookedSwapChainCount();
@@ -503,6 +888,15 @@ void DrawMenu()
             ImGui::TextDisabled("%s", buf);
         } else {
             ImGui::TextDisabled("%s", i18n::Tr(Key::StatusNoSwapchain));
+        }
+        {
+            char up[192];
+            snprintf(up, sizeof(up), "%s: %s | %s: %s",
+                     i18n::Tr3("Upscalers", "超分", "アップスケーラー"), hooks::UpscalerStatus(),
+                     i18n::Tr3("FG output", "帧生成输出", "FG 出力"),
+                     hooks::FrameGenerationActive() ? i18n::Tr3("active", "活动", "有効")
+                                                    : i18n::Tr3("inactive", "未活动", "無効"));
+            ImGui::TextDisabled("%s", up);
         }
         const char* apiName = "None";
         switch (g_activeBackend) {
@@ -544,6 +938,7 @@ void DrawMenu()
 
     ImGui::TextDisabled("%s", i18n::Tr(Key::MenuHint));
     ImGui::End();
+    SyncCursor();
 }
 
 } // namespace
@@ -596,6 +991,7 @@ void Init(void* window)
 
     IMGUI_CHECKVERSION();
     g_ctx = ImGui::CreateContext();
+    ImGui::SetCurrentContext(g_ctx);
     ImGui::StyleColorsDark();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr; // no imgui.ini clutter in the game folder
@@ -606,13 +1002,21 @@ void Init(void* window)
 
     if (!ImGui_ImplWin32_Init(g_hwnd)) {
         logg::Write("menu: ImGui_ImplWin32_Init FAILED (hwnd=%p)", g_hwnd);
+        ImGui::DestroyContext(g_ctx);
+        g_ctx = nullptr;
+        g_io = nullptr;
         ImGui::SetCurrentContext(prevCtx);
         return;
     }
 
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_inputMutex);
+        g_io = &io;
+        g_initialized = true;
+    }
     g_origWndProc = reinterpret_cast<WNDPROC>(
         SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MenuWndProc)));
-    g_initialized = true;
+    g_wndProcInstalled = true;
     logg::Write("menu: initialized (hwnd=%p, wndproc hook installed)", g_hwnd);
 
     // Settings are already loaded by the install worker before hooks/renderers
@@ -623,20 +1027,30 @@ void Init(void* window)
 
 void PollHotkey()
 {
+    // Never react while another application is foreground (alt-tabbed, Steam
+    // overlay, etc.). Keep the edge state in sync so returning focus cannot
+    // fire a spurious toggle.
+    static bool down = false;
+    const bool focused = GameFocused();
+    const bool f12 = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
+
     // Compare key must work in both the standalone and OptiScaler-tab paths.
-    filter::SetCompareActive((GetAsyncKeyState(VK_F10) & 0x8000) != 0);
+    filter::SetCompareActive(focused && (GetAsyncKeyState(VK_F10) & 0x8000) != 0);
+
+    if (!focused) {
+        down = f12;
+        return;
+    }
 
     if (!g_standaloneEnabled)
         return;
 
-    static bool down = false;
-    const bool now = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
-    if (now && !down) {
+    if (f12 && !down) {
         g_open = !g_open;
-        ::ShowCursor(g_open ? TRUE : FALSE);
+        SyncCursor();
         logg::Write("hotkey: menu %s", g_open ? "OPENED" : "closed");
     }
-    down = now;
+    down = f12;
 
     // If we never captured a window (games that bypassed the create hooks),
     // retry discovery once a second so the menu can still come up.
@@ -671,22 +1085,29 @@ void SetStandaloneEnabled(bool enabled, bool logChange)
         // If the menu had been initialized before being disabled, re-install
         // its window proc. If Init never ran (the usual OptiScaler case), the
         // PollHotkey fallback initializes it on the next frame.
-        if (g_initialized && g_hwnd && !g_origWndProc) {
+        if (g_initialized && g_hwnd && !g_wndProcInstalled) {
             g_origWndProc = reinterpret_cast<WNDPROC>(
                 SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&MenuWndProc)));
+            g_wndProcInstalled = true;
         }
+        SyncCursor();
         if (logChange)
             logg::Write("menu: standalone overlay enabled");
         return;
     }
 
     g_open = false;
-    // Give the window proc back to the game/OptiScaler. The ImGui context is
-    // left allocated but never touched again because IsOpen() stays false and
-    // the renderers only create their ImGui backend when the menu is open.
-    if (g_initialized && g_hwnd && g_origWndProc) {
+    SyncCursor();
+    // Give the window proc back to the game/OptiScaler, but only if ours is
+    // still the top subclass. Another overlay may have subclassed after us;
+    // restoring our stored predecessor in that case would clobber its proc.
+    // Leaving ours installed is safe: MenuWndProc forwards untouched while
+    // g_standaloneEnabled is false.
+    if (g_initialized && g_hwnd && g_wndProcInstalled &&
+        reinterpret_cast<WNDPROC>(GetWindowLongPtrW(g_hwnd, GWLP_WNDPROC)) == &MenuWndProc) {
         SetWindowLongPtrW(g_hwnd, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(g_origWndProc));
         g_origWndProc = nullptr;
+        g_wndProcInstalled = false;
     }
     if (logChange)
         logg::Write("menu: standalone overlay disabled (OptiScaler owns the menu)");
@@ -756,8 +1177,13 @@ void NewFrame()
     default:
         break;
     }
-    ImGui_ImplWin32_NewFrame();
-    ImGui::NewFrame();
+    {
+        std::lock_guard<std::recursive_mutex> lk(g_inputMutex);
+        ImGui_ImplWin32_NewFrame();
+        ImGui::NewFrame();
+        g_wantCaptureMouse.store(ImGui::GetIO().WantCaptureMouse, std::memory_order_relaxed);
+        g_wantCaptureKeyboard.store(ImGui::GetIO().WantCaptureKeyboard, std::memory_order_relaxed);
+    }
 
     if (g_open)
         DrawMenu();
@@ -825,6 +1251,7 @@ void LoadSettingsFromIni()
     g_settings.vignetteColor[2] = GetFloat("VignetteB", 0.0f);
     g_settings.vignetteColor[3] = 1.0f;
     g_settings.grainAmount = GetFloat("GrainAmount", 0.0f);
+    g_settings.grainFilm = GetBool("GrainFilm", false);
     g_settings.bloomEnabled = GetBool("BloomEnable", false);
     g_settings.bloomThreshold = GetFloat("BloomThreshold", 1.0f);
     g_settings.bloomIntensity = GetFloat("BloomIntensity", 0.5f);
@@ -847,6 +1274,9 @@ void LoadSettingsFromIni()
     g_settings.hdrMode = GetInt("HdrMode", GetBool("AutoHdr", false) ? 2 : 0);
     if (g_settings.hdrMode < 0 || g_settings.hdrMode > 3)
         g_settings.hdrMode = 0;
+    g_settings.hdrContainer = GetInt("HdrContainer", 0);
+    if (g_settings.hdrContainer < 0 || g_settings.hdrContainer > 2)
+        g_settings.hdrContainer = 0;
     g_settings.autoHdrStrength = GetFloat("AutoHdrStrength", 0.5f);
     g_settings.autoHdrTarget = GetFloat("AutoHdrTarget", 0.18f);
     g_settings.gamutMap = GetFloat("GamutMap", 1.0f);
@@ -855,7 +1285,13 @@ void LoadSettingsFromIni()
     g_settings.hudMargin = GetFloat("HudMargin", 0.05f);
     g_settings.hudGradeEdges = GetBool("HudGradeEdges", false);
     g_settings.hudHalfRes = GetBool("HudHalfRes", false);
-    g_settings.hudDebug = GetBool("HudDebug", false);
+    g_settings.debugView = GetInt("DebugView", 0);
+    g_settings.hudDebug = GetBool("HudDebug", g_settings.debugView == 1);
+    // Older configs only know HudDebug; migrate it into the selector.
+    if (g_settings.debugView == 0 && g_settings.hudDebug)
+        g_settings.debugView = 1;
+    if (g_settings.debugView < 0 || g_settings.debugView > 3)
+        g_settings.debugView = 0;
     g_settings.advancedColor = GetBool("AdvancedColor", false);
     g_settings.lggLift[0] = GetFloat("LggLiftR", 0.0f);
     g_settings.lggLift[1] = GetFloat("LggLiftG", 0.0f);
@@ -871,6 +1307,18 @@ void LoadSettingsFromIni()
     g_settings.levelMid = GetFloat("LevelMid", 1.0f);
     g_settings.toneCurve = GetInt("ToneCurve", 0);
     g_settings.curveStrength = GetFloat("CurveStrength", 1.0f);
+    g_settings.highlights = GetFloat("Highlights", 0.0f);
+    g_settings.shadows = GetFloat("Shadows", 0.0f);
+    g_settings.midtoneContrast = GetFloat("MidtoneContrast", 1.0f);
+    g_settings.hueShift = GetFloat("HueShift", 0.0f);
+    g_settings.renoDrtMidGray = GetFloat("RenoDrtMidGray", 0.18f);
+    g_settings.renoDrtDechroma = GetFloat("RenoDrtDechroma", 0.0f);
+    g_settings.renoDrtFlare = GetFloat("RenoDrtFlare", 0.0f);
+    g_settings.renoDrtHueCorrection = GetFloat("RenoDrtHueCorrection", 1.0f);
+    g_settings.renoDrtScaling = GetInt("RenoDrtScaling", 0);
+    g_settings.renoDrtWhiteClip = GetFloat("RenoDrtWhiteClip", 0.0f);
+    g_settings.renoDrtToneMap = GetInt("RenoDrtToneMap", 0);
+    g_settings.renoDrtHueMethod = GetInt("RenoDrtHueMethod", 0);
     g_settings.clarity = GetFloat("Clarity", 0.0f);
     g_settings.clarityRadius = GetFloat("ClarityRadius", 2.0f);
     g_settings.debandEnabled = GetBool("DebandEnable", false);
@@ -881,13 +1329,32 @@ void LoadSettingsFromIni()
     g_settings.multiScaleBloom = GetBool("MultiScaleBloom", true);
     g_settings.srgbInput = GetBool("SrgbInput", false);
     g_settings.fgDedup = GetBool("FgDedup", true);
+    g_settings.autoApplyPreset = GetBool("AutoApplyPreset", false);
+    g_settings.internalFp16 = GetBool("InternalFp16", true);
+    g_settings.shaderDump = GetBool("ShaderDump", false);
+    g_settings.shaderHotReload = GetBool("ShaderHotReload", false);
+    g_settings.hdrHistogram = GetBool("HdrHistogram", false);
+    g_settings.forceFilter = GetBool("ForceFilter", false);
     g_settings.gpuTiming = GetBool("GpuTiming", false);
     GetString("LutPath", g_settings.lutPath, sizeof(g_settings.lutPath), "");
+    g_settings.lutInterp = GetInt("LutInterp", 0);
+    g_settings.lutStrength = GetFloat("LutStrength", 1.0f);
+    g_settings.lutSpace = GetInt("LutSpace", 0);
     g_settings.language = GetInt("Language", 0);
     if (g_settings.language < 0 || g_settings.language > 3)
         g_settings.language = 0;
     GetString("CjkFontPath", g_settings.cjkFontPath, sizeof(g_settings.cjkFontPath), "");
     i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
+
+    // Per-game user preset: overlay it after the normal INI values. This is an
+    // explicit opt-in, so a shared ASI can keep a different look per game.
+    if (g_settings.autoApplyPreset) {
+        char presetName[64] = {};
+        GetGameString("Preset", presetName, sizeof(presetName), "");
+        const int idx = preset_store::Find(presetName);
+        if (const auto* entry = preset_store::Get(idx))
+            ApplyPresetValues(entry->values, false);
+    }
 
     // Clamp to the current (gentle) slider ranges. Older ini files may contain
     // values from the much wider ranges (e.g. Exposure=5), which would look
@@ -926,6 +1393,7 @@ void LoadSettingsFromIni()
     g_settings.hdrLocalRadius = clamp(g_settings.hdrLocalRadius, 1.0f, 16.0f);
     g_settings.autoHdrStrength = clamp(g_settings.autoHdrStrength, 0.0f, 1.0f);
     g_settings.autoHdrTarget = clamp(g_settings.autoHdrTarget, 0.10f, 0.30f);
+    g_settings.hdrContainer = std::max(0, std::min(2, g_settings.hdrContainer));
     g_settings.gamutMap = clamp(g_settings.gamutMap, 0.0f, 1.0f);
     g_settings.hudProtect = clamp(g_settings.hudProtect, 0.0f, 1.0f);
     g_settings.hudMargin = clamp(g_settings.hudMargin, 0.0f, 0.25f);
@@ -937,13 +1405,33 @@ void LoadSettingsFromIni()
     g_settings.levelBlack = clamp(g_settings.levelBlack, 0.0f, 0.5f);
     g_settings.levelWhite = clamp(g_settings.levelWhite, 0.5f, 2.0f);
     g_settings.levelMid = clamp(g_settings.levelMid, 0.2f, 3.0f);
-    if (g_settings.toneCurve < 0 || g_settings.toneCurve > 3)
+    if (g_settings.toneCurve < 0 || g_settings.toneCurve > 8)
         g_settings.toneCurve = 0;
     g_settings.curveStrength = clamp(g_settings.curveStrength, 0.0f, 1.0f);
+    g_settings.highlights = clamp(g_settings.highlights, -1.0f, 1.0f);
+    g_settings.shadows = clamp(g_settings.shadows, -1.0f, 1.0f);
+    g_settings.midtoneContrast = clamp(g_settings.midtoneContrast, 0.5f, 1.5f);
+    g_settings.hueShift = clamp(g_settings.hueShift, -1.0f, 1.0f);
+    g_settings.renoDrtMidGray = clamp(g_settings.renoDrtMidGray, 0.05f, 0.35f);
+    g_settings.renoDrtDechroma = clamp(g_settings.renoDrtDechroma, 0.0f, 1.0f);
+    g_settings.renoDrtFlare = clamp(g_settings.renoDrtFlare, 0.0f, 0.3f);
+    g_settings.renoDrtHueCorrection = clamp(g_settings.renoDrtHueCorrection, 0.0f, 1.0f);
+    if (g_settings.renoDrtScaling < 0 || g_settings.renoDrtScaling > 1)
+        g_settings.renoDrtScaling = 0;
+    g_settings.renoDrtWhiteClip = clamp(g_settings.renoDrtWhiteClip, 0.0f, 16.0f);
+    if (g_settings.renoDrtToneMap < 0 || g_settings.renoDrtToneMap > 2)
+        g_settings.renoDrtToneMap = 0;
+    if (g_settings.renoDrtHueMethod < 0 || g_settings.renoDrtHueMethod > 1)
+        g_settings.renoDrtHueMethod = 0;
     g_settings.clarity = clamp(g_settings.clarity, 0.0f, 1.0f);
     g_settings.clarityRadius = clamp(g_settings.clarityRadius, 1.0f, 8.0f);
     g_settings.debandThreshold = clamp(g_settings.debandThreshold, 0.0f, 0.2f);
     g_settings.debandRadius = clamp(g_settings.debandRadius, 1.0f, 4.0f);
+    if (g_settings.lutInterp < 0 || g_settings.lutInterp > 1)
+        g_settings.lutInterp = 0;
+    g_settings.lutStrength = clamp(g_settings.lutStrength, 0.0f, 1.0f);
+    if (g_settings.lutSpace < 0 || g_settings.lutSpace > 2)
+        g_settings.lutSpace = 0;
 
     // Auto-load a configured LUT (data only; textures are created by the renderer).
     if (g_settings.lutPath[0]) {
@@ -988,6 +1476,7 @@ void SaveSettingsToIni()
     SetFloat("VignetteG", g_settings.vignetteColor[1]);
     SetFloat("VignetteB", g_settings.vignetteColor[2]);
     SetFloat("GrainAmount", g_settings.grainAmount);
+    SetBool("GrainFilm", g_settings.grainFilm);
     SetBool("BloomEnable", g_settings.bloomEnabled);
     SetFloat("BloomThreshold", g_settings.bloomThreshold);
     SetFloat("BloomIntensity", g_settings.bloomIntensity);
@@ -1004,6 +1493,7 @@ void SaveSettingsToIni()
     SetFloat("HdrLocal", g_settings.hdrLocal);
     SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
     SetInt("HdrMode", g_settings.hdrMode);
+    SetInt("HdrContainer", g_settings.hdrContainer);
     SetBool("AutoHdr", g_settings.hdrMode == 2); // legacy key
     SetFloat("AutoHdrStrength", g_settings.autoHdrStrength);
     SetFloat("AutoHdrTarget", g_settings.autoHdrTarget);
@@ -1013,7 +1503,8 @@ void SaveSettingsToIni()
     SetFloat("HudMargin", g_settings.hudMargin);
     SetBool("HudGradeEdges", g_settings.hudGradeEdges);
     SetBool("HudHalfRes", g_settings.hudHalfRes);
-    SetBool("HudDebug", g_settings.hudDebug);
+    SetInt("DebugView", g_settings.debugView);
+    SetBool("HudDebug", g_settings.debugView == 1 || g_settings.hudDebug);
     SetBool("AdvancedColor", g_settings.advancedColor);
     SetFloat("LggLiftR", g_settings.lggLift[0]);
     SetFloat("LggLiftG", g_settings.lggLift[1]);
@@ -1029,6 +1520,18 @@ void SaveSettingsToIni()
     SetFloat("LevelMid", g_settings.levelMid);
     SetInt("ToneCurve", g_settings.toneCurve);
     SetFloat("CurveStrength", g_settings.curveStrength);
+    SetFloat("Highlights", g_settings.highlights);
+    SetFloat("Shadows", g_settings.shadows);
+    SetFloat("MidtoneContrast", g_settings.midtoneContrast);
+    SetFloat("HueShift", g_settings.hueShift);
+    SetFloat("RenoDrtMidGray", g_settings.renoDrtMidGray);
+    SetFloat("RenoDrtDechroma", g_settings.renoDrtDechroma);
+    SetFloat("RenoDrtFlare", g_settings.renoDrtFlare);
+    SetFloat("RenoDrtHueCorrection", g_settings.renoDrtHueCorrection);
+    SetInt("RenoDrtScaling", g_settings.renoDrtScaling);
+    SetFloat("RenoDrtWhiteClip", g_settings.renoDrtWhiteClip);
+    SetInt("RenoDrtToneMap", g_settings.renoDrtToneMap);
+    SetInt("RenoDrtHueMethod", g_settings.renoDrtHueMethod);
     SetFloat("Clarity", g_settings.clarity);
     SetFloat("ClarityRadius", g_settings.clarityRadius);
     SetBool("DebandEnable", g_settings.debandEnabled);
@@ -1039,8 +1542,17 @@ void SaveSettingsToIni()
     SetBool("MultiScaleBloom", g_settings.multiScaleBloom);
     SetBool("SrgbInput", g_settings.srgbInput);
     SetBool("FgDedup", g_settings.fgDedup);
+    SetBool("AutoApplyPreset", g_settings.autoApplyPreset);
+    SetBool("InternalFp16", g_settings.internalFp16);
+    SetBool("ShaderDump", g_settings.shaderDump);
+    SetBool("ShaderHotReload", g_settings.shaderHotReload);
+    SetBool("HdrHistogram", g_settings.hdrHistogram);
+    SetBool("ForceFilter", g_settings.forceFilter);
     SetBool("GpuTiming", g_settings.gpuTiming);
     SetString("LutPath", g_settings.lutPath);
+    SetInt("LutInterp", g_settings.lutInterp);
+    SetFloat("LutStrength", g_settings.lutStrength);
+    SetInt("LutSpace", g_settings.lutSpace);
     SetInt("Language", g_settings.language);
     SetString("CjkFontPath", g_settings.cjkFontPath);
     settings::Save();
@@ -1050,7 +1562,16 @@ void ResetToDefaults()
 {
     cfx::opti_menu::CancelPresetTransition();
     g_guardTripped = false;
+    // Language and the CJK font path are UI preferences, not image settings.
+    // Preserve them (and apply the language immediately) so Reset does not
+    // silently switch the overlay back to Auto/English.
+    const int language = g_settings.language;
+    char cjkFont[sizeof(g_settings.cjkFontPath)];
+    memcpy(cjkFont, g_settings.cjkFontPath, sizeof(cjkFont));
     g_settings = Settings();
+    g_settings.language = language;
+    memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
+    i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
     SaveSettingsToIni();
     filter::ClearLut();
     g_settings.lutPath[0] = '\0';
@@ -1114,6 +1635,45 @@ bool GpuTimingSupported()
     return g_gpuTimingSupported.load(std::memory_order_relaxed);
 }
 
+void CapturePreset(Preset& out)
+{
+    out.name = i18n::Key::PresetPick;
+    out.exposure = g_settings.exposure;
+    out.temperature = g_settings.temperature;
+    out.tint = g_settings.tint;
+    out.brightness = g_settings.brightness;
+    out.contrast = g_settings.contrast;
+    out.saturation = g_settings.saturation;
+    out.gamma = g_settings.gamma;
+    out.sharpen = g_settings.sharpenAmount;
+    out.vignette = g_settings.vignetteStrength;
+    out.grain = g_settings.grainAmount;
+    out.highlights = g_settings.highlights;
+    out.shadows = g_settings.shadows;
+    out.midtoneContrast = g_settings.midtoneContrast;
+    out.hueShift = g_settings.hueShift;
+}
+
+void ApplyPresetValues(const Preset& p, bool persist)
+{
+    g_settings.exposure = p.exposure;
+    g_settings.temperature = p.temperature;
+    g_settings.tint = p.tint;
+    g_settings.brightness = p.brightness;
+    g_settings.contrast = p.contrast;
+    g_settings.saturation = p.saturation;
+    g_settings.gamma = p.gamma;
+    g_settings.sharpenAmount = p.sharpen;
+    g_settings.vignetteStrength = p.vignette;
+    g_settings.grainAmount = p.grain;
+    g_settings.highlights = p.highlights;
+    g_settings.shadows = p.shadows;
+    g_settings.midtoneContrast = p.midtoneContrast;
+    g_settings.hueShift = p.hueShift;
+    if (persist)
+        SaveSettingsToIni();
+}
+
 void SaveCustomPreset()
 {
     using namespace settings;
@@ -1127,6 +1687,10 @@ void SaveCustomPreset()
     SetFloat("CustomSharpen", g_settings.sharpenAmount);
     SetFloat("CustomVignette", g_settings.vignetteStrength);
     SetFloat("CustomGrain", g_settings.grainAmount);
+    SetFloat("CustomHighlights", g_settings.highlights);
+    SetFloat("CustomShadows", g_settings.shadows);
+    SetFloat("CustomMidtoneContrast", g_settings.midtoneContrast);
+    SetFloat("CustomHueShift", g_settings.hueShift);
     SetBool("CustomSaved", true);
 }
 
@@ -1149,6 +1713,10 @@ bool LoadCustomPreset(Preset& out)
     out.sharpen = clamp(GetFloat("CustomSharpen", g_settings.sharpenAmount), 0.0f, 5.0f);
     out.vignette = clamp(GetFloat("CustomVignette", g_settings.vignetteStrength), 0.0f, 1.0f);
     out.grain = clamp(GetFloat("CustomGrain", g_settings.grainAmount), 0.0f, 0.5f);
+    out.highlights = clamp(GetFloat("CustomHighlights", 0.0f), -1.0f, 1.0f);
+    out.shadows = clamp(GetFloat("CustomShadows", 0.0f), -1.0f, 1.0f);
+    out.midtoneContrast = clamp(GetFloat("CustomMidtoneContrast", 1.0f), 0.5f, 1.5f);
+    out.hueShift = clamp(GetFloat("CustomHueShift", 0.0f), -1.0f, 1.0f);
     return GetBool("CustomSaved", false);
 }
 
@@ -1158,6 +1726,8 @@ RuntimeState RuntimeStatus()
         return RuntimeState::Disabled;
     if (g_compareActive.load(std::memory_order_relaxed))
         return RuntimeState::Comparing;
+    if (!shaders::NeedsFilter(g_settings))
+        return RuntimeState::Passthrough;
     if (g_pipelineFailed.load(std::memory_order_relaxed))
         return RuntimeState::PipelineFailed;
 

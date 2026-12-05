@@ -1,0 +1,22 @@
+// CameraFilters - HDR luminance histogram (thread-safe ring).
+#pragma once
+
+namespace cfx {
+namespace histogram {
+
+constexpr int kBins = 64;
+constexpr float kMinLog2 = -10.0f; // paper-white-relative
+constexpr float kMaxLog2 = 6.0f;
+
+// Submit a small set of linear, paper-white-relative luminance samples.
+void SubmitLuma(const float* luma, int count);
+
+// Copy the latest bins (raw counts). Returns false until the first frame.
+bool Get(float* out, int count);
+// Compact one-line sparkline for the OptiScaler tab.
+void BuildAscii(char* out, int width, const float* bins, int count);
+
+void Reset();
+
+} // namespace histogram
+} // namespace cfx

@@ -23,7 +23,8 @@ namespace {
 
 std::mutex g_mutex;
 FILE* g_file = nullptr;
-wchar_t g_path[MAX_PATH] = {};
+constexpr DWORD kMaxPath = 32768;
+wchar_t g_path[kMaxPath] = {};
 ULONGLONG g_t0 = 0;
 
 FILE* EnsureFile()
@@ -31,8 +32,10 @@ FILE* EnsureFile()
     if (g_file)
         return g_file;
     if (!g_path[0]) {
-        wchar_t exePath[MAX_PATH] = {};
-        GetModuleFileNameW(nullptr, exePath, MAX_PATH);
+        wchar_t exePath[kMaxPath] = {};
+        const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, kMaxPath);
+        if (exeLen == 0 || exeLen >= kMaxPath)
+            exePath[kMaxPath - 1] = L'\0';
         wcscpy_s(g_path, exePath);
         wchar_t* slash = wcsrchr(g_path, L'\\');
         if (slash)

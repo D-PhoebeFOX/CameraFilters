@@ -19,6 +19,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "imgui.h"
@@ -27,6 +28,9 @@
 #include "filter.h"
 #include "hooks.h"
 #include "settings.h"
+#include "display_info.h"
+#include "luminance_readback.h"
+#include "shader_tools.h"
 #include "shaders_hlsl.h"
 #include "logg.h"
 
@@ -113,12 +117,15 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
 {
     shaders::CBFormatFlags f;
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
-            f.isPq = true;
+            // DXGI's default for an unknown 10-bit swap chain is G22 SDR.
+            // HdrMode=1/2 provides an explicit override in FillCB.
+            f.isPq = false;
         }
     } else if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         f.isScRgb = true;
@@ -127,6 +134,21 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     }
     f.allowMerged = true; // single-pass path is implemented on D3D12
     return f;
+}
+
+luminance_readback::Format ReadbackFormatFromDxgi(DXGI_FORMAT fmt)
+{
+    switch (fmt) {
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        return luminance_readback::Format::BGRA8;
+    case DXGI_FORMAT_R10G10B10A2_UNORM:
+        return luminance_readback::Format::R10G10B10A2;
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        return luminance_readback::Format::RGBA16F;
+    default:
+        return luminance_readback::Format::RGBA8;
+    }
 }
 
 class D3D12Renderer final : public Renderer {
@@ -144,6 +166,7 @@ public:
 
 private:
     bool EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, UINT h);
+    bool EnsureHistReadback(ID3D12Device* dev, UINT w, UINT h, DXGI_FORMAT fmt);
     void MaybeRefreshLut(ID3D12Device* dev, ID3D12GraphicsCommandList* cl, int slot);
     void RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* swapChain, ID3D12Resource* backbuffer,
                       UINT bbIndex, int slot, UINT w, UINT h);
@@ -152,27 +175,30 @@ private:
     void DestroyAll();
 
     // Descriptor heap layout:
-    // SRV: 0..3 back buffers, 4 rt1, 5 bloom0, 6 bloom1, 7 unused,
-    //      8 LUT 3D (white 3D until a LUT is loaded), 9 unused, 10..15 ImGui.
-    // RTV: 0..3 back buffers, 4 rt1, 5 bloom0, 6 bloom1.
-    static constexpr int kMaxBuffers = 4;
-    static constexpr UINT kSrvRt1 = 4;
-    static constexpr UINT kSrvBloom0 = 5;
-    static constexpr UINT kSrvBloom1 = 6;
-    static constexpr UINT kSrvLut = 8;
-    static constexpr UINT kSrvImGuiFirst = 10;
-    static constexpr UINT kRtvRt1 = 4;
-    static constexpr UINT kRtvBloom0 = 5;
-    static constexpr UINT kRtvBloom1 = 6;
+    // SRV: 0..15 back buffers, 16 rt1, 17 bloom0, 18 bloom1, 19 LUT 3D,
+    //      20..47 ImGui (recycled via free list).
+    // RTV: 0..15 back buffers, 16 rt1, 17 bloom0, 18 bloom1.
+    static constexpr int kMaxBuffers = 16;
+    static constexpr UINT kSrvRt1 = 16;
+    static constexpr UINT kSrvBloom0 = 17;
+    static constexpr UINT kSrvBloom1 = 18;
+    static constexpr UINT kSrvLut = 19;
+    static constexpr UINT kSrvImGuiFirst = 20;
+    static constexpr UINT kSrvHeapSize = 48;
+    static constexpr UINT kRtvRt1 = 16;
+    static constexpr UINT kRtvBloom0 = 17;
+    static constexpr UINT kRtvBloom1 = 18;
+    static constexpr UINT kRtvHeapSize = 20;
 
     ID3D12Device* dev_ = nullptr;
     ID3D12CommandQueue* queue_ = nullptr;
     // Several frames in flight: kSlots lets the CPU run ahead and only waits
     // when a slot is reused. Each slot owns its own allocator, command list,
-    // staging LUT upload buffer (if any), and 2x256B constant buffer slices
-    // (full-res + half-res for bloom blur).
+    // staging LUT upload buffer (if any), and two constant-buffer slices
+    // (full-res + half-res for bloom blur). Slices stay 256-byte aligned, so
+    // the newer 288-byte CB is rounded up to 512 bytes per slice.
     static constexpr int kSlots = 4;
-    static constexpr UINT kCbSliceBytes = 256;
+    static constexpr UINT kCbSliceBytes = 512;
     static constexpr UINT kCbSlicesPerSlot = 2; // 0 = full-res, 1 = half-res
     ID3D12CommandAllocator* allocs_[kSlots] = {};
     ID3D12GraphicsCommandList* lists_[kSlots] = {};
@@ -224,13 +250,24 @@ private:
         return h;
     }
 
+    ID3D12Resource* histReadback_ = nullptr;
+    UINT histRowPitch_ = 0;
+    UINT histWidth_ = 0;
+    UINT histHeight_ = 0;
+    DXGI_FORMAT histFormat_ = DXGI_FORMAT_UNKNOWN;
+    bool histPq_ = false;
+    bool histScRgb_ = false;
+    bool histSrgb_ = false;
+    bool histPending_ = false;
+    unsigned histCounter_ = 0;
+
     ID3D12Resource* rt1_ = nullptr;
     ID3D12Resource* bloom0_ = nullptr;
     ID3D12Resource* bloom1_ = nullptr;
     ID3D12Resource* white3d_ = nullptr; // 1x1x1 3D dummy for tLut
     ID3D12Resource* lutTex_ = nullptr;
     ID3D12Resource* cbUpload_ = nullptr;
-    shaders::CB* cbMap_ = nullptr;
+    uint8_t* cbMap_ = nullptr; // byte-addressed: slices are 512 B, CB is 288 B
     D3D12_GPU_VIRTUAL_ADDRESS cbGpuBase_ = 0;
 
     // Back buffer resources the per-index descriptors currently point at.
@@ -238,6 +275,8 @@ private:
     UINT w_ = 0;
     UINT h_ = 0;
     DXGI_FORMAT fmt_ = DXGI_FORMAT_UNKNOWN;
+    DXGI_FORMAT internalFmt_ = DXGI_FORMAT_UNKNOWN;
+    unsigned shaderGen_ = 0;
     int lutSize_ = 0;
     uint64_t lutGen_ = 0;
     float peakNits_ = 1000.0f;
@@ -247,22 +286,27 @@ private:
     bool imguiInited_ = false;
     bool ready_ = false;
     bool failed_ = false;
-    int imguiSrvIndex_ = static_cast<int>(kSrvImGuiFirst);
+    UINT imguiSrvIndex_ = kSrvImGuiFirst;
+    std::vector<UINT> imguiSrvFree_;
 
     static void SrvAlloc(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE* cpu, D3D12_GPU_DESCRIPTOR_HANDLE* gpu)
     {
         D3D12Renderer* self = static_cast<D3D12Renderer*>(info->UserData);
         *cpu = {};
         *gpu = {};
-        if (!self || !self->srvHeap_ || self->imguiSrvIndex_ >= 16)
+        if (!self || !self->srvHeap_)
             return;
-        D3D12_CPU_DESCRIPTOR_HANDLE base = {};
-        D3D12_GPU_DESCRIPTOR_HANDLE gbase = {};
-        self->srvHeap_->GetCPUDescriptorHandleForHeapStart(&base);
-        self->srvHeap_->GetGPUDescriptorHandleForHeapStart(&gbase);
-        const UINT i = self->imguiSrvIndex_++;
-        *cpu = { base.ptr + i * static_cast<UINT64>(self->srvInc_) };
-        *gpu = { gbase.ptr + i * static_cast<UINT64>(self->srvInc_) };
+        UINT i = 0;
+        if (!self->imguiSrvFree_.empty()) {
+            i = self->imguiSrvFree_.back();
+            self->imguiSrvFree_.pop_back();
+        } else if (self->imguiSrvIndex_ < kSrvHeapSize) {
+            i = self->imguiSrvIndex_++;
+        } else {
+            return;
+        }
+        *cpu = self->SrvCpu(i);
+        *gpu = self->SrvGpu(i);
     }
     static void ShutdownImGuiCb(void* p)
     {
@@ -270,7 +314,18 @@ private:
             static_cast<D3D12Renderer*>(p)->ShutdownImGui();
     }
     void ShutdownImGui();
-    static void SrvFree(ImGui_ImplDX12_InitInfo*, D3D12_CPU_DESCRIPTOR_HANDLE, D3D12_GPU_DESCRIPTOR_HANDLE) {}
+    static void SrvFree(ImGui_ImplDX12_InitInfo* info, D3D12_CPU_DESCRIPTOR_HANDLE cpu, D3D12_GPU_DESCRIPTOR_HANDLE)
+    {
+        D3D12Renderer* self = static_cast<D3D12Renderer*>(info->UserData);
+        if (!self || !self->srvHeap_ || !self->srvInc_ || cpu.ptr < self->srvCpuBase_.ptr)
+            return;
+        const UINT64 offset = cpu.ptr - self->srvCpuBase_.ptr;
+        if (offset % self->srvInc_ != 0)
+            return;
+        const UINT idx = static_cast<UINT>(offset / self->srvInc_);
+        if (idx >= kSrvImGuiFirst && idx < kSrvHeapSize)
+            self->imguiSrvFree_.push_back(idx);
+    }
 };
 
 void D3D12Renderer::WaitGpuIdle()
@@ -292,7 +347,8 @@ void D3D12Renderer::ShutdownImGui()
     ImGui_ImplDX12_Shutdown();
     ImGui::SetCurrentContext(prevCtx);
     imguiInited_ = false;
-    imguiSrvIndex_ = static_cast<int>(kSrvImGuiFirst);
+    imguiSrvIndex_ = kSrvImGuiFirst;
+    imguiSrvFree_.clear();
     menu::ReleaseRendererBackend(this);
 }
 
@@ -308,6 +364,12 @@ void D3D12Renderer::DestroyAll()
     ReleaseIf(lutTex_);
     lutSize_ = 0;
     lutGen_ = 0;
+    ReleaseIf(histReadback_);
+    histPending_ = false;
+    histRowPitch_ = 0;
+    histWidth_ = 0;
+    histHeight_ = 0;
+    histFormat_ = DXGI_FORMAT_UNKNOWN;
     ReleaseIf(white3d_);
     ReleaseIf(bloom1_);
     ReleaseIf(bloom0_);
@@ -441,11 +503,46 @@ void D3D12Renderer::MaybeRefreshLut(ID3D12Device* dev, ID3D12GraphicsCommandList
     lutGen_ = gen;
 }
 
+bool D3D12Renderer::EnsureHistReadback(ID3D12Device* dev, UINT w, UINT h, DXGI_FORMAT fmt)
+{
+    const UINT bpp = (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) ? 8u : 4u;
+    const UINT rowPitch = (w * bpp + 255u) & ~255u;
+    if (histReadback_ && histWidth_ == w && histHeight_ == h && histFormat_ == fmt &&
+        histRowPitch_ == rowPitch)
+        return true;
+    ReleaseIf(histReadback_);
+    histRowPitch_ = rowPitch;
+    histWidth_ = w;
+    histHeight_ = h;
+    histFormat_ = fmt;
+    auto hp = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_READBACK);
+    auto desc = CD3DX12_RESOURCE_DESC::Buffer(static_cast<UINT64>(rowPitch) * h);
+    if (FAILED(dev->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
+                                            nullptr, IID_PPV_ARGS(&histReadback_)))) {
+        histReadback_ = nullptr;
+        return false;
+    }
+    return true;
+}
+
 bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, UINT h)
 {
-    if (ready_ && dev_ == dev && fmt_ == fmt && w_ == w && h_ == h)
+    const unsigned gen = shader_tools::ReloadGeneration();
+    DXGI_FORMAT requestedInternal = g_settings.internalFp16 ? DXGI_FORMAT_R16G16B16A16_FLOAT : fmt;
+    if (requestedInternal != fmt) {
+        D3D12_FEATURE_DATA_FORMAT_SUPPORT fs = {};
+        fs.Format = requestedInternal;
+        if (SUCCEEDED(dev->CheckFeatureSupport(D3D12_FEATURE_FORMAT_SUPPORT, &fs, sizeof(fs)))) {
+            const UINT needed = D3D12_FORMAT_SUPPORT1_RENDER_TARGET | D3D12_FORMAT_SUPPORT1_SHADER_SAMPLE;
+            if ((fs.Support1 & needed) != needed)
+                requestedInternal = fmt; // unsupported: use the swap-chain format
+        }
+    }
+    if (ready_ && dev_ == dev && fmt_ == fmt && internalFmt_ == requestedInternal && w_ == w && h_ == h &&
+        shaderGen_ == gen)
         return true;
-    if (failed_ && dev_ == dev && fmt_ == fmt && w_ == w && h_ == h)
+    if (failed_ && dev_ == dev && fmt_ == fmt && internalFmt_ == requestedInternal && w_ == w && h_ == h &&
+        shaderGen_ == gen)
         return false;
     WaitGpuIdle();
     DestroyAll();
@@ -453,6 +550,8 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     dev_ = dev;
     dev_->AddRef();
     fmt_ = fmt;
+    internalFmt_ = requestedInternal;
+    shaderGen_ = gen;
     w_ = w;
     h_ = h;
 
@@ -464,7 +563,8 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     };
 
     ID3DBlob* vsBlob = nullptr;
-    if (!CompileShader(shaders::kVsSrc, "VSMain", "vs_5_0", &vsBlob))
+    const std::string vsSrc = shader_tools::Source("vs", shaders::kVsSrc);
+    if (!CompileShader(vsSrc.c_str(), "VSMain", "vs_5_0", &vsBlob))
         return fail("vertex shader compile", 0);
 
     D3D12_DESCRIPTOR_RANGE srvRanges[3] = {};
@@ -522,16 +622,21 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
 
     struct PsEntry {
         ID3D12PipelineState** out;
+        const char* name;
         const char* src;
+        DXGI_FORMAT rtvFormat;
     };
     PsEntry entries[] = {
-        { &psoFinal_, shaders::kPsFinal },     { &psoBright_, shaders::kPsBright },
-        { &psoBlurH_, shaders::kPsBlurH },     { &psoBlurV_, shaders::kPsBlurV },
-        { &psoComposite_, shaders::kPsComposite },
+        { &psoFinal_, "final", shaders::kPsFinal, requestedInternal },
+        { &psoBright_, "bright", shaders::kPsBright, requestedInternal },
+        { &psoBlurH_, "blurh", shaders::kPsBlurH, requestedInternal },
+        { &psoBlurV_, "blurv", shaders::kPsBlurV, requestedInternal },
+        { &psoComposite_, "composite", shaders::kPsComposite, fmt },
     };
     for (auto& e : entries) {
         ID3DBlob* psBlob = nullptr;
-        if (!CompileShader(e.src, "PSMain", "ps_5_0", &psBlob)) {
+        const std::string src = shader_tools::Source(e.name, e.src);
+        if (!CompileShader(src.c_str(), "PSMain", "ps_5_0", &psBlob)) {
             vsBlob->Release();
             return fail("pixel shader compile", 0);
         }
@@ -547,7 +652,7 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
         d.DepthStencilState.StencilEnable = FALSE;
         d.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
         d.NumRenderTargets = 1;
-        d.RTVFormats[0] = fmt;
+        d.RTVFormats[0] = e.rtvFormat;
         d.SampleDesc.Count = 1;
         HRESULT psoHr = dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(e.out));
         if (FAILED(psoHr)) {
@@ -578,14 +683,14 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
 
     D3D12_DESCRIPTOR_HEAP_DESC rtvDesc = {};
     rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
-    rtvDesc.NumDescriptors = 8;
+    rtvDesc.NumDescriptors = kRtvHeapSize;
     rtvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
     HRESULT hh = dev->CreateDescriptorHeap(&rtvDesc, IID_PPV_ARGS(&rtvHeap_));
     if (FAILED(hh))
         return fail("RTV heap", hh);
     D3D12_DESCRIPTOR_HEAP_DESC srvDesc = {};
     srvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    srvDesc.NumDescriptors = 16;
+    srvDesc.NumDescriptors = kSrvHeapSize;
     srvDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     hh = dev->CreateDescriptorHeap(&srvDesc, IID_PPV_ARGS(&srvHeap_));
     if (FAILED(hh))
@@ -596,11 +701,12 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     srvHeap_->GetCPUDescriptorHandleForHeapStart(&srvCpuBase_);
     srvHeap_->GetGPUDescriptorHandleForHeapStart(&srvGpuBase_);
     rtvHeap_->GetCPUDescriptorHandleForHeapStart(&rtvCpuBase_);
-    imguiSrvIndex_ = static_cast<int>(kSrvImGuiFirst);
+    imguiSrvIndex_ = kSrvImGuiFirst;
+    imguiSrvFree_.clear();
 
-    rt1_ = CreateRenderTarget(dev, w, h, fmt);
-    bloom0_ = CreateRenderTarget(dev, w > 1 ? w / 2 : 1, h > 1 ? h / 2 : 1, fmt);
-    bloom1_ = CreateRenderTarget(dev, w > 1 ? w / 2 : 1, h > 1 ? h / 2 : 1, fmt);
+    rt1_ = CreateRenderTarget(dev, w, h, internalFmt_);
+    bloom0_ = CreateRenderTarget(dev, w > 1 ? w / 2 : 1, h > 1 ? h / 2 : 1, internalFmt_);
+    bloom1_ = CreateRenderTarget(dev, w > 1 ? w / 2 : 1, h > 1 ? h / 2 : 1, internalFmt_);
     if (!rt1_ || !bloom0_ || !bloom1_)
         return fail("intermediate textures", 0);
     dev->CreateShaderResourceView(rt1_, nullptr, SrvCpu(kSrvRt1));
@@ -624,7 +730,7 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
         return fail("white 3D dummy", wh);
     dev->CreateShaderResourceView(white3d_, nullptr, SrvCpu(kSrvLut));
 
-    // Ring-buffered constant buffer (kSlots * 2 * 256 bytes): avoids overwriting
+    // Ring-buffered constant buffer (kSlots * 2 * kCbSliceBytes): avoids overwriting
     // CB data still read by in-flight frames AND gives half-res blur passes their
     // own half-res texelSize slice.
     static constexpr UINT kCbTotalBytes = kSlots * kCbSlicesPerSlot * kCbSliceBytes;
@@ -659,7 +765,8 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
 
     ready_ = true;
     failed_ = false;
-    logg::Write("D3D12 pipeline ready (fmt=%d %ux%u, %d command slots)", static_cast<int>(fmt_), w_, h_, kSlots);
+    logg::Write("D3D12 pipeline ready (fmt=%d internal=%d %ux%u, %d command slots)", static_cast<int>(fmt_),
+                static_cast<int>(internalFmt_), w_, h_, kSlots);
     return true;
 }
 
@@ -697,13 +804,46 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 
     shaders::CB cbFull = {};
     const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
+    auto captureHistogram = [&]() {
+        if (!g_settings.hdrHistogram || (++histCounter_ % 60) != 0)
+            return;
+        if (!EnsureHistReadback(dev_, w, h, fmt_))
+            return;
+        auto c0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                       D3D12_RESOURCE_STATE_COPY_SOURCE);
+        cl->ResourceBarrier(1, &c0);
+        D3D12_TEXTURE_COPY_LOCATION src = {};
+        src.pResource = backbuffer;
+        src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+        src.SubresourceIndex = 0;
+        D3D12_TEXTURE_COPY_LOCATION dst = {};
+        dst.pResource = histReadback_;
+        dst.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+        dst.PlacedFootprint.Footprint.Format = fmt_;
+        dst.PlacedFootprint.Footprint.Width = w;
+        dst.PlacedFootprint.Footprint.Height = h;
+        dst.PlacedFootprint.Footprint.Depth = 1;
+        dst.PlacedFootprint.Footprint.RowPitch = histRowPitch_;
+        cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+        auto c1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+        cl->ResourceBarrier(1, &c1);
+        histPending_ = true;
+        histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
+        histScRgb_ = fmtFlags.isScRgb;
+        histSrgb_ = fmtFlags.isSrgbUnorm;
+    };
     static bool loggedFlags = false;
     if (!loggedFlags) {
         loggedFlags = true;
-        logg::Write("D3D12 HDR: pq=%d scrgb=%d srgbUnorm=%d peak=%.0f nits", fmtFlags.isPq ? 1 : 0,
-                    fmtFlags.isScRgb ? 1 : 0, fmtFlags.isSrgbUnorm ? 1 : 0, peakNits_);
+        logg::Write("D3D12 HDR: pq=%d scrgb=%d srgbUnorm=%d peak=%.0f nits",
+                    shaders::IsPqOutput(g_settings, fmtFlags) ? 1 : 0, fmtFlags.isScRgb ? 1 : 0,
+                    fmtFlags.isSrgbUnorm ? 1 : 0, peakNits_);
     }
-    shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, peakNits_, fmtFlags);
+    const auto& dinfo = display_info::Refresh(swapChain);
+    const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
+    const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
+    shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, effectivePeak, fmtFlags);
     static bool loggedPath = false;
     if (!loggedPath) {
         loggedPath = true;
@@ -714,13 +854,13 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 
     const UINT fullSlice = static_cast<UINT>(slot) * kCbSlicesPerSlot;
     const UINT halfSlice = fullSlice + 1;
-    memcpy(cbMap_ + fullSlice, &cbFull, sizeof(cbFull));
+    memcpy(cbMap_ + static_cast<size_t>(fullSlice) * kCbSliceBytes, &cbFull, sizeof(cbFull));
 
     if (bloomOn) {
         shaders::CB cbHalf = cbFull;
         cbHalf.tsX = 1.0f / static_cast<float>(hw);
         cbHalf.tsY = 1.0f / static_cast<float>(hh);
-        memcpy(cbMap_ + halfSlice, &cbHalf, sizeof(cbHalf));
+        memcpy(cbMap_ + static_cast<size_t>(halfSlice) * kCbSliceBytes, &cbHalf, sizeof(cbHalf));
     }
 
     const D3D12_GPU_VIRTUAL_ADDRESS cbFullGpu = cbGpuBase_ + static_cast<UINT64>(fullSlice) * kCbSliceBytes;
@@ -754,21 +894,26 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     cl->DrawInstanced(3, 1, 0, 0);
 
     if (cbFull.flags & shaders::FLAG_MERGED) {
-        // The final pass already tone mapped/encoded. Copy rt1 to the back
-        // buffer and skip bright/blur/composite (bloom is off in this path).
+        // The final pass already tone mapped/encoded. Blit rt1 to the back
+        // buffer through the composite shader: when rt1 is FP16 the formats no
+        // longer match, so CopyResource would fail.
         auto m0 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_RENDER_TARGET,
-                                                       D3D12_RESOURCE_STATE_COPY_SOURCE);
+                                                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                       D3D12_RESOURCE_STATE_COPY_DEST);
+                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
         D3D12_RESOURCE_BARRIER m01[] = { m0, m1 };
         cl->ResourceBarrier(2, m01);
-        cl->CopyResource(backbuffer, rt1_);
-        auto m2 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_DEST,
+        cl->SetGraphicsRootDescriptorTable(1, SrvGpu(kSrvRt1));
+        D3D12_CPU_DESCRIPTOR_HANDLE hMergedBb = RtvCpu(bbIndex);
+        cl->OMSetRenderTargets(1, &hMergedBb, FALSE, nullptr);
+        cl->RSSetViewports(1, &fullVp);
+        cl->RSSetScissorRects(1, &fullSc);
+        cl->SetPipelineState(psoComposite_);
+        cl->DrawInstanced(3, 1, 0, 0);
+        auto m2 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                        D3D12_RESOURCE_STATE_RENDER_TARGET);
-        auto m3 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
-        D3D12_RESOURCE_BARRIER m23[] = { m2, m3 };
-        cl->ResourceBarrier(2, m23);
+        cl->ResourceBarrier(1, &m2);
+        captureHistogram();
         return;
     }
 
@@ -843,6 +988,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         D3D12_RESOURCE_BARRIER barriers89[] = { b8, b9 };
         cl->ResourceBarrier(2, barriers89);
     }
+    captureHistogram();
 }
 
 void D3D12Renderer::OnPreResize(IDXGISwapChain*)
@@ -865,8 +1011,11 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!swapChain)
         return;
 
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive();
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive() && shaders::NeedsFilter(g_settings);
     const bool wantMenu = menu::IsOpen();
+    // Throttled internally to one query every 2 s; keeps the OptiScaler tab's
+    // display readout fresh even when the filter is bypassed.
+    display_info::Refresh(swapChain);
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
     if (!wantFilter && g_guardArmed) {
@@ -877,6 +1026,8 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
     if (!wantFilter && !wantMenu)
         return; // zero-overhead passthrough
+
+    shader_tools::Poll();
 
     // Each swap chain may present on its own queue (OptiScaler FG creates a
     // secondary swap chain with a dedicated DIRECT queue). Submit there, not on
@@ -929,8 +1080,10 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
             sc3->Release();
         }
     }
-    if (bbIndex >= static_cast<UINT>(kMaxBuffers))
-        bbIndex = 0;
+    if (bbIndex >= static_cast<UINT>(kMaxBuffers)) {
+        dev->Release();
+        return;
+    }
 
     ID3D12Resource* bb = nullptr;
     if (FAILED(swapChain->GetBuffer(bbIndex, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&bb))) || !bb) {
@@ -1037,17 +1190,19 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
                 auto b0 = CD3DX12_RESOURCE_BARRIER::Transition(bb, D3D12_RESOURCE_STATE_PRESENT,
                                                                D3D12_RESOURCE_STATE_RENDER_TARGET);
                 list->ResourceBarrier(1, &b0);
-                D3D12_CPU_DESCRIPTOR_HANDLE hBb = RtvCpu(bbIndex);
-                list->OMSetRenderTargets(1, &hBb, FALSE, nullptr);
-                D3D12_VIEWPORT vp = { 0.0f, 0.0f, static_cast<float>(bd.Width), static_cast<float>(bd.Height),
-                                      0.0f, 1.0f };
-                D3D12_RECT sc = { 0, 0, static_cast<LONG>(bd.Width), static_cast<LONG>(bd.Height) };
-                list->RSSetViewports(1, &vp);
-                list->RSSetScissorRects(1, &sc);
-                ID3D12DescriptorHeap* heaps[] = { srvHeap_ };
-                list->SetDescriptorHeaps(1, heaps);
                 drew = true;
             }
+            // Always bind the back buffer RTV, viewport, scissor, and SRV heap:
+            // the merged filter path copies rt1 -> bb and leaves rt1 bound as OM RT.
+            D3D12_CPU_DESCRIPTOR_HANDLE hBb = RtvCpu(bbIndex);
+            list->OMSetRenderTargets(1, &hBb, FALSE, nullptr);
+            D3D12_VIEWPORT vp = { 0.0f, 0.0f, static_cast<float>(bd.Width), static_cast<float>(bd.Height),
+                                  0.0f, 1.0f };
+            D3D12_RECT sc = { 0, 0, static_cast<LONG>(bd.Width), static_cast<LONG>(bd.Height) };
+            list->RSSetViewports(1, &vp);
+            list->RSSetScissorRects(1, &sc);
+            ID3D12DescriptorHeap* heaps[] = { srvHeap_ };
+            list->SetDescriptorHeaps(1, heaps);
             menu::NewFrame();
             ImGui_ImplDX12_RenderDrawData(ImGui::GetDrawData(), list);
         }
@@ -1065,6 +1220,24 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     queue_->ExecuteCommandLists(1, lists);
     queue_->Signal(fence_, ++fenceValue_);
     slotFence_[slot] = fenceValue_;
+
+    if (histPending_ && histReadback_) {
+        if (fence_->GetCompletedValue() < fenceValue_) {
+            fence_->SetEventOnCompletion(fenceValue_, fenceEvent_);
+            WaitForSingleObject(fenceEvent_, INFINITE);
+        }
+        D3D12_RANGE range = { 0, static_cast<SIZE_T>(histRowPitch_) * histHeight_ };
+        void* mapped = nullptr;
+        if (SUCCEEDED(histReadback_->Map(0, &range, &mapped)) && mapped) {
+            luminance_readback::SubmitTexture(mapped, histRowPitch_, histWidth_, histHeight_,
+                                              ReadbackFormatFromDxgi(histFormat_), histPq_, histScRgb_,
+                                              histSrgb_, g_settings.hdrPaperWhite);
+            D3D12_RANGE written = { 0, 0 };
+            histReadback_->Unmap(0, &written);
+        }
+        histPending_ = false;
+    }
+
     bb->Release();
 
     if (wantFilter && drew && !g_guardStable && ++g_guardFrames >= 60) {

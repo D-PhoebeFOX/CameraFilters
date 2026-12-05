@@ -12,6 +12,7 @@ capture on your hardware.
 
 | Case | Full-res passes | Half-res passes | Full-res copies |
 | --- | ---: | ---: | ---: |
+| Every effect neutral (default) | **0 (bypass)** | 0 | 0 |
 | Grade / sharpen / DoF / LUT (no bloom, AutoHDR, local tone) | **1 (merged)** | 0 | 1 on D3D12/Vulkan (rt1 → back buffer), 0 on D3D11 |
 | Bloom / AutoHDR / HDR local tone | 2 (final + composite) | 0–3 | 1 on D3D11, 0 on D3D12/Vulkan |
 | HDR10 / scRGB | 1 or 2 | 0–3 | same |
@@ -34,15 +35,15 @@ composite pass becomes a blit into the swapchain.
 | CAS | 4 | cross; merged: final, fallback: composite |
 | Clarity | 4 | cross; merged: final, fallback: composite |
 | DoF | 12 | 6 golden-angle pairs + centre; graded once |
-| LUT | 1 | 3D texture |
+| LUT | 1 or 8 | 3D texture; 8-corner tetrahedral only when selected |
 | Bloom brightpass | 1 | half-res |
 | Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
 | Bloom composite | 5 taps / 1 decode | encoded taps blended, PQ decoded once |
 | HDR local tone | 5 | axis cross; only on PQ + `HdrLocal > 0` |
 | HUD mask | 13 (9 half-rate) | 8 inner axis + 4 outer axis + centre, **final pass only** |
 
-Merged path worst case (deband + CAS + clarity + DoF + HUD): roughly 38 texture
-reads per output pixel in one full-res pass. The two-pass fallback (bloom /
+Merged path worst case (deband + CAS + clarity + DoF + HUD + tetrahedral LUT):
+roughly 46 texture reads per output pixel in one full-res pass. The two-pass fallback (bloom /
 AutoHDR / HDR local) is roughly 68 reads spread over both passes. The HUD mask is
 built once in the final pass; the composite reuses only the cheap edge band (no
 taps), and grain moved into the final pass. With `HudProtectEnable` off the 13
@@ -61,12 +62,14 @@ source copy. The calculation below uses the swap-chain format size (4 bytes for
 | 2560×1440 | 22.1 MB | 44.2 MB | 36.9 MB | 73.7 MB |
 | 3840×2160 | 49.8 MB | 99.5 MB | 82.9 MB | 132.7 MB |
 
-`rt1` and the bloom targets are the same format as the swap chain. No extra
-depth buffer, history buffer or temporal accumulation is allocated.
+With `InternalFp16=1` (default), `rt1` and the bloom targets are
+R16G16B16A16_FLOAT, so use the 8-byte columns; set it to 0 to return to the
+swap-chain format (4-byte columns for HDR10). No extra depth buffer, history
+buffer or temporal accumulation is allocated.
 
 ## Distribution size
 
-The v2.2.1 `CameraFilters.asi` is **2,309,310 bytes** (~2.20 MiB). It statically
+The v3.0.0 `CameraFilters.asi` is **2,788,352 bytes** (~2.66 MiB). It statically
 links the C++ runtime, MinHook, ImGui and the precompiled SPIR-V, so there are no
 extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
@@ -74,13 +77,13 @@ extra DLLs beyond the system D3D/DXGI/Vulkan libraries.
 
 | Shader | Bytes |
 | --- | ---: |
-| `final.frag.spv` | 25,884 |
-| `bright.frag.spv` | 10,160 |
-| `composite.frag.spv` | 24,976 |
-| `blurh.frag.spv` | 5,344 |
-| `blurv.frag.spv` | 5,344 |
+| `final.frag.spv` | 104,232 |
+| `bright.frag.spv` | 11,192 |
+| `composite.frag.spv` | 30,064 |
+| `blurh.frag.spv` | 6,376 |
+| `blurv.frag.spv` | 6,376 |
 | `vs.vert.spv` | 1,296 |
-| **Total** | **73,004** |
+| **Total** | **159,536** |
 
 ## v1.1.1 optimizations (carried into v1.1.2)
 
@@ -125,21 +128,37 @@ the FG queue is never used for the game swap chain. This eliminates the
 - HDR shader fixes: scRGB bloom decode, 5-tap multi-scale bloom, sharpen on
   graded `rt1`, CAS headroom, composite grain, corrected DoF angle/bokeh.
 
-## Test matrix (local `feature/autohdr`, 2026-12-03)
+## Test matrix (local, 2026-12-05)
 
-`tools\run_tests.bat` builds the hosts and runs all twenty checks:
+`tools\run_tests.bat` builds the hosts and runs all forty checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
 | `tuning` | Contrast/saturation/exposure mappings + preset effective ranges | PASS |
+| `d3d11_shaders` | Every pass compiles as `ps_4_0`/`vs_4_0` | PASS |
+| `presets` | Global user preset save/find/delete round-trip | PASS |
+| `settings_bom` | UTF-8 BOM INI is normalised and readable | PASS |
+| `shader_dump` | HLSL dump + hot-reload file detection | PASS |
 | `opti_host_english` | OptiPluginInit registers one tab, 3 draws, no crash | PASS |
 | `opti_host_chinese` | CJK config path + localized draw callbacks | PASS |
 | `pixels_gray` | D3D12 filter actually reaches the back buffer | PASS |
+| `pixels_neutral` | All-neutral settings pass the original frame through untouched | PASS |
+| `pixels_hdr-unknown-sdr` | Unknown 10-bit color space falls back to SDR (no PQ decode) | PASS |
 | `pixels_dof` | DoF tap loop + single-grade path | PASS |
 | `pixels_bloom` | Brightpass/blur/composite chain | PASS |
 | `pixels_hud` | HUD mask protects a thin line, graders the background | PASS |
 | `pixels_gamut` | BT.709 → BT.2020 SDR-in-HDR conversion | PASS |
 | `pixels_grain` | Grain still varies after moving to the grade pass | PASS |
+| `pixels_filmgrain` | Density-weighted coloured grain is non-uniform and stays in range | PASS |
+| `pixels_lut-bi` | Identity LUT round-trips through the original trilinear path | PASS |
+| `pixels_lut-tetra` | Identity LUT round-trips through tetrahedral interpolation | PASS |
+| `pixels_toner` | RenoDRT Hermite shoulder maps 0.906 → ~0.876 | PASS |
+| `pixels_reno-full` | RenoDRT full luminance pipeline maps 0.906 → ~0.878 | PASS |
+| `pixels_reno-daniele` | Daniele RenoDRT branch renders a valid grey | PASS |
+| `pixels_reno-neutwo` | Neutwo RenoDRT branch renders a valid grey | PASS |
+| `pixels_reno-ictcp` | ICtCp hue branch renders a valid grey | PASS |
+| `pixels_fp16-off` | Swap-chain-format fallback still matches the reference grey | PASS |
+| `pixels_debug-false` | False-colour log-luminance view is wired end to end | PASS |
 | `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` | PASS |
 | `pixels_hdr-exp` | 0.5-stop exposure mapping | PASS |
 | `pixels_hdr-mode1` | Forced HDR10 PQ | PASS |
@@ -149,6 +168,10 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `pixels_autohdr-dark` | 20-nit input is lifted | PASS |
 | `pixels_filmic` | Stable filmic shoulder | PASS |
 | `pixels_advanced` | Deband + CAS + clarity + vibrance + LGG + tone curve wiring | PASS |
+| `d3d11_pixels` | D3D11 flip-model swap chain reaches the back buffer | PASS |
+| `d3d11_histogram` | D3D11 histogram readback produces bins | PASS |
+| `d3d12_histogram` | D3D12 histogram readback produces bins | PASS |
+| `d3d12_histogram_hdr` | PQ HDR histogram readback produces bins | PASS |
 | `d3d12_host` | Queue capture + 6 Present calls | PASS |
 | `dup_host` | Duplicate-copy guard: only one tab | PASS |
 

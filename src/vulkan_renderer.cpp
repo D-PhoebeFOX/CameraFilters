@@ -28,6 +28,8 @@
 #include "filter.h"
 #include "hooks.h"
 #include "render.h"
+#include "display_info.h"
+#include "luminance_readback.h"
 #include "shaders_hlsl.h"
 #include "logg.h"
 #include "settings.h"
@@ -76,6 +78,7 @@ struct VkFn {
     PFN_vkDestroyFence DestroyFence = nullptr;
     PFN_vkWaitForFences WaitForFences = nullptr;
     PFN_vkResetFences ResetFences = nullptr;
+    PFN_vkDeviceWaitIdle DeviceWaitIdle = nullptr;
     PFN_vkCreateCommandPool CreateCommandPool = nullptr;
     PFN_vkDestroyCommandPool DestroyCommandPool = nullptr;
     PFN_vkAllocateCommandBuffers AllocateCommandBuffers = nullptr;
@@ -124,9 +127,23 @@ struct VkFn {
     PFN_vkCmdSetScissor CmdSetScissor = nullptr;
     PFN_vkCmdDraw CmdDraw = nullptr;
     PFN_vkCmdCopyBufferToImage CmdCopyBufferToImage = nullptr;
+    PFN_vkCmdCopyImageToBuffer CmdCopyImageToBuffer = nullptr;
     PFN_vkQueueSubmit QueueSubmit = nullptr;
     PFN_vkGetSwapchainImagesKHR GetSwapchainImagesKHR = nullptr;
 };
+
+luminance_readback::Format ReadbackFormatFromVk(VkFormat fmt)
+{
+    if (fmt == VK_FORMAT_R16G16B16A16_SFLOAT)
+        return luminance_readback::Format::RGBA16F;
+    if (fmt == VK_FORMAT_A2B10G10R10_UNORM_PACK32)
+        return luminance_readback::Format::R10G10B10A2;
+    if (fmt == VK_FORMAT_A2R10G10B10_UNORM_PACK32)
+        return luminance_readback::Format::B10G10R10A2;
+    if (fmt == VK_FORMAT_B8G8R8A8_UNORM || fmt == VK_FORMAT_B8G8R8A8_SRGB)
+        return luminance_readback::Format::BGRA8;
+    return luminance_readback::Format::RGBA8;
+}
 
 class VkRenderer {
 public:
@@ -165,13 +182,13 @@ private:
 
     bool LoadFunctions();
     bool CreateStaticObjects();
-    bool CreatePipelinesForFormat(VkFormat fmt);
+    bool CreatePipelinesForFormat(VkFormat scFmt, VkFormat internalFmt);
     void DestroyPipelines();
-    bool CreateTargets();
+    bool CreateTargets(VkQueue submitQueue);
     void DestroyTargets();
     void RebuildSwapchain();
     void WaitAllSlots();
-    void EnsureImGui();
+    void EnsureImGui(VkQueue submitQueue);
     void ShutdownImGui();
     void MaybeRefreshLut(VkQueue queue);
     void RecordPasses(VkCommandBuffer cb, const FrameSlot& slot, uint32_t imageIndex, bool bloomOn, bool menuOpen);
@@ -256,11 +273,22 @@ private:
     VkFramebuffer fbBloom1_ = VK_NULL_HANDLE;
     VkSwapchainKHR sc_ = VK_NULL_HANDLE;
     VkFormat scFormat_ = VK_FORMAT_UNDEFINED;
+    VkFormat internalFormat_ = VK_FORMAT_UNDEFINED;
+    VkBuffer histBuf_ = VK_NULL_HANDLE;
+    VkDeviceMemory histMem_ = VK_NULL_HANDLE;
+    void* histMap_ = nullptr;
+    VkDeviceSize histSize_ = 0;
+    bool histPending_ = false;
+    bool histPq_ = false;
+    bool histScRgb_ = false;
+    bool histSrgb_ = false;
+    unsigned histCounter_ = 0;
     VkColorSpaceKHR scColorSpace_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
     VkExtent2D scExtent_ = {};
     std::vector<VkImage> scImages_;
     std::vector<VkImageView> scViews_;
     std::vector<VkFramebuffer> fbFinal_;
+    std::vector<VkSemaphore> scRenderFinished_;
 
     bool imguiInited_ = false;
     unsigned frame_ = 0;
@@ -352,6 +380,7 @@ bool VkRenderer::LoadFunctions()
     D(DestroyFence);
     D(WaitForFences);
     D(ResetFences);
+    D(DeviceWaitIdle);
     D(CreateCommandPool);
     D(DestroyCommandPool);
     D(AllocateCommandBuffers);
@@ -400,6 +429,7 @@ bool VkRenderer::LoadFunctions()
     D(CmdSetScissor);
     D(CmdDraw);
     D(CmdCopyBufferToImage);
+    D(CmdCopyImageToBuffer);
     D(QueueSubmit);
     D(GetSwapchainImagesKHR);
 #undef G
@@ -583,9 +613,10 @@ void VkRenderer::DestroyPipelines()
     rpOffscreen_ = rpFinal_ = VK_NULL_HANDLE;
 }
 
-bool VkRenderer::CreatePipelinesForFormat(VkFormat fmt)
+bool VkRenderer::CreatePipelinesForFormat(VkFormat scFmt, VkFormat internalFmt)
 {
     DestroyPipelines();
+    internalFormat_ = internalFmt;
 
     VkShaderModule vs = CreateModule(_binary_vs_vert_spv_start, _binary_vs_vert_spv_end);
     VkShaderModule fsFinal = CreateModule(_binary_final_frag_spv_start, _binary_final_frag_spv_end);
@@ -594,8 +625,8 @@ bool VkRenderer::CreatePipelinesForFormat(VkFormat fmt)
     VkShaderModule fsBlurV = CreateModule(_binary_blurv_frag_spv_start, _binary_blurv_frag_spv_end);
     VkShaderModule fsComposite = CreateModule(_binary_composite_frag_spv_start, _binary_composite_frag_spv_end);
 
-    rpOffscreen_ = MakeOffscreenRenderPass(fmt);
-    rpFinal_ = MakeFinalRenderPass(fmt);
+    rpOffscreen_ = MakeOffscreenRenderPass(internalFmt);
+    rpFinal_ = MakeFinalRenderPass(scFmt);
     if (rpOffscreen_ && rpFinal_ && vs && fsFinal && fsBright && fsBlurH && fsBlurV && fsComposite) {
         psoFinal_ = MakePipeline(rpOffscreen_, vs, fsFinal);
         psoBright_ = MakePipeline(rpOffscreen_, vs, fsBright);
@@ -913,26 +944,27 @@ bool VkRenderer::CreateStaticObjects()
     return true;
 }
 
-bool VkRenderer::CreateTargets()
+bool VkRenderer::CreateTargets(VkQueue submitQueue)
 {
     DestroyTargets();
 
     VkExtent2D ext = scExtent_;
     VkExtent2D half = { ext.width > 1 ? ext.width / 2 : 1, ext.height > 1 ? ext.height / 2 : 1 };
 
-    if (!CreateImage(scFormat_, ext, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    const VkFormat targetFmt = internalFormat_ != VK_FORMAT_UNDEFINED ? internalFormat_ : scFormat_;
+    if (!CreateImage(targetFmt, ext, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      &rt1Img_, &rt1Mem_))
         return false;
-    if (!CreateImage(scFormat_, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    if (!CreateImage(targetFmt, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      &bloom0Img_, &bloom0Mem_))
         return false;
-    if (!CreateImage(scFormat_, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+    if (!CreateImage(targetFmt, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      &bloom1Img_, &bloom1Mem_))
         return false;
 
     VkImageViewCreateInfo iv = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
-    iv.format = scFormat_;
+    iv.format = targetFmt;
     iv.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     iv.image = rt1Img_;
     vk.CreateImageView(device_, &iv, nullptr, &rt1View_);
@@ -969,8 +1001,28 @@ bool VkRenderer::CreateTargets()
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     si.commandBufferCount = 1;
     si.pCommandBuffers = &uploadCb_;
-    if (vk.QueueSubmit(queue_, 1, &si, uploadFence_) == VK_SUCCESS)
+    if (vk.QueueSubmit(submitQueue, 1, &si, uploadFence_) == VK_SUCCESS)
         vk.WaitForFences(device_, 1, &uploadFence_, VK_TRUE, UINT64_MAX);
+
+    // Host-visible buffer for the low-rate luminance histogram readback.
+    const VkDeviceSize bpp = (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
+    histSize_ = static_cast<VkDeviceSize>(scExtent_.width) * scExtent_.height * bpp;
+    VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    bci.size = histSize_;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (vk.CreateBuffer(device_, &bci, nullptr, &histBuf_) == VK_SUCCESS) {
+        VkMemoryRequirements mr = {};
+        vk.GetBufferMemoryRequirements(device_, histBuf_, &mr);
+        VkMemoryAllocateInfo mai = { VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO };
+        mai.allocationSize = mr.size;
+        mai.memoryTypeIndex =
+            FindMemoryType(mr.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+        if (mai.memoryTypeIndex != UINT32_MAX && vk.AllocateMemory(device_, &mai, nullptr, &histMem_) == VK_SUCCESS &&
+            vk.BindBufferMemory(device_, histBuf_, histMem_, 0) == VK_SUCCESS) {
+            vk.MapMemory(device_, histMem_, 0, histSize_, 0, &histMap_);
+        }
+    }
 
     RefreshStaticDescriptorSets();
     return true;
@@ -978,6 +1030,18 @@ bool VkRenderer::CreateTargets()
 
 void VkRenderer::DestroyTargets()
 {
+    if (histMap_) {
+        vk.UnmapMemory(device_, histMem_);
+        histMap_ = nullptr;
+    }
+    if (histBuf_)
+        vk.DestroyBuffer(device_, histBuf_, nullptr);
+    histBuf_ = VK_NULL_HANDLE;
+    if (histMem_)
+        vk.FreeMemory(device_, histMem_, nullptr);
+    histMem_ = VK_NULL_HANDLE;
+    histSize_ = 0;
+    histPending_ = false;
     if (fbBloom1_)
         vk.DestroyFramebuffer(device_, fbBloom1_, nullptr);
     fbBloom1_ = VK_NULL_HANDLE;
@@ -1018,6 +1082,9 @@ void VkRenderer::DestroyTargets()
 
 void VkRenderer::RebuildSwapchain()
 {
+    for (auto sem : scRenderFinished_)
+        vk.DestroySemaphore(device_, sem, nullptr);
+    scRenderFinished_.clear();
     for (auto fb : fbFinal_)
         vk.DestroyFramebuffer(device_, fb, nullptr);
     fbFinal_.clear();
@@ -1056,6 +1123,10 @@ void VkRenderer::RebuildSwapchain()
         VkFramebuffer fb = VK_NULL_HANDLE;
         vk.CreateFramebuffer(device_, &fbci, nullptr, &fb);
         fbFinal_.push_back(fb);
+        VkSemaphoreCreateInfo sci = { VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO };
+        VkSemaphore sem = VK_NULL_HANDLE;
+        vk.CreateSemaphore(device_, &sci, nullptr, &sem);
+        scRenderFinished_.push_back(sem);
     }
 }
 
@@ -1118,6 +1189,7 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     const bool is10Bit = (scFormat_ == VK_FORMAT_A2B10G10R10_UNORM_PACK32 ||
                           scFormat_ == VK_FORMAT_A2R10G10B10_UNORM_PACK32);
     if (is10Bit) {
+        fmtFlags.isTenBit = true;
         fmtFlags.isPq = (colorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT);
     } else if (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) {
         fmtFlags.isScRgb = true;
@@ -1127,8 +1199,13 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     // The final shader can tone map/encode in one pass; the composite pass
     // then only copies rt1 to the swapchain (see composite.frag).
     fmtFlags.allowMerged = true;
+    histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
+    histScRgb_ = fmtFlags.isScRgb;
+    histSrgb_ = fmtFlags.isSrgbUnorm;
 
-    const float peak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : 1000.0f;
+    const auto& dinfo = display_info::Get();
+    const float autoPeak = (dinfo.valid && dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : 1000.0f;
+    const float peak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::CB cbFull = {};
     shaders::FillCB(cbFull, g_settings, frame_++, scExtent_.width, scExtent_.height, lutSize_, peak, fmtFlags);
     const bool bloomOn = (cbFull.flags & shaders::FLAG_BLOOM) != 0;
@@ -1206,9 +1283,23 @@ void VkRenderer::RecordPasses(VkCommandBuffer cb, const FrameSlot& slot, uint32_
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
     vk.CmdEndRenderPass(cb);
 
-    Transition(cb, scImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
-               VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
-               VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    if (g_settings.hdrHistogram && histBuf_ && histMap_ && histSize_ > 0 && (++histCounter_ % 60) == 0) {
+        Transition(cb, scImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                   VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.imageExtent = { scExtent_.width, scExtent_.height, 1 };
+        vk.CmdCopyImageToBuffer(cb, scImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, histBuf_, 1, &region);
+        Transition(cb, scImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                   VK_ACCESS_TRANSFER_READ_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+        histPending_ = true;
+    } else {
+        Transition(cb, scImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
+                   VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
+                   VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
+    }
 }
 
 PFN_vkVoidFunction ImGuiLoaderCb(const char* name, void* userData)
@@ -1231,7 +1322,7 @@ void VkRenderer::ShutdownImGui()
     menu::ReleaseRendererBackend(this);
 }
 
-void VkRenderer::EnsureImGui()
+void VkRenderer::EnsureImGui(VkQueue submitQueue)
 {
     if (imguiInited_)
         return;
@@ -1247,10 +1338,10 @@ void VkRenderer::EnsureImGui()
     info.PhysicalDevice = phys_;
     info.Device = device_;
     info.QueueFamily = family_;
-    info.Queue = queue_;
+    info.Queue = submitQueue;
     info.DescriptorPoolSize = 32;
-    info.MinImageCount = static_cast<uint32_t>(scImages_.size());
-    info.ImageCount = static_cast<uint32_t>(scImages_.size());
+    info.MinImageCount = std::max(2u, static_cast<uint32_t>(scImages_.size()));
+    info.ImageCount = std::max(static_cast<uint32_t>(scImages_.size()), kSlots);
     info.PipelineInfoMain.RenderPass = rpFinal_;
     info.PipelineInfoMain.Subpass = 0;
     info.PipelineInfoMain.MSAASamples = VK_SAMPLE_COUNT_1_BIT;
@@ -1286,12 +1377,12 @@ bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice devic
     scExtent_ = cap->swapchainExtent.width ? cap->swapchainExtent : VkExtent2D{ 1920, 1080 };
     sc_ = cap->swapchain;
 
-    if (!CreatePipelinesForFormat(scFormat_))
+    if (!CreatePipelinesForFormat(scFormat_, g_settings.internalFp16 ? VK_FORMAT_R16G16B16A16_SFLOAT : scFormat_))
         return false;
 
     if (sc_ != VK_NULL_HANDLE)
         RebuildSwapchain();
-    if (!CreateTargets())
+    if (!CreateTargets(queue_))
         return false;
 
     ready_ = true;
@@ -1301,10 +1392,16 @@ bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice devic
 VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vkQueuePresentKHR original)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
-    if (!ready_ || !info || info->swapchainCount == 0)
+    if (!ready_ || !info || info->swapchainCount != 1 || !info->pSwapchains || !info->pImageIndices)
         return original(queue, info);
 
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive();
+    // Command pools belong to family_; if the game presents on a queue from a
+    // different family, bypass instead of submitting mismatched command buffers.
+    uint32_t presentFamily = UINT32_MAX;
+    if (hooks::QueryVulkanQueueFamily(queue, &presentFamily) && presentFamily != family_)
+        return original(queue, info);
+
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive() && shaders::NeedsFilter(g_settings);
     const bool menuOpen = menu::IsOpen();
     if (!wantFilter && g_guardArmed) {
         g_guardArmed = false;
@@ -1316,30 +1413,42 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
         return original(queue, info); // zero-overhead passthrough
 
     const hooks::VulkanCapture* cap = hooks::Vulkan();
-    const bool formatChanged = (cap->swapchain != VK_NULL_HANDLE && cap->swapchainFormat != scFormat_);
-    const bool scChanged =
-        (cap->swapchain != VK_NULL_HANDLE &&
-         (cap->swapchain != sc_ || cap->swapchainExtent.width != scExtent_.width ||
-          cap->swapchainExtent.height != scExtent_.height || formatChanged));
-    if (scChanged) {
-        WaitAllSlots();
-        sc_ = cap->swapchain;
-        scFormat_ = cap->swapchainFormat;
-        scColorSpace_ = cap->swapchainColorSpace;
-        scExtent_ = cap->swapchainExtent;
-        if (formatChanged) {
-            ShutdownImGui();
-            if (!CreatePipelinesForFormat(scFormat_))
+    if (cap->swapchain != VK_NULL_HANDLE && info->pSwapchains[0] == cap->swapchain) {
+        const bool formatChanged = (cap->swapchainFormat != scFormat_);
+        const bool scChanged =
+            (cap->swapchain != sc_ || cap->swapchainExtent.width != scExtent_.width ||
+             cap->swapchainExtent.height != scExtent_.height || formatChanged);
+        if (scChanged) {
+            // Wait for device idle (not just filter fences) so the presentation
+            // engine is done waiting on the old swapchain's semaphores before we
+            // retire its state.
+            if (vk.DeviceWaitIdle)
+                vk.DeviceWaitIdle(device_);
+            WaitAllSlots();
+            sc_ = cap->swapchain;
+            scFormat_ = cap->swapchainFormat;
+            scColorSpace_ = cap->swapchainColorSpace;
+            scExtent_ = cap->swapchainExtent;
+            if (formatChanged) {
+                ShutdownImGui();
+                if (!CreatePipelinesForFormat(scFormat_,
+                                              g_settings.internalFp16 ? VK_FORMAT_R16G16B16A16_SFLOAT : scFormat_)) {
+                    sc_ = VK_NULL_HANDLE;
+                    scFormat_ = VK_FORMAT_UNDEFINED;
+                    return original(queue, info);
+                }
+            }
+            RebuildSwapchain();
+            if (!CreateTargets(queue)) {
+                sc_ = VK_NULL_HANDLE;
                 return original(queue, info);
+            }
+        } else {
+            scColorSpace_ = cap->swapchainColorSpace;
         }
-        RebuildSwapchain();
-        if (!CreateTargets())
-            return original(queue, info);
-    } else if (cap->swapchain != VK_NULL_HANDLE) {
-        scColorSpace_ = cap->swapchainColorSpace;
     }
 
-    if (sc_ == VK_NULL_HANDLE || scImages_.empty())
+    if (sc_ == VK_NULL_HANDLE || scImages_.empty() || info->pSwapchains[0] != sc_)
         return original(queue, info);
 
     uint32_t imageIndex = info->pImageIndices[0];
@@ -1350,7 +1459,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     if (menuOpen) {
         prevCtx = ImGui::GetCurrentContext();
         menu::MakeCurrent();
-        EnsureImGui();
+        EnsureImGui(queue);
     }
     const bool drawMenu = menuOpen && imguiInited_;
     if (!wantFilter && !drawMenu) {
@@ -1422,12 +1531,24 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     si.pWaitDstStageMask = waitStages.empty() ? nullptr : waitStages.data();
     si.commandBufferCount = 1;
     si.pCommandBuffers = &slot.cb;
+    VkSemaphore renderSem = (imageIndex < scRenderFinished_.size() && scRenderFinished_[imageIndex] != VK_NULL_HANDLE)
+                                ? scRenderFinished_[imageIndex]
+                                : slot.sem;
     si.signalSemaphoreCount = 1;
-    si.pSignalSemaphores = &slot.sem;
+    si.pSignalSemaphores = &renderSem;
     vk.ResetFences(device_, 1, &slot.fence);
     if (vk.QueueSubmit(queue, 1, &si, slot.fence) != VK_SUCCESS)
         return original(queue, info);
     slot.submitted = true;
+
+    if (histPending_ && histMap_ && histSize_ > 0) {
+        vk.WaitForFences(device_, 1, &slot.fence, VK_TRUE, UINT64_MAX);
+        const VkDeviceSize bpp = (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
+        luminance_readback::SubmitTexture(histMap_, static_cast<uint32_t>(scExtent_.width * bpp), scExtent_.width,
+                                          scExtent_.height, ReadbackFormatFromVk(scFormat_), histPq_, histScRgb_,
+                                          histSrgb_, g_settings.hdrPaperWhite);
+        histPending_ = false;
+    }
     if (wantFilter)
         filter::NotifyFilteredFrame();
 
@@ -1439,7 +1560,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
 
     VkPresentInfoKHR pi = *info;
     pi.waitSemaphoreCount = 1;
-    pi.pWaitSemaphores = &slot.sem;
+    pi.pWaitSemaphores = &renderSem;
     return original(queue, &pi);
 }
 
@@ -1448,8 +1569,13 @@ void VkRenderer::Destroy()
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!device_ || !vk.DestroyImage)
         return;
+    if (ready_ && vk.DeviceWaitIdle)
+        vk.DeviceWaitIdle(device_);
     WaitAllSlots();
     ShutdownImGui();
+    for (auto sem : scRenderFinished_)
+        vk.DestroySemaphore(device_, sem, nullptr);
+    scRenderFinished_.clear();
     for (auto fb : fbFinal_)
         vk.DestroyFramebuffer(device_, fb, nullptr);
     fbFinal_.clear();
@@ -1556,6 +1682,16 @@ VkResult PresentVulkan(VkQueue queue, const VkPresentInfoKHR* pPresentInfo, PFN_
     if (!g_renderer || !pPresentInfo)
         return original(queue, pPresentInfo);
     return g_renderer->Present(queue, pPresentInfo, original);
+}
+
+void DestroyVulkan()
+{
+    VkRenderer* r = g_renderer;
+    g_renderer = nullptr;
+    if (!r)
+        return;
+    r->Destroy();
+    delete r;
 }
 
 } // namespace render

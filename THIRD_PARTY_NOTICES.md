@@ -12,6 +12,7 @@ Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 | Microsoft DirectX-Headers | `3rdparty/directx` | MIT | `LICENSES/MIT-DirectX-Headers.txt` |
 | Khronos Vulkan-Headers | `3rdparty/vulkan`, `3rdparty/vk_video` | Apache-2.0 OR MIT | `LICENSES/Apache-2.0.txt`, `LICENSES/MIT-Vulkan-Headers.txt`, `LICENSES/Vulkan-Headers-NOTICE.md` |
 | OptiScaler Plugin SDK header | `include/optiscaler_plugin.h` | MIT | `LICENSES/MIT-OptiScaler-Plugin-SDK.txt` |
+| RenoDX (RenoDRT Hermite rolloff) | `src/shaders_hlsl.cpp`, `shaders/vk/cbuffer.glsl` | MIT | `LICENSES/MIT-RenoDX.txt` |
 
 The vendored folders also contain their upstream `LICENSE` / `LICENSE.txt`
 copies.
@@ -34,9 +35,14 @@ copies.
   credited for the concept only.
 - **Krzysztof Narkowicz**: the ACES filmic tone-curve fit constants are
   attributed in `src/shaders_hlsl.cpp` and `shaders/vk/cbuffer.glsl`.
-- **TheAutomatic / PR #1**: directly contributed code is included under the
-  project's MIT license (inbound contribution); copyright remains with the
-  contributor. See `CONTRIBUTORS.md`.
+- **RenoDX** (MIT, Copyright (c) 2025 Carlos Lopez Jr.): the normalised
+  Hermite-spline rolloff used by the optional RenoDRT curve is adapted from
+  RenoDX's `src/shaders/tonemap/hermite_spline.hlsl`. DICE, Frostbite, film-grain,
+  tetrahedral LUT and grading ideas are independent CameraFilters implementations
+  based on the same public techniques. Full text: `LICENSES/MIT-RenoDX.txt`.
+- **TheAutomatic / PR #1 and v3.0.0 commit `9ede8d0` (PR #2)**: directly
+  contributed code is included under the project's MIT license (inbound
+  contribution); copyright remains with the contributor. See `CONTRIBUTORS.md`.
 - **glslang**: build-time SPIR-V compiler only; it is not distributed in the
   repository or in the ASI.
 
@@ -47,6 +53,7 @@ copies.
 | [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) | PolyForm Noncommercial 1.0.0 | OptiScaler.ini `UseHQFont` / `TTFFontPath` CJK workflow (approach only) |
 | [ReShade](https://github.com/crosire/reshade) | BSD-3-Clause | Effect ordering, `.cube` LUT convention, preset UX |
 | [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT | Contrast-adaptive sharpening concept |
+| [RenoDX](https://github.com/clshortfuse/renodx) | MIT | RenoDRT Hermite rolloff (adapted), DICE/Frostbite/film-grain/tetrahedral-LUT/grading technique references |
 | Krzysztof Narkowicz (ACES fit) | — | ACES filmic tone-curve constants |
 
 See `CREDITS.md` for the full acknowledgements.

@@ -65,6 +65,11 @@ cbuffer CBFilters : register(b10)
     float levelBlack; float levelWhite; float levelMid; float curveStrength;
     float toneCurve; float clarityStrength; float clarityRadius; float debandThreshold;
     float debandRadius; float multiScaleBloom; float hudProtect; float hudMargin;
+    float highlights; float shadows; float midtoneContrast; float hueShift;
+    float lutStrength; float lutInterp; float lutSpace; float debugView;
+    float renoDrtMidGray; float renoDrtDechroma; float renoDrtFlare; float renoDrtHueCorrection;
+    float renoDrtScaling; float renoDrtWhiteClip; float renoDrtToneMap; float renoDrtHueMethod;
+    float renoPad0; float renoPad1; float renoPad2; float renoPad3;
 };
 
 #define FLAG_SHARPEN   1
@@ -90,6 +95,10 @@ cbuffer CBFilters : register(b10)
 #define FLAG_MERGED 1048576
 #define FLAG_HUD_DEBUG 2097152
 #define FLAG_HUD_HALF 4194304
+#define FLAG_GRADE_EXT 8388608
+#define FLAG_LUT_TETRA 16777216
+#define FLAG_GRAIN_FILM 33554432
+#define FLAG_RENODRT 67108864
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -177,19 +186,474 @@ float3 ApplyLevels(float3 c)
     return pow(max(c, 0.0), 1.0 / max(levelMid, 1e-3));
 }
 
-// ACES fit constants: Krzysztof Narkowicz, "ACES Filmic Tone Mapping Curve".
+// Hermite-spline shoulder. This is the normalised form of the rolloff used by
+// RenoDX's RenoDRT (MIT, (c) Carlos Lopez); CameraFilters only uses the scalar
+// curve, not the surrounding colour pipeline.
+float HermiteRolloff(float x, float targetWhite, float maxWhite)
+{
+    const float lw = max(maxWhite, 1.001);
+    const float e1 = saturate(x / lw);
+    const float maxLum = saturate(targetWhite / lw);
+    const float knee = 1.5 * maxLum - 0.5;
+    const float t = saturate((e1 - knee) / max(1.0 - knee, 1e-6));
+    const float t2 = t * t;
+    const float t3 = t2 * t;
+    const float h00 = 2.0 * t3 - 3.0 * t2 + 1.0;
+    const float h10 = t3 - 2.0 * t2 + t;
+    const float h01 = -2.0 * t3 + 3.0 * t2;
+    const float rolled = h00 * knee + h10 * (1.0 - knee) + h01 * maxLum;
+    const float e2 = (e1 < knee) ? e1 : rolled;
+    return saturate(lw * e2);
+}
+
+float3 ToneMapRenoDRT(float3 c)
+{
+    // 1.5x headroom gives a soft shoulder while leaving midtones close to the
+    // source; this is a creative SDR/HDR curve, not the display tone map.
+    return float3(HermiteRolloff(c.r, 1.0, 1.5),
+                  HermiteRolloff(c.g, 1.0, 1.5),
+                  HermiteRolloff(c.b, 1.0, 1.5));
+}
+
+float3 ToneMapDICE(float3 c)
+{
+    // DICE white-point curve with a 2.0 white point.
+    const float w2 = 4.0;
+    c = max(c, 0.0);
+    return saturate(c * (1.0 + c / w2) / (1.0 + c));
+}
+
+float3 ToneMapFrostbite(float3 c)
+{
+    // Frostbite-style exponential range compression, simplified to per-channel.
+    const float threshold = 0.30;
+    float3 over = max(c - threshold, 0.0);
+    float3 rolled = threshold + (1.0 - threshold) * (1.0 - exp(-over / (1.0 - threshold)));
+    return (c < threshold) ? c : rolled;
+}
+
+// 0 off, 1 ACES, 2 Reinhard, 3 filmic, 4 RenoDRT, 5 DICE, 6 Frostbite,
+// 7 Neutral. Strength blends back to the uncurved input.
 float3 ApplyToneCurve(float3 c)
 {
-    float3 t = c;
-    if (toneCurve > 2.5)
-        t = 1.0 - exp(-max(c, 0.0));                 // stable filmic shoulder
+    // Clamp negative out-of-gamut components before evaluating rational tone
+    // curves (Reinhard divides by 0 at c == -1; ACES flips sign for c < 0).
+    float3 p = max(c, 0.0);
+    float3 t = p;
+    if (toneCurve > 6.5)
+        t = saturate(p);                              // neutral hard clip
+    else if (toneCurve > 5.5)
+        t = ToneMapFrostbite(p);
+    else if (toneCurve > 4.5)
+        t = ToneMapDICE(p);
+    else if (toneCurve > 3.5)
+        t = ToneMapRenoDRT(p);
+    else if (toneCurve > 2.5)
+        t = 1.0 - exp(-p);                            // stable filmic shoulder
     else if (toneCurve > 1.5)
-        t = c / (1.0 + c);                            // Reinhard
+        t = p / (1.0 + p);                                        // Reinhard
     else if (toneCurve > 0.5) {
         const float a = 2.51, b = 0.03, cc = 2.43, d = 0.59, e = 0.14;
-        t = saturate((c * (a * c + b)) / (c * (cc * c + d) + e)); // ACES fit
+        t = saturate((p * (a * p + b)) / (p * (cc * p + d) + e)); // ACES fit
     }
     return lerp(c, t, saturate(curveStrength));
+}
+
+// --- RenoDX-inspired grading extensions ------------------------------------
+// Highlight/shadow controls are luminance-weighted gains, so they behave like
+// a gentle zone lift instead of a per-channel offset. Neutral (0) is exact.
+float3 ApplyHighlightShadow(float3 c, float hi, float sh)
+{
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float shadowMask = 1.0 - smoothstep(0.0, 0.35, l);
+    float highlightMask = smoothstep(0.35, 1.0, l);
+    float gain = 1.0 + sh * 0.30 * shadowMask + hi * 0.30 * highlightMask;
+    return max(c * gain, 0.0);
+}
+
+// Rotation around the grey axis (Rodrigues). This keeps neutral greys fixed
+// and is easier to keep stable than a full HSV round trip.
+float3 ApplyHueShift(float3 c, float amount)
+{
+    if (abs(amount) < 1e-4)
+        return c;
+    const float angle = amount * 1.04719755; // +-60 degrees at +-1
+    const float ca = cos(angle);
+    const float sa = sin(angle);
+    const float3 k = float3(0.57735027, 0.57735027, 0.57735027);
+    return c * ca + cross(k, c) * sa + k * dot(k, c) * (1.0 - ca);
+}
+
+// Contrast around 18% middle grey, expressed as a power law. Kept in linear
+// space; the encoded SDR path uses a plain power curve instead.
+float3 ApplyMidtoneContrast(float3 c, float amount)
+{
+    const float mid = 0.18;
+    return mid * pow(max(c, 0.0) / mid, amount);
+}
+
+// --- RenoDRT full pipeline --------------------------------------------------
+// Full parameter set: luminance-domain highlights/shadows/contrast/flare,
+// Hermite rolloff toward the peak, then OkLab dechroma/saturation/hue
+// correction. Adapted from RenoDX's RenoDRT (MIT, (c) Carlos Lopez); the
+// display transform stays in CameraFilters' existing HDR encode path.
+float RenoDrtDiv(float x, float y, float fallback)
+{
+    return abs(y) > 1e-6 ? x / y : fallback;
+}
+
+float3 RenoDrtOkLabFromBT709(float3 c)
+{
+    const float3x3 m1 = {
+        0.4122214708, 0.5363325363, 0.0514459929,
+        0.2119034982, 0.6806995451, 0.1073969566,
+        0.0883024619, 0.2817188376, 0.6299787005,
+    };
+    const float3x3 m2 = {
+        0.2104542553, 0.7936177850, -0.0040720468,
+        1.9779984951, -2.4285922050, 0.4505937099,
+        0.0259040371, 0.7827717662, -0.8086757660,
+    };
+    float3 lms = mul(m1, c);
+    lms = sign(lms) * pow(abs(lms), 1.0 / 3.0);
+    return mul(m2, lms);
+}
+
+float3 RenoDrtBT709FromOkLab(float3 lab)
+{
+    const float3x3 m1 = {
+        1.0, 0.3963377774, 0.2158037573,
+        1.0, -0.1055613458, -0.0638541728,
+        1.0, -0.0894841775, -1.2914855480,
+    };
+    const float3x3 m2 = {
+        4.0767416621, -3.3077115913, 0.2309699292,
+        -1.2684380046, 2.6097574011, -0.3413193965,
+        -0.0041960863, -0.7034186147, 1.7076147010,
+    };
+    float3 lms = mul(m1, lab);
+    lms = lms * lms * lms;
+    return mul(m2, lms);
+}
+
+float RenoDrtHighlights(float x, float highlights, float midGray)
+{
+    if (abs(highlights - 1.0) < 1e-4)
+        return x;
+    float t = 0.0;
+    if (x > midGray)
+        t = saturate(log2(x / midGray) / log2(1.0 / midGray));
+    t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    if (highlights > 1.0)
+        return lerp(x, midGray * pow(x / midGray, highlights), t);
+    float b = midGray * pow(x / midGray, 2.0 - highlights);
+    return RenoDrtDiv(x * x, lerp(x, b, t), x);
+}
+
+float RenoDrtShadows(float x, float shadows, float midGray)
+{
+    if (abs(shadows - 1.0) < 1e-4)
+        return x;
+    float ratio = max(RenoDrtDiv(x, midGray, 0.0), 0.0);
+    float baseTerm = x * midGray;
+    float baseScale = RenoDrtDiv(baseTerm, ratio, 0.0);
+    float shadowFloor = midGray / 16.0;
+    float t = 1.0;
+    if (x > shadowFloor)
+        t = saturate(log2(x / midGray) / log2(shadowFloor / midGray));
+    t = t * t * t * (t * (t * 6.0 - 15.0) + 10.0);
+    if (shadows > 1.0) {
+        float raised = x * (1.0 + RenoDrtDiv(baseTerm, pow(ratio, shadows), 0.0));
+        float reference = x * (1.0 + baseScale);
+        return x + (raised - reference) * t;
+    }
+    float lowered = x * (1.0 - RenoDrtDiv(baseTerm, pow(ratio, 2.0 - shadows), 0.0));
+    float reference = x * (1.0 - baseScale);
+    return x + (lowered - reference) * t;
+}
+
+float RenoDrtContrast(float x, float contrast, float midGray)
+{
+    return pow(max(x, 0.0) / midGray, contrast) * midGray;
+}
+
+// Daniele/Neutwo are ported as selectable RenoDRT tone-map branches. Daniele
+// is normalised so its output peak is 1; Neutwo uses the same paper-white-
+// relative units and keeps HDR headroom above 1.0.
+float RenoDrtDaniele(float x, float peakRel, float midGray, float flare)
+{
+    const float n_r = 100.0;
+    const float n = max(peakRel, 1.0) * 100.0;
+    const float g = 1.0;
+    const float c = clamp(midGray, 0.02, 0.5);
+    const float c_d = 10.0;
+    const float w_g = 10.013;
+    const float t_1 = max(flare, 0.0);
+    const float m_0 = n / n_r;
+    const float m_1 = 0.5 * (m_0 + sqrt(m_0 * (m_0 + 4.0 * t_1)));
+    const float r_hit = 128.0 + 128.0 * (log(m_0) / log(100.0));
+    const float u = pow((r_hit / m_1) / ((r_hit / m_1) + 1.0), g);
+    const float m = m_1 / u;
+    const float w_i = log(n / 100.0) / log(2.0);
+    const float c_t = (c_d / n_r) * (1.0 + w_i * w_g);
+    const float g_ip = 0.5 * (c_t + sqrt(c_t * (c_t + 4.0 * t_1)));
+    const float g_ratio = pow(max(g_ip / m, 1e-6), 1.0 / g);
+    const float g_ipp2 = -m * g_ratio / max(g_ratio - 1.0, 1e-6);
+    const float w_2 = c / max(g_ipp2, 1e-6);
+    const float s_2 = w_2 * m_1;
+    const float u_2 = pow((r_hit / m_1) / ((r_hit / m_1) + w_2), g);
+    const float m_2 = m_1 / max(u_2, 1e-6);
+    const float ts = pow(max(0.0, x) / max(x + s_2, 1e-6), g) * m_2;
+    return max((ts * ts) / max(ts + t_1, 1e-6), 0.0);
+}
+
+float RenoDrtNeutwo(float x, float peak, float clip)
+{
+    const float p = max(peak, 1e-3);
+    const float c = max(clip, p * 1.001);
+    const float cc = c * c;
+    const float pp = p * p;
+    const float xx = x * x;
+    const float numerator = c * p * x;
+    const float denominator = sqrt(max(xx * (cc - pp) + cc * pp, 1e-6));
+    return numerator / denominator;
+}
+
+float RenoDrtToneMapCurve(float x, float method, float peakRel, float midGray, float flare, float white)
+{
+    if (method > 1.5)
+        return RenoDrtNeutwo(x, max(peakRel, 1.0), max(white, max(peakRel, 1.0) * 1.001));
+    if (method > 0.5) {
+        const float v = RenoDrtDaniele(x, peakRel, midGray, flare);
+        const float vp = RenoDrtDaniele(peakRel, peakRel, midGray, flare);
+        return saturate(v / max(vp, 1e-4));
+    }
+    return HermiteRolloff(x, 1.0, white);
+}
+
+// ICtCp-like perceptual space for the hue-correction branch. Uses the Dolby
+// BT.709 -> LMS matrix, PQ-encoded LMS and the standard IPT matrix.
+float3 RenoDrtIctcpFromBT709(float3 c)
+{
+    const float3x3 lmsMat = {
+        0.295764088, 0.623072445, 0.0811667516,
+        0.156191974, 0.727251648, 0.116557933,
+        0.0351022854, 0.156589955, 0.808302998,
+    };
+    const float3x3 iptMat = {
+        0.4, 0.4, 0.2,
+        4.455, -4.851, 0.396,
+        0.8056, 0.3572, -1.1628,
+    };
+    float3 lms = max(mul(lmsMat, c), 0.0);
+    float3 plms = LinearToPQ(lms / 100.0);
+    return mul(iptMat, plms);
+}
+
+float3 RenoDrtBT709FromIctcp(float3 ictcp)
+{
+    const float3x3 iptInv = {
+        1.0, 0.09756893, 0.20522643,
+        1.0, -0.11387649, 0.13321716,
+        1.0, 0.03261511, -0.67688718,
+    };
+    const float3x3 bt709Mat = {
+        6.17353248, -5.32089900, 0.147354885,
+        -1.32403194, 2.56026983, -0.236238613,
+        -0.0115983877, -0.264921456, 1.27652633,
+    };
+    float3 plms = mul(iptInv, ictcp);
+    float3 lms = PQToLinear(plms) * 100.0;
+    return mul(bt709Mat, lms);
+}
+
+float3 RenoDrtFull(float3 c, float peakRel, float midGray, float exposureGain,
+                   float highlights, float shadows, float contrast, float saturation,
+                   float dechroma, float flare, float hueCorrection, float scaling,
+                   float whiteClip, float toneMapMethod, float hueMethod)
+{
+    c = max(c, 0.0);
+    midGray = clamp(midGray, 0.02, 0.5);
+    float yOriginal = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float y = yOriginal * exposureGain;
+    y = RenoDrtHighlights(y, highlights, midGray);
+    y = RenoDrtShadows(y, shadows, midGray);
+
+    if (abs(contrast - 1.0) > 1e-4 || abs(flare) > 1e-6) {
+        float yn = RenoDrtDiv(y, midGray, 0.0);
+        float cf = RenoDrtDiv(yn + flare, yn, 1.0);
+        cf = lerp(cf, 1.0, saturate(yn));
+        y = RenoDrtContrast(y, contrast * cf, midGray);
+    }
+
+    float white = whiteClip > 0.01 ? whiteClip : max(peakRel, 1.0);
+    float3 output;
+    if (scaling > 0.5) {
+        output = float3(RenoDrtToneMapCurve(c.r * exposureGain, toneMapMethod, peakRel, midGray, flare, white),
+                        RenoDrtToneMapCurve(c.g * exposureGain, toneMapMethod, peakRel, midGray, flare, white),
+                        RenoDrtToneMapCurve(c.b * exposureGain, toneMapMethod, peakRel, midGray, flare, white));
+    } else {
+        float yNew = y > 0.0 ? RenoDrtToneMapCurve(y, toneMapMethod, peakRel, midGray, flare, white) : 0.0;
+        float scale = yOriginal > 0.0 ? yNew / yOriginal : (yNew > 0.0 ? 1.0 : 0.0);
+        output = c * scale;
+    }
+
+    if (dechroma > 0.001 || abs(saturation - 1.0) > 0.001 || hueCorrection > 0.001) {
+        const bool useIctcp = hueMethod > 0.5;
+        float3 lab = useIctcp ? RenoDrtIctcpFromBT709(output) : RenoDrtOkLabFromBT709(output);
+        if (dechroma > 0.001) {
+            float t = saturate(pow(RenoDrtDiv(yOriginal, white, 0.0), 1.0 - dechroma));
+            lab.yz *= lerp(1.0, 0.0, t);
+        }
+        lab.yz *= saturation;
+        if (hueCorrection > 0.001) {
+            float3 srcLab = useIctcp ? RenoDrtIctcpFromBT709(c) : RenoDrtOkLabFromBT709(c);
+            float pre = length(lab.yz);
+            lab.yz = lerp(lab.yz, srcLab.yz, saturate(hueCorrection));
+            float post = length(lab.yz);
+            lab.yz *= RenoDrtDiv(pre, post, 1.0);
+        }
+        output = useIctcp ? RenoDrtBT709FromIctcp(lab) : RenoDrtBT709FromOkLab(lab);
+    }
+    return max(output, 0.0);
+}
+
+// --- LUT colour-space bridge ------------------------------------------------
+// lutSpace: 0 = container, 1 = sRGB, 2 = display linear.
+float3 LutSpaceFromContainer(float3 c)
+{
+    if (lutSpace > 1.5) {
+        if (flags & FLAG_PQ)
+            return ToDisplayLinear(c);
+        if (flags & FLAG_SCRGB)
+            return ToDisplayLinearSCRGB(c);
+        if (flags & FLAG_SRGB)
+            return SRGBToLinear(c);
+        return SRGBToLinear(c); // plain UNORM is treated as sRGB
+    }
+    if (lutSpace > 0.5) {
+        if (flags & FLAG_PQ)
+            return LinearToSRGB(ToDisplayLinear(c));
+        if (flags & FLAG_SCRGB)
+            return LinearToSRGB(ToDisplayLinearSCRGB(c));
+        return c; // sRGB (_SRGB) and plain UNORM are already sRGB
+    }
+    return c;
+}
+
+float3 LutSpaceToContainer(float3 c)
+{
+    if (lutSpace > 1.5) {
+        if (flags & FLAG_PQ)
+            return FromDisplayLinear(c);
+        if (flags & FLAG_SCRGB)
+            return FromDisplayLinearSCRGB(c);
+        return LinearToSRGB(max(c, 0.0));
+    }
+    if (lutSpace > 0.5) {
+        if (flags & FLAG_PQ)
+            return FromDisplayLinear(SRGBToLinear(c));
+        if (flags & FLAG_SCRGB)
+            return FromDisplayLinearSCRGB(SRGBToLinear(c));
+        return c;
+    }
+    return c;
+}
+
+float3 SampleLutTetrahedral(float3 c)
+{
+    const float n = max(lutSize, 2.0);
+    const float o = 1.0 / n;
+    float3 coord = clamp(c, 0.0, 1.0) * (n - 1.0);
+    float3 i0 = floor(coord);
+    float3 f = coord - i0;
+    float3 p000 = (i0 + 0.5) * o;
+    float3 p100 = (min(i0 + float3(1.0, 0.0, 0.0), n - 1.0) + 0.5) * o;
+    float3 p010 = (min(i0 + float3(0.0, 1.0, 0.0), n - 1.0) + 0.5) * o;
+    float3 p001 = (min(i0 + float3(0.0, 0.0, 1.0), n - 1.0) + 0.5) * o;
+    float3 p110 = (min(i0 + float3(1.0, 1.0, 0.0), n - 1.0) + 0.5) * o;
+    float3 p101 = (min(i0 + float3(1.0, 0.0, 1.0), n - 1.0) + 0.5) * o;
+    float3 p011 = (min(i0 + float3(0.0, 1.0, 1.0), n - 1.0) + 0.5) * o;
+    float3 p111 = (min(i0 + float3(1.0, 1.0, 1.0), n - 1.0) + 0.5) * o;
+    float3 c000 = tLut.SampleLevel(sLinear, p000, 0.0).rgb;
+    float3 c100 = tLut.SampleLevel(sLinear, p100, 0.0).rgb;
+    float3 c010 = tLut.SampleLevel(sLinear, p010, 0.0).rgb;
+    float3 c001 = tLut.SampleLevel(sLinear, p001, 0.0).rgb;
+    float3 c110 = tLut.SampleLevel(sLinear, p110, 0.0).rgb;
+    float3 c101 = tLut.SampleLevel(sLinear, p101, 0.0).rgb;
+    float3 c011 = tLut.SampleLevel(sLinear, p011, 0.0).rgb;
+    float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
+
+    if (f.r > f.g) {
+        if (f.g > f.b)
+            return c000 + f.r * (c100 - c000) + f.g * (c110 - c100) + f.b * (c111 - c110);
+        if (f.r > f.b)
+            return c000 + f.r * (c100 - c000) + f.b * (c101 - c100) + f.g * (c111 - c101);
+        return c000 + f.b * (c001 - c000) + f.r * (c101 - c001) + f.g * (c111 - c101);
+    }
+    if (f.b > f.g)
+        return c000 + f.b * (c001 - c000) + f.g * (c011 - c001) + f.r * (c111 - c011);
+    if (f.b > f.r)
+        return c000 + f.g * (c010 - c000) + f.b * (c011 - c010) + f.r * (c111 - c011);
+    return c000 + f.g * (c010 - c000) + f.r * (c110 - c010) + f.b * (c111 - c110);
+}
+
+float3 SampleLut(float3 c)
+{
+    c = clamp(c, 0.0, 1.0);
+    if (flags & FLAG_LUT_TETRA)
+        return SampleLutTetrahedral(c);
+    float3 uvw = c * ((lutSize - 1.0) / lutSize) + (0.5 / lutSize);
+    return tLut.SampleLevel(sLinear, uvw, 0.0).rgb;
+}
+
+float3 ApplyLut(float3 c, float hudGrade)
+{
+    float3 before = c;
+    // In scRGB container space the signal is linear nits/80, so values above
+    // 1.0 would clip against the [0, 1] LUT. Shape through PQ for sampling,
+    // then decode back, so highlight detail survives.
+    const bool scrgbContainer = (flags & FLAG_SCRGB) != 0 && lutSpace < 0.5;
+    float3 shaped = scrgbContainer ? FromDisplayLinear(ToDisplayLinearSCRGB(c)) : c;
+    float3 sampled = SampleLut(LutSpaceFromContainer(shaped));
+    sampled = LutSpaceToContainer(sampled);
+    if (scrgbContainer)
+        sampled = FromDisplayLinearSCRGB(ToDisplayLinear(sampled));
+    const float strength = saturate(lutStrength);
+    c = lerp(before, sampled, strength);
+    return lerp(c, before, saturate(hudGrade));
+}
+
+// RenoDX-style film grain: density-weighted, slightly coloured and weaker in
+// highlights. amount is the existing GrainAmount slider.
+float3 ApplyFilmGrain(float3 c, float2 p, float frameNo, float amount)
+{
+    float l = dot(c, float3(0.2126, 0.7152, 0.0722));
+    float density = saturate(1.0 - l);
+    float2 q = p + float2(37.0, 17.0) * fmod(frameNo, 64.0);
+    float n0 = frac(52.9829189 * frac(dot(q, float2(0.06711056, 0.00583715))));
+    float n1 = frac(52.9829189 * frac(dot(q + float2(19.0, 7.0), float2(0.06711056, 0.00583715))));
+    float n2 = frac(52.9829189 * frac(dot(q + float2(41.0, 29.0), float2(0.06711056, 0.00583715))));
+    float3 grain = float3(n0, n1, n2) - 0.5;
+    float weight = (0.35 + 0.65 * density) * amount;
+    return c + grain * weight;
+}
+
+// False-colour palette for exposure debugging. t is a 0..1 log-luminance.
+float3 FalseColor(float t)
+{
+    t = saturate(t);
+    if (t < 0.20)
+        return lerp(float3(0.0, 0.0, 0.15), float3(0.0, 0.0, 1.0), t / 0.20);
+    if (t < 0.40)
+        return lerp(float3(0.0, 0.0, 1.0), float3(0.0, 1.0, 1.0), (t - 0.20) / 0.20);
+    if (t < 0.60)
+        return lerp(float3(0.0, 1.0, 1.0), float3(0.0, 1.0, 0.0), (t - 0.40) / 0.20);
+    if (t < 0.75)
+        return lerp(float3(0.0, 1.0, 0.0), float3(1.0, 1.0, 0.0), (t - 0.60) / 0.15);
+    if (t < 0.88)
+        return lerp(float3(1.0, 1.0, 0.0), float3(1.0, 0.35, 0.0), (t - 0.75) / 0.13);
+    return lerp(float3(1.0, 0.35, 0.0), float3(1.0, 1.0, 1.0), (t - 0.88) / 0.12);
 }
 
 // Grading in paper-white-relative linear space (exposure in stops, gains for
@@ -211,7 +675,9 @@ float3 ApplyColorGradingLinear(float3 c)
     // for the common gamma = 1 case.
     if (abs(gamma - 1.0) > 1e-4)
         c = pow(max(c, 0.0), 1.0 / max(gamma, 1e-4));
-    return max(c, 0.0);
+    // Leave out-of-gamut negative components intact so GamutMapLinear can
+    // compress them and scRGB wide-gamut colors are not prematurely clipped.
+    return c;
 }
 
 float3 DecodeToWorkLinear(float3 c)
@@ -348,6 +814,13 @@ float3 BT709ToBT2020(float3 c)
                   dot(c, float3(0.0164, 0.0880, 0.8956)));
 }
 
+float3 BT2020ToBT709(float3 c)
+{
+    return float3(dot(c, float3(1.66051121, -0.58771059, -0.07280062)),
+                  dot(c, float3(-0.12456141, 1.13296051, -0.00839911)),
+                  dot(c, float3(-0.01816769, -0.10056060, 1.11872828)));
+}
+
 // Hue- and luminance-preserving out-of-gamut compression. Negative channels
 // (the usual result of saturation/contrast) are pulled toward the pixel's
 // luminance until they reach zero, so per-channel clipping no longer shifts the
@@ -464,9 +937,11 @@ float3 GradeWork(float3 raw, float hud)
 
     float3 c = raw;
     if (sdrInHdr) {
-        // SDR content is BT.709; the HDR10 container is BT.2020. Convert the
-        // primaries (not just the transfer function) or SDR looks oversaturated.
-        c = BT709ToBT2020(SRGBToLinear(raw));
+        // SDR content is BT.709. The HDR10 container is BT.2020, so convert the
+        // primaries there; scRGB already uses BT.709 primaries.
+        c = SRGBToLinear(raw);
+        if (flags & FLAG_PQ)
+            c = BT709ToBT2020(c);
     } else if (pq)
         c = ToDisplayLinear(raw);
     else if (srgb)
@@ -483,9 +958,43 @@ float3 GradeWork(float3 raw, float hud)
         c = ApplyLevels(c);
 
     c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
+    if (flags & FLAG_GRADE_EXT)
+    {
+        if (linearSpace)
+            c = ApplyMidtoneContrast(c, midtoneContrast);
+        else if (abs(midtoneContrast - 1.0) > 1e-3)
+            c = pow(max(c, 0.0), midtoneContrast);
+        // RenoDRT applies its own highlight/shadow stage; the simple zone
+        // controls would otherwise double-apply them.
+        if (toneCurve < 7.5)
+            c = ApplyHighlightShadow(c, highlights, shadows);
+        c = ApplyHueShift(c, hueShift);
+    }
+    if (toneCurve > 7.5) {
+        const float peakRel = (flags & FLAG_HDR)
+                                  ? max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0)
+                                  : 2.0;
+        // Plain UNORM SDR carries encoded values; decode around the RenoDRT
+        // stage so its luminance math is linear, then re-encode.
+        if (!linearSpace)
+            c = SRGBToLinear(c);
+        // OkLab in RenoDX is defined for BT.709 primaries. HDR10/SDR-in-HDR
+        // work in BT.2020, so convert around the RenoDRT stage.
+        const bool bt2020 = (flags & FLAG_PQ) != 0;
+        if (bt2020)
+            c = BT2020ToBT709(c);
+        c = RenoDrtFull(c, peakRel, renoDrtMidGray, 1.0,
+                        1.0 + highlights, 1.0 + shadows, 1.0, 1.0,
+                        renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection,
+                        renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod);
+        if (bt2020)
+            c = BT709ToBT2020(c);
+        if (!linearSpace)
+            c = LinearToSRGB(max(c, 0.0));
+    }
     if (linearSpace)
         c = GamutMapLinear(c, gamutMap);
-    if (toneCurve > 0.5)
+    if (toneCurve > 0.5 && toneCurve < 7.5)
         c = ApplyToneCurve(c);
 
     // Keep HUD/UI out of the grade (and out of the gamut compression).
@@ -547,9 +1056,31 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     float hudSpatial = HudSpatialLevel(thin, uv);
     float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
 
-    // Debug view: red = text/icon mask, green = spatial mask, blue = edge band.
+    // Debug views. HUD mask: red = text/icon, green = spatial, blue = edge.
     if (flags & FLAG_HUD_DEBUG)
     {
+        if (debugView > 2.5)
+        {
+            // Banding ramp: a smooth container-encoded gradient. It exercises
+            // the same encode path as the final image, so banding in the
+            // output is visible instead of being a UI-only pattern.
+            float g = uv.x;
+            return float4(FinishOutput(EncodeWork(float3(g, g, g))), 1.0);
+        }
+        if (debugView > 1.5)
+        {
+            // False colour: log luminance over roughly -8..+4 stops.
+            float3 lin = raw;
+            if (flags & FLAG_PQ)
+                lin = ToDisplayLinear(raw);
+            else if (flags & FLAG_SCRGB)
+                lin = ToDisplayLinearSCRGB(raw);
+            else if (flags & FLAG_SRGB)
+                lin = SRGBToLinear(raw);
+            float l = max(dot(lin, float3(0.2126, 0.7152, 0.0722)), 0.0);
+            float t = saturate((log2(l + 1e-5) + 8.0) / 12.0);
+            return float4(FinishOutput(EncodeWork(FalseColor(t))), 1.0);
+        }
         float edge = HudEdgeBand(uv);
         float spatial = saturate(max(thin, edge));
         float3 dbg = float3(thin, spatial, edge);
@@ -584,12 +1115,15 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
             peakRel = max(peakRel, 1.0);
             float knee = peakRel * 0.85;
-            // Native HDR: a higher paper white brightens the image. SDR-in-HDR
-            // already maps SDR white to paper white in FromDisplayLinear, so it
-            // needs no extra compensation.
-            if ((flags & FLAG_SDR_IN_HDR) == 0)
-                c *= pow(max(hdrPaperWhite, 1.0) / 203.0, 0.5);
-            c = ToneMapDisplayLinear(c, knee);
+            if ((flags & FLAG_RENODRT) == 0)
+            {
+                // Native HDR: a higher paper white brightens the image. SDR-in-HDR
+                // already maps SDR white to paper white in FromDisplayLinear, so it
+                // needs no extra compensation.
+                if ((flags & FLAG_SDR_IN_HDR) == 0)
+                    c *= pow(max(hdrPaperWhite, 1.0) / 203.0, 0.5);
+                c = ToneMapDisplayLinear(c, knee);
+            }
             c = (flags & FLAG_PQ) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
         }
         else if (flags & FLAG_SRGB)
@@ -603,13 +1137,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     if (flags & FLAG_LUT)
-    {
-        float3 beforeLut = c;
-        float3 lc = clamp(c, 0.0, 1.0);
-        float3 uvw = lc * ((lutSize - 1.0) / lutSize) + (0.5 / lutSize);
-        c = tLut.SampleLevel(sLinear, uvw, 0.0).rgb;
-        c = lerp(c, beforeLut, hudGrade);
-    }
+        c = ApplyLut(c, hudGrade);
 
     if (flags & FLAG_VIGNETTE)
     {
@@ -624,8 +1152,13 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     if (flags & FLAG_GRAIN)
     {
         float2 p = pos.xy + float2(5.588238, 5.588238) * fmod(frame, 64.0);
-        float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
-        c += (n - 0.5) * grainAmount * (1.0 - hudSpatial);
+        if (flags & FLAG_GRAIN_FILM)
+            c = ApplyFilmGrain(c, p, frame, grainAmount * (1.0 - hudSpatial));
+        else
+        {
+            float n = frac(52.9829189 * frac(dot(p, float2(0.06711056, 0.00583715))));
+            c += (n - 0.5) * grainAmount * (1.0 - hudSpatial);
+        }
     }
 
     return float4(FinishOutput(c), 1.0);
@@ -714,8 +1247,11 @@ float3 SampleBloomWorkLinear(float2 uv)
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
-    // The final pass already produced the debug mask; only blit it through.
+    // The final pass already produced the debug mask / merged image; only blit
+    // it through. This is also the FP16 -> swap-chain format blit on D3D12.
     if (flags & FLAG_HUD_DEBUG)
+        return float4(tColor.SampleLevel(sLinear, uv, 0.0).rgb, 1.0);
+    if (flags & FLAG_MERGED)
         return float4(tColor.SampleLevel(sLinear, uv, 0.0).rgb, 1.0);
 
     const bool pq = (flags & FLAG_PQ) != 0;
@@ -784,16 +1320,21 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         if (hdrLocal > 0.001)
             knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
 
-        // Native HDR: a higher paper white brightens the image (203 = neutral).
-        // SDR-in-HDR already maps SDR white to paper white in FromDisplayLinear,
-        // so it needs no extra compensation.
-        if ((flags & FLAG_SDR_IN_HDR) == 0)
-            c *= pow(max(hdrPaperWhite, 1.0) / 203.0, 0.5);
+        if ((flags & FLAG_RENODRT) == 0)
+        {
+            // Native HDR: a higher paper white brightens the image (203 = neutral).
+            // SDR-in-HDR already maps SDR white to paper white in FromDisplayLinear,
+            // so it needs no extra compensation.
+            if ((flags & FLAG_SDR_IN_HDR) == 0)
+                c *= pow(max(hdrPaperWhite, 1.0) / 203.0, 0.5);
 
-        if (flags & FLAG_BLOOM)
+            if (flags & FLAG_BLOOM)
+                c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
+
+            c = ToneMapDisplayLinear(c, knee);
+        }
+        if ((flags & FLAG_RENODRT) && (flags & FLAG_BLOOM))
             c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
-
-        c = ToneMapDisplayLinear(c, knee);
         c = pq ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
     }
     else if (srgb)
@@ -811,6 +1352,73 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 }
 )HLSL";
 const char* kPsComposite = s_psComposite.c_str();
+
+bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags)
+{
+    if (fmtFlags.isTenBit) {
+        if (s.hdrContainer == 1)
+            return true; // explicit HDR10 PQ container
+        if (s.hdrContainer == 2)
+            return false; // explicit SDR container
+    }
+    if (fmtFlags.isPq)
+        return true;
+    if (!fmtFlags.isTenBit)
+        return false;
+    // An explicit HDR10 (1) or AutoHDR (2) selection overrides the
+    // conservative SDR fallback used when SetColorSpace1 was not observed.
+    return s.hdrMode == 1 || s.hdrMode == 2;
+}
+
+bool NeedsFilter(const Settings& s)
+{
+    if (!s.enabled)
+        return false;
+    if (s.forceFilter)
+        return true;
+
+    // Color / grade
+    if (std::fabs(s.exposure) > 1e-4f || std::fabs(s.temperature) > 1e-4f ||
+        std::fabs(s.tint) > 1e-4f || std::fabs(s.brightness) > 1e-4f ||
+        std::fabs(s.contrast - 1.0f) > 1e-4f || std::fabs(s.saturation - 1.0f) > 1e-4f ||
+        std::fabs(s.gamma - 1.0f) > 1e-4f)
+        return true;
+    if (s.advancedColor &&
+        (std::fabs(s.lggLift[0]) + std::fabs(s.lggLift[1]) + std::fabs(s.lggLift[2]) > 1e-4f ||
+         std::fabs(s.lggGamma[0] - 1.0f) + std::fabs(s.lggGamma[1] - 1.0f) +
+                 std::fabs(s.lggGamma[2] - 1.0f) > 1e-4f ||
+         std::fabs(s.lggGain[0] - 1.0f) + std::fabs(s.lggGain[1] - 1.0f) +
+                 std::fabs(s.lggGain[2] - 1.0f) > 1e-4f ||
+         std::fabs(s.levelBlack) > 1e-4f || std::fabs(s.levelWhite - 1.0f) > 1e-4f ||
+         std::fabs(s.levelMid - 1.0f) > 1e-4f))
+        return true;
+    if (s.toneCurve != 0 || s.highlights != 0.0f || s.shadows != 0.0f ||
+        std::fabs(s.midtoneContrast - 1.0f) > 1e-4f || s.hueShift != 0.0f)
+        return true;
+
+    // Spatial / effects
+    if (s.sharpenAmount > 0.001f || s.clarity > 0.001f || s.debandEnabled ||
+        s.vignetteStrength > 0.001f || s.grainAmount > 0.001f ||
+        (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
+        (s.dofEnabled && s.dofStrength > 0.001f))
+        return true;
+
+    // LUT / debug
+    if (s.lutPath[0] != '\0' || s.debugView > 0 || s.hudDebug)
+        return true;
+
+    // The histogram is populated from the filtered final frame; keep running
+    // the (otherwise neutral) pipeline while the user has it enabled.
+    if (s.hdrHistogram)
+        return true;
+
+    // HDR pipeline changes that are visible even without a creative effect.
+    if (s.hdrMode == 2 || s.hdrMode == 3 || s.hdrLocal > 0.001f || s.hdrBlack > 0.001f ||
+        std::fabs(s.hdrPaperWhite - 203.0f) > 0.01f || std::fabs(s.hdrPeakNits - 1000.0f) > 0.01f)
+        return true;
+
+    return false;
+}
 
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
             int lutSize, float peakNits, const CBFormatFlags& fmtFlags)
@@ -830,7 +1438,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     if (s.bloomEnabled && s.bloomIntensity > 0.001f)
         cb.flags |= FLAG_BLOOM;
     const int hdrMode = (s.hdrMode >= 0 && s.hdrMode <= 3) ? s.hdrMode : 0;
-    const bool isPq = fmtFlags.isPq;
+    const bool isPq = IsPqOutput(s, fmtFlags);
     const bool isScRgb = fmtFlags.isScRgb;
     if (hdrMode == 3) {
         // SDR mode: treat the frame as sRGB SDR. On an HDR10/scRGB container,
@@ -863,17 +1471,30 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
         cb.flags |= FLAG_VIBRANCE;
     if (s.advancedColor)
         cb.flags |= FLAG_LGG | FLAG_LEVELS;
+    const bool anyGradeExt = s.highlights != 0.0f || s.shadows != 0.0f ||
+                             (s.midtoneContrast - 1.0f) > 0.001f ||
+                             (s.midtoneContrast - 1.0f) < -0.001f || s.hueShift != 0.0f;
+    if (anyGradeExt)
+        cb.flags |= FLAG_GRADE_EXT;
+    if (lutSize > 0 && s.lutInterp == 1)
+        cb.flags |= FLAG_LUT_TETRA;
+    if (s.grainFilm && s.grainAmount > 0.001f)
+        cb.flags |= FLAG_GRAIN_FILM;
+    if (s.toneCurve == 8)
+        cb.flags |= FLAG_RENODRT;
     const bool anyGrade = s.exposure != 0.0f || s.temperature != 0.0f || s.tint != 0.0f ||
                           s.brightness != 0.0f || s.contrast != 1.0f || s.saturation != 1.0f ||
-                          s.gamma != 1.0f || s.advancedColor || lutSize > 0 || s.toneCurve != 0;
+                          s.gamma != 1.0f || s.advancedColor || lutSize > 0 || s.toneCurve != 0 ||
+                          anyGradeExt;
     const bool anySpatial = s.sharpenAmount > 0.001f || s.clarity > 0.001f ||
                             s.grainAmount > 0.001f || s.vignetteStrength > 0.001f ||
                             (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
                             (s.dofEnabled && s.dofStrength > 0.001f) ||
                             s.debandEnabled || hdrMode == 2;
-    if ((s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial)) || s.hudDebug) {
+    const bool debugActive = s.debugView > 0 || s.hudDebug;
+    if ((s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial)) || debugActive) {
         cb.flags |= FLAG_HUD_PROTECT;
-        if (s.hudDebug)
+        if (debugActive)
             cb.flags |= FLAG_HUD_DEBUG;
         if (s.hudHalfRes)
             cb.flags |= FLAG_HUD_HALF;
@@ -955,6 +1576,28 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.multiScaleBloom = s.multiScaleBloom ? 1.0f : 0.0f;
     cb.hudProtect = s.hudProtectEnabled ? s.hudProtect : 0.0f;
     cb.hudMargin = s.hudMargin;
+    cb.highlights = s.highlights;
+    cb.shadows = s.shadows;
+    cb.midtoneContrast = s.midtoneContrast;
+    cb.hueShift = s.hueShift;
+    cb.lutStrength = s.lutStrength;
+    cb.lutInterp = static_cast<float>(s.lutInterp);
+    cb.lutSpace = static_cast<float>(s.lutSpace);
+    // Legacy HudDebug values load as debugView=1 in settings.cpp; keep the
+    // shader selector valid even if a stale config sets only HudDebug.
+    cb.debugView = static_cast<float>(s.debugView > 0 ? s.debugView : (s.hudDebug ? 1 : 0));
+    cb.renoDrtMidGray = s.renoDrtMidGray;
+    cb.renoDrtDechroma = s.renoDrtDechroma;
+    cb.renoDrtFlare = s.renoDrtFlare;
+    cb.renoDrtHueCorrection = s.renoDrtHueCorrection;
+    cb.renoDrtScaling = static_cast<float>(s.renoDrtScaling);
+    cb.renoDrtWhiteClip = s.renoDrtWhiteClip;
+    cb.renoDrtToneMap = static_cast<float>(s.renoDrtToneMap);
+    cb.renoDrtHueMethod = static_cast<float>(s.renoDrtHueMethod);
+    cb.renoPad0 = 0.0f;
+    cb.renoPad1 = 0.0f;
+    cb.renoPad2 = 0.0f;
+    cb.renoPad3 = 0.0f;
 }
 
 } // namespace shaders

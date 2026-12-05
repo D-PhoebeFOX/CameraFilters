@@ -22,11 +22,23 @@ set "RUN=build_tmp\testrun"
 
 echo Building test hosts...
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_tuning.cpp -o "%RUN%\test_tuning.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp ^
+    -o "%RUN%\test_d3d11_shaders.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_presets.cpp src\preset_store.cpp ^
+    -o "%RUN%\test_presets.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_settings_bom.cpp src\settings.cpp ^
+    -o "%RUN%\test_settings_bom.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_shader_dump.cpp src\shader_tools.cpp ^
+    src\settings.cpp src\shaders_hlsl.cpp src\logg.cpp ^
+    -o "%RUN%\test_shader_dump.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Iinclude tools\test_opti_host.cpp -o "%RUN%\test_opti_host.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Iinclude tools\test_dup_host.cpp -o "%RUN%\test_dup_host.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_d3d12_host.cpp ^
     -o "%RUN%\test_d3d12_host.exe" -ld3d12 -ldxgi -ldxguid -luuid || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
+    -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_d3d11_pixels.cpp ^
+    -o "%RUN%\test_d3d11_pixels.exe" -ld3d11 -ldxgi -ldxguid -luuid || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_d3d12_pixels.cpp ^
     -o "%RUN%\test_d3d12_pixels.exe" -ld3d12 -ldxgi -ldxguid -luuid || exit /b 1
@@ -41,6 +53,10 @@ pushd "%RUN%"
 
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_tuning.exe "" "tuning"
+call :run test_d3d11_shaders.exe "" "d3d11_shaders"
+call :run test_presets.exe "" "presets"
+call :run test_settings_bom.exe "" "settings_bom"
+call :run test_shader_dump.exe "" "shader_dump"
 call :run test_opti_host.exe "" "opti_host_english"
 
 > CameraFilters.ini echo [CameraFilters]
@@ -51,11 +67,16 @@ call :run test_opti_host.exe "" "opti_host_english"
 call :run test_opti_host.exe "" "opti_host_chinese"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
-for %%m in (gray dof bloom hud gamut grain hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper autohdr autohdr-dark filmic advanced) do (
+for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-sdr hdr-paper hdr-unknown-sdr autohdr autohdr-dark filmic advanced) do (
     del /q OptiScaler.ini 2>nul
     call :run test_d3d12_pixels.exe "%%m" "pixels_%%m"
 )
 
+del /q CameraFilters.ini OptiScaler.ini 2>nul
+call :run test_d3d11_pixels.exe "" "d3d11_pixels"
+call :run test_d3d11_pixels.exe "histogram" "d3d11_histogram"
+call :run test_d3d12_pixels.exe "histogram" "d3d12_histogram"
+call :run test_d3d12_pixels.exe "histogram-hdr" "d3d12_histogram_hdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_d3d12_host.exe "" "d3d12_host"
 del /q CameraFilters.ini OptiScaler.ini 2>nul

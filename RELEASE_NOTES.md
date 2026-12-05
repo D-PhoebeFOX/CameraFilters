@@ -1,3 +1,99 @@
+## CameraFilters v3.0.0 (2026-12-05)
+
+The look/HDR update, plus fixes for the complete independent code review in
+[issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1). Huge thanks
+to **Matheus Ferreira de Souza ([@MatheusFerreiraS](https://github.com/MatheusFerreiraS))**
+for the detailed review, severity triage and reproduction notes.
+
+Several fixes are based on **TheAutomatic**'s upstream commit
+[`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+("SWF(bug): fix verified v2.2.1 review findings from issue #1 (#2)"),
+merged and extended here under the project's MIT license. Thank you!
+
+### Stability / correctness (issue #1)
+
+- Thread-safe ImGui input, Vulkan bloom orientation, and the D3D12 menu on the
+  merged path.
+- Safer unload: module + hooked DLL pinning, serialized hook installers, loader
+  notification before the module scan, late-injection bootstrap swap chain, and
+  direct Vulkan export hooks (`vkDestroyDevice` included).
+- Vulkan: presented-swap-chain check, queue-family guard, per-image present
+  semaphores, correct ImGui image count, success-only state updates, retry
+  without a retired `oldSwapchain`.
+- D3D12: 16 back buffers, recycled ImGui SRV slots, referenced queues,
+  removed-device handling, swap-chain sentinel cleanup.
+- D3D11: `GetBuffer(0)`, per-frame RTV release, full shader class-instance and
+  pixel-UAV state restore.
+- HDR: working gamut mapping, unclipped scRGB negatives, PQ-shaped LUT
+  sampling, G22 fallback for unknown 10-bit color spaces, plus `HdrContainer`
+  when `SetColorSpace1` was missed.
+- Settings/LUT: save on deactivation, UTF-16 BOM creation and UTF-8-BOM
+  migration, cap + exception safety, BOM/long-line/relative-path/domain
+  handling.
+- Build/CI: MinHook C sources, hash-failing downloader, SHA-pinned actions,
+  read-only permissions, license files in artifacts.
+- Smaller UI/hook fixes: focus-gated hotkeys, balanced cursor, scrollable menu,
+  Reset preserves language, long-path-safe INI/log, no failed-init leak.
+
+### New
+
+- **Global user presets** — save named looks to
+  `%LOCALAPPDATA%\CameraFilters\presets.ini`, load/delete them, and optionally
+  remember one per game.
+- **RenoDRT full** — luminance highlights/shadows/contrast/flare, Hermite peak
+  rolloff, OkLab dechroma/saturation/hue correction, luminance or per-channel
+  scaling.
+- **HDR display management** — peak / SDR white / Windows HDR state from
+  IDXGIOutput6 + DisplayConfig, with a Windows HDR toggle and "use display SDR
+  white".
+- **FP16 intermediate targets** — D3D11 typeless + D3D12/Vulkan
+  R16G16B16A16_FLOAT targets for the graded/bloom passes.
+- **Shader dump / hot reload** — dump the HLSL passes and let D3D11/D3D12
+  recompile edited files without restarting.
+- **Upscaler / FG status** — detects DLSS, Streamline, FSR and XeSS modules and
+  shows when a frame-generation output is active.
+- **Tone-curve preview** — a CPU-drawn curve in the standalone menu and an ASCII
+  sparkline in the OptiScaler tab, so it costs no shader compile time.
+- **HDR luminance histogram** — real low-rate readback of the final frame on
+  D3D11/D3D12/Vulkan, plotted in the HDR section.
+- **RenoDRT branches** — Daniele and Neutwo tone-map methods and an ICtCp hue
+  space option.
+- **Zero-cost neutral passthrough** — with every setting at its default, the
+  plugin performs no shader passes. The HDR histogram is off by default and can
+  be enabled only when tuning.
+
+### Compatibility
+
+- Neutral defaults reproduce the 2.2.x image.
+- Old INI keys keep working; FP16 can be disabled in **Other**.
+- Vulkan still uses precompiled SPIR-V; shader hot reload is D3D11/D3D12 only.
+- 40/40 offline checks pass.
+
+## CameraFilters v2.3.0 (unreleased)
+
+RenoDX-inspired look controls, still as a final-frame filter.
+
+### New
+
+- **Tone curves**: RenoDRT (Hermite rolloff), DICE, Frostbite and Neutral next
+  to the original ACES / Reinhard / Filmic options. Strength blends back to the
+  uncurved image.
+- **Grading**: highlights, shadows, 18%-grey midtone contrast and grey-axis hue
+  rotation. All neutral by default.
+- **LUT**: optional tetrahedral interpolation, strength, and a container / sRGB /
+  display-linear colour-space bridge.
+- **Debug views**: HUD mask, false-colour exposure and a container-encoded
+  banding ramp.
+- **Film grain**: density-weighted, coloured grain with highlight falloff.
+- **Presets**: built-in looks and Custom now include the new grading fields.
+
+### Compatibility
+
+- Neutral defaults reproduce the v2.2.1 image.
+- `HudDebug=1` migrates to `DebugView=1`; old INI files keep working.
+- D3D11, D3D12 and Vulkan shaders are updated together; the D3D12 constant
+  buffer is 288 bytes with 512-byte aligned slices.
+
 ## CameraFilters v2.2.1
 
 Small follow-up to v2.2.0.

@@ -45,6 +45,9 @@ struct Settings {
 
     // Film grain
     float grainAmount = 0.0f;
+    // false = original monochrome hash grain; true = RenoDX-style film grain
+    // (density-weighted, coloured, softer in highlights).
+    bool grainFilm = false;
 
     // Bloom (multi-pass)
     bool bloomEnabled = false;
@@ -74,6 +77,9 @@ struct Settings {
     // 3 = SDR. AutoHDR is a local luminance-adaptive expansion (first version:
     // local analysis, not a histogram).
     int hdrMode = 0;
+    // Swap-chain container override when SetColorSpace1 was not observed:
+    // 0 = auto (DXGI default = SDR), 1 = force HDR10 PQ, 2 = force SDR.
+    int hdrContainer = 0;
     float autoHdrStrength = 0.5f; // 0..1, used by mode 2
     float autoHdrTarget = 0.18f;  // paper-white-relative key, 0.10..0.30
 
@@ -99,7 +105,10 @@ struct Settings {
     // Half-rate mask sampling (2x texel step): cheaper/softer edge estimate.
     bool hudHalfRes = false;
     // Debug view: output the detected HUD mask instead of the graded frame.
+    // hudDebug is the legacy switch; debugView is the newer selector.
     bool hudDebug = false;
+    // 0 = off, 1 = HUD mask, 2 = false colour, 3 = banding ramp.
+    int debugView = 0;
 
     // Advanced color
     bool advancedColor = false;   // show/apply Lift/Gamma/Gain + Levels
@@ -107,8 +116,26 @@ struct Settings {
     float lggGamma[3] = { 1.0f, 1.0f, 1.0f };
     float lggGain[3] = { 1.0f, 1.0f, 1.0f };
     float levelBlack = 0.0f, levelWhite = 1.0f, levelMid = 1.0f;
-    int toneCurve = 0;            // 0 off, 1 ACES, 2 Reinhard, 3 filmic
+    // 0 off, 1 ACES, 2 Reinhard, 3 filmic (original CameraFilters curves);
+    // 4 RenoDRT (Hermite rolloff), 5 DICE, 6 Frostbite, 7 Neutral.
+    int toneCurve = 0;
     float curveStrength = 1.0f;
+    // RenoDX-inspired grading extensions. Neutral defaults keep the original
+    // look exactly when the user does not touch them.
+    float highlights = 0.0f;      // -1..1, multiplicative highlight lift
+    float shadows = 0.0f;         // -1..1, multiplicative shadow lift
+    float midtoneContrast = 1.0f; // 0.5..1.5, 1 = neutral
+    float hueShift = 0.0f;        // -1..1, +-60 degrees around the grey axis
+    // RenoDRT full pipeline (toneCurve == 8). Basic exposure/contrast/
+    // saturation still come from the normal sliders; these are RenoDRT-specific.
+    float renoDrtMidGray = 0.18f;
+    float renoDrtDechroma = 0.0f;
+    float renoDrtFlare = 0.0f;
+    float renoDrtHueCorrection = 1.0f;
+    int renoDrtScaling = 0;       // 0 = luminance, 1 = per-channel
+    float renoDrtWhiteClip = 0.0f; // 0 = automatic from peak
+    int renoDrtToneMap = 0;        // 0 = Hermite, 1 = Daniele, 2 = Neutwo
+    int renoDrtHueMethod = 0;      // 0 = OkLab, 1 = ICtCp
     float clarity = 0.0f;
     float clarityRadius = 2.0f;
     bool debandEnabled = false;
@@ -123,11 +150,31 @@ struct Settings {
     // Safety net for frame generation: skip a repeat present of the same back
     // buffer within 1 ms (pathological double-present, not normal frames).
     bool fgDedup = true;
+    // Auto-apply the named global user preset remembered for this game.
+    bool autoApplyPreset = false;
+    // Internal graded/bloom targets use R16G16B16A16_FLOAT (D3D11 typeless
+    // resource + typed views) instead of the swap-chain format. Higher precision
+    // for LUT/HDR work; falls back automatically if allocation fails.
+    bool internalFp16 = true;
+    // Dump the embedded HLSL passes to CameraFilters_shaders/hlsl and, for
+    // D3D11/D3D12, recompile when those files change.
+    bool shaderDump = false;
+    bool shaderHotReload = false;
+    // Low-rate full-frame readback for the HDR luminance histogram. Disable to
+    // avoid the periodic copy/map on very high resolutions.
+    bool hdrHistogram = false;
+    // Debug/testing escape hatch: run the filter even when every setting is
+    // neutral (normally the renderers bypass the pipeline at zero cost).
+    bool forceFilter = false;
     // Enables GPU timestamp readback (D3D11/D3D12 total filter time).
     bool gpuTiming = false;
 
     // LUT
     char lutPath[520] = { 0 };
+    int lutInterp = 0;      // 0 = trilinear (original), 1 = tetrahedral
+    float lutStrength = 1.0f;
+    int lutSpace = 0;       // 0 = container, 1 = sRGB, 2 = display linear
+
 
     // Localization. 0 = Auto, 1 = English, 2 = Chinese, 3 = Japanese.
     int language = 0;
@@ -160,6 +207,7 @@ enum class RuntimeState : int {
     WaitingForSwapchain,
     WaitingForFirstFrame,
     Running,
+    Passthrough,
     PipelineFailed,
     Comparing,
 };
@@ -173,6 +221,10 @@ void ClearPipelineFailed();
 // Saved custom preset (the "Custom" entry in the preset combo).
 void SaveCustomPreset();
 bool LoadCustomPreset(Preset& out);
+// Capture the current look / apply a preset to g_settings. Used by the global
+// user-preset manager and the per-game auto-apply path.
+void CapturePreset(Preset& out);
+void ApplyPresetValues(const Preset& p, bool persist);
 
 // Hold F10 / the compare key to bypass the filter for a before/after look.
 bool CompareActive();

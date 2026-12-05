@@ -23,10 +23,12 @@
 
 #include "optiscaler_plugin.h"
 #include "filter.h"
+#include "histogram.h"
 #include "hooks.h"
 #include "logg.h"
 #include "opti_menu.h"
 #include "settings.h"
+#include "shader_tools.h"
 #include "version.h"
 
 namespace {
@@ -71,6 +73,7 @@ void LoadSettingsOnce(const char* source)
     // OptiScaler tab is used the standalone menu is never initialized, but the
     // filter still has to start with the user's settings.
     cfx::filter::LoadSettingsFromIni();
+    cfx::shader_tools::Initialize();
     const int optiResult = g_optiInitResult.load(std::memory_order_relaxed);
     if (optiResult == 1)
         cfx::logg::Write("opti_menu: OptiPluginInit done");
@@ -88,6 +91,11 @@ DWORD WINAPI InstallThread(void*)
     InterlockedExchange(&g_workerStarted, 1);
     LoadSettingsOnce(g_initSource.load(std::memory_order_relaxed));
     if (InterlockedCompareExchange(&g_detaching, 0, 0) == 0) {
+        // Pin this module in memory once hooks are installed so FreeLibrary
+        // cannot unmap code while inline hooks, detours, or WndProc remain live.
+        HMODULE pinned = nullptr;
+        GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                           reinterpret_cast<LPCWSTR>(&InstallThread), &pinned);
         cfx::hooks::Install(false);
         InterlockedExchange(&g_initDone, 1);
     }
@@ -168,6 +176,13 @@ void EnsureInit(const char* source)
 } // namespace
 
 // Classic ASI loader entry point (Ultimate ASI Loader, dinput8 loaders, ...).
+// Small test/automation hook: lets offline hosts verify the luminance
+// histogram readback without linking the ASI's internal objects.
+extern "C" __declspec(dllexport) int CameraFilters_GetHistogram(float* bins, int count)
+{
+    return cfx::histogram::Get(bins, count) ? 1 : 0;
+}
+
 extern "C" __declspec(dllexport) void InitializeASI()
 {
     EnsureInit("InitializeASI");

@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <mutex>
+#include <string>
 #include <vector>
 
 #include "imgui.h"
@@ -23,6 +24,9 @@
 #include "hooks.h"
 #include "i18n.h"
 #include "settings.h"
+#include "display_info.h"
+#include "luminance_readback.h"
+#include "shader_tools.h"
 #include "shaders_hlsl.h"
 #include "logg.h"
 
@@ -87,13 +91,16 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
 {
     shaders::CBFormatFlags f;
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
+        f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
         if (hooks::QuerySwapChainColorSpace(sc, &cs)) {
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
-            // Fallback when SetColorSpace1 was never observed (e.g. external HDR10 setup / tests).
-            f.isPq = true;
+            // SetColorSpace1 may not have been observed (late injection, or the
+            // game never calls it). DXGI's default is G22 SDR, so never assume
+            // PQ here; an explicit HdrMode=1/2 overrides this in FillCB.
+            f.isPq = false;
         }
     } else if (fmt == DXGI_FORMAT_R16G16B16A16_FLOAT) {
         f.isScRgb = true;
@@ -102,6 +109,21 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     }
     f.allowMerged = true; // single-pass path writes the back buffer directly
     return f;
+}
+
+luminance_readback::Format ReadbackFormatFromDxgi(DXGI_FORMAT fmt)
+{
+    switch (fmt) {
+    case DXGI_FORMAT_B8G8R8A8_UNORM:
+    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        return luminance_readback::Format::BGRA8;
+    case DXGI_FORMAT_R10G10B10A2_UNORM:
+        return luminance_readback::Format::R10G10B10A2;
+    case DXGI_FORMAT_R16G16B16A16_FLOAT:
+        return luminance_readback::Format::RGBA16F;
+    default:
+        return luminance_readback::Format::RGBA8;
+    }
 }
 
 class D3D11Renderer final : public Renderer {
@@ -117,6 +139,7 @@ private:
     bool EnsureStatic(ID3D11Device* dev);
     void EnsureTimingQueries(ID3D11Device* dev);
     bool EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd);
+    bool EnsureHistStaging(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& bd);
     void DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
                     const D3D11_TEXTURE2D_DESC& bd);
     void EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx);
@@ -139,13 +162,18 @@ private:
     ID3D11Texture2D* bloomTex_[2] = {};
     ID3D11ShaderResourceView* bloomSrv_[2] = {};
     ID3D11RenderTargetView* bloomRtv_[2] = {};
-    // Flip-model swap chains rotate between 2-4 buffers; keep one RTV per
-    // buffer index instead of always using GetBuffer(0).
-    static constexpr int kMaxBuffers = 4;
-    ID3D11RenderTargetView* bbRtv_[kMaxBuffers] = {};
-    ID3D11Texture2D* bbForRtv_[kMaxBuffers] = {};
+    // In D3D11 (including flip-model swap chains), GetBuffer(0) is always the
+    // current writable back buffer; buffers with index > 0 are read-only.
+    ID3D11RenderTargetView* bbRtv_ = nullptr;
+    ID3D11Texture2D* bbForRtv_ = nullptr;
     D3D11_TEXTURE2D_DESC fullDesc_ = {};
     D3D11_TEXTURE2D_DESC halfDesc_ = {};
+    bool internalFp16_ = false;
+    bool internalFp16Requested_ = false;
+    unsigned shaderGen_ = 0;
+    ID3D11Texture2D* histStaging_ = nullptr;
+    D3D11_TEXTURE2D_DESC histDesc_ = {};
+    unsigned histCounter_ = 0;
 
     ID3D11VertexShader* vs_ = nullptr;
     ID3D11PixelShader* psFinal_ = nullptr;
@@ -167,7 +195,6 @@ private:
     uint64_t lutGen_ = 0;
     float peakNits_ = 1000.0f;
     unsigned long long lastPresentTime_ = 0;
-    UINT lastBbIndex_ = ~0u;
 
     unsigned frame_ = 0;
     bool imguiInited_ = false;
@@ -182,10 +209,8 @@ private:
 void D3D11Renderer::OnPreResize(IDXGISwapChain*)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
-    for (int i = 0; i < kMaxBuffers; ++i) {
-        ReleaseIf(bbRtv_[i]);
-        bbForRtv_[i] = nullptr;
-    }
+    ReleaseIf(bbRtv_);
+    bbForRtv_ = nullptr;
     if (ctx_) {
         ctx_->OMSetRenderTargets(0, nullptr, nullptr);
         ctx_->Flush();
@@ -219,12 +244,12 @@ void D3D11Renderer::DestroyAll()
         ReleaseIf(bloomRtv_[i]);
         ReleaseIf(bloomTex_[i]);
     }
-    for (int i = 0; i < kMaxBuffers; ++i) {
-        ReleaseIf(bbRtv_[i]);
-        bbForRtv_[i] = nullptr;
-    }
+    ReleaseIf(bbRtv_);
+    bbForRtv_ = nullptr;
     memset(&fullDesc_, 0, sizeof(fullDesc_));
     memset(&halfDesc_, 0, sizeof(halfDesc_));
+    memset(&histDesc_, 0, sizeof(histDesc_));
+    ReleaseIf(histStaging_);
     ReleaseIf(vs_);
     ReleaseIf(psFinal_);
     ReleaseIf(psBright_);
@@ -259,15 +284,19 @@ void D3D11Renderer::DestroyAll()
 
 bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
 {
-    if (dev_ == dev && vs_)
+    const unsigned gen = shader_tools::ReloadGeneration();
+    if (dev_ == dev && vs_ && psFinal_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ &&
+        sampler_ && rs_ && dss_ && bs_ && whiteSrv_ && shaderGen_ == gen)
         return true;
     DestroyAll();
+    shaderGen_ = gen;
     dev_ = dev;
     dev_->AddRef();
     dev_->GetImmediateContext(&ctx_);
 
     ID3DBlob* blob = nullptr;
-    if (!CompileShader(shaders::kVsSrc, "VSMain", "vs_4_0", &blob))
+    const std::string vsSrc = shader_tools::Source("vs", shaders::kVsSrc);
+    if (!CompileShader(vsSrc.c_str(), "VSMain", "vs_4_0", &blob))
         return false;
     bool ok = SUCCEEDED(dev->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs_));
     blob->Release();
@@ -276,16 +305,18 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
 
     struct PsEntry {
         ID3D11PixelShader** out;
+        const char* name;
         const char* src;
     };
     PsEntry entries[] = {
-        { &psFinal_, shaders::kPsFinal },     { &psBright_, shaders::kPsBright },
-        { &psBlurH_, shaders::kPsBlurH },     { &psBlurV_, shaders::kPsBlurV },
-        { &psComposite_, shaders::kPsComposite },
+        { &psFinal_, "final", shaders::kPsFinal },       { &psBright_, "bright", shaders::kPsBright },
+        { &psBlurH_, "blurh", shaders::kPsBlurH },       { &psBlurV_, "blurv", shaders::kPsBlurV },
+        { &psComposite_, "composite", shaders::kPsComposite },
     };
     for (auto& e : entries) {
         blob = nullptr;
-        if (!CompileShader(e.src, "PSMain", "ps_4_0", &blob))
+        const std::string src = shader_tools::Source(e.name, e.src);
+        if (!CompileShader(src.c_str(), "PSMain", "ps_4_0", &blob))
             return false;
         ok = SUCCEEDED(dev->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, e.out));
         blob->Release();
@@ -338,7 +369,7 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
         dev->CreateShaderResourceView(whiteTex_, nullptr, &whiteSrv_);
 
     return vs_ && psFinal_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ && sampler_ && rs_ && dss_ &&
-           bs_;
+           bs_ && whiteSrv_;
 }
 
 void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
@@ -361,10 +392,33 @@ void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
     }
 }
 
+bool D3D11Renderer::EnsureHistStaging(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& bd)
+{
+    if (histStaging_ && histDesc_.Width == bd.Width && histDesc_.Height == bd.Height &&
+        histDesc_.Format == bd.Format)
+        return true;
+    ReleaseIf(histStaging_);
+    D3D11_TEXTURE2D_DESC hd = bd;
+    hd.Usage = D3D11_USAGE_STAGING;
+    hd.BindFlags = 0;
+    hd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    hd.MiscFlags = 0;
+    hd.MipLevels = 1;
+    hd.ArraySize = 1;
+    hd.SampleDesc.Count = 1;
+    hd.SampleDesc.Quality = 0;
+    if (FAILED(dev->CreateTexture2D(&hd, nullptr, &histStaging_)))
+        return false;
+    histDesc_ = hd;
+    return true;
+}
+
 bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd)
 {
-    if (srcTex_ && fullDesc_.Width == bd->Width && fullDesc_.Height == bd->Height &&
-        fullDesc_.Format == bd->Format && fullDesc_.SampleDesc.Count == bd->SampleDesc.Count)
+    if (srcTex_ && srcSrv_ && rt1Tex_ && rt1Srv_ && rt1Rtv_ && bloomTex_[0] && bloomTex_[1] &&
+        bloomSrv_[0] && bloomSrv_[1] && bloomRtv_[0] && bloomRtv_[1] && fullDesc_.Width == bd->Width &&
+        fullDesc_.Height == bd->Height && fullDesc_.Format == bd->Format &&
+        fullDesc_.SampleDesc.Count == bd->SampleDesc.Count && internalFp16Requested_ == g_settings.internalFp16)
         return true;
 
     ReleaseIf(srcSrv_);
@@ -377,10 +431,8 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
         ReleaseIf(bloomRtv_[i]);
         ReleaseIf(bloomTex_[i]);
     }
-    for (int i = 0; i < kMaxBuffers; ++i) {
-        ReleaseIf(bbRtv_[i]);
-        bbForRtv_[i] = nullptr;
-    }
+    ReleaseIf(bbRtv_);
+    bbForRtv_ = nullptr;
 
     D3D11_TEXTURE2D_DESC d = *bd;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -394,11 +446,33 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
         return false;
     fullDesc_ = *bd;
 
-    // Graded full-res render target
+    // Graded full-res render target. Typeless U16 gives typed FLOAT views and
+    // the shader does not need to know which backing format is used.
+    internalFp16Requested_ = g_settings.internalFp16;
+    internalFp16_ = internalFp16Requested_;
+    if (internalFp16_) {
+        UINT support = 0;
+        const UINT needed = D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+        if (FAILED(dev->CheckFormatSupport(DXGI_FORMAT_R16G16B16A16_FLOAT, &support)) ||
+            (support & needed) != needed)
+            internalFp16_ = false; // fall back to the swap-chain format
+    }
+    const DXGI_FORMAT internalFmt = internalFp16_ ? DXGI_FORMAT_R16G16B16A16_TYPELESS : bd->Format;
+    const DXGI_FORMAT viewFmt = internalFp16_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : bd->Format;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    d.Format = internalFmt;
+    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+    sd.Format = viewFmt;
+    sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sd.Texture2D.MipLevels = 1;
+    D3D11_RENDER_TARGET_VIEW_DESC rd = {};
+    rd.Format = viewFmt;
+    rd.ViewDimension = D3D11_RTV_DIMENSION_TEXTURE2D;
+    const D3D11_SHADER_RESOURCE_VIEW_DESC* sdp = internalFp16_ ? &sd : nullptr;
+    const D3D11_RENDER_TARGET_VIEW_DESC* rdp = internalFp16_ ? &rd : nullptr;
     if (FAILED(dev->CreateTexture2D(&d, nullptr, &rt1Tex_)) ||
-        FAILED(dev->CreateShaderResourceView(rt1Tex_, nullptr, &rt1Srv_)) ||
-        FAILED(dev->CreateRenderTargetView(rt1Tex_, nullptr, &rt1Rtv_)))
+        FAILED(dev->CreateShaderResourceView(rt1Tex_, sdp, &rt1Srv_)) ||
+        FAILED(dev->CreateRenderTargetView(rt1Tex_, rdp, &rt1Rtv_)))
         return false;
 
     // Half-res bloom ping-pong
@@ -407,8 +481,8 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
     hd.Height = bd->Height > 1 ? bd->Height / 2 : 1;
     for (int i = 0; i < 2; ++i) {
         if (FAILED(dev->CreateTexture2D(&hd, nullptr, &bloomTex_[i])) ||
-            FAILED(dev->CreateShaderResourceView(bloomTex_[i], nullptr, &bloomSrv_[i])) ||
-            FAILED(dev->CreateRenderTargetView(bloomTex_[i], nullptr, &bloomRtv_[i])))
+            FAILED(dev->CreateShaderResourceView(bloomTex_[i], sdp, &bloomSrv_[i])) ||
+            FAILED(dev->CreateRenderTargetView(bloomTex_[i], rdp, &bloomRtv_[i])))
             return false;
     }
     halfDesc_ = hd;
@@ -472,7 +546,10 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     // --- constants -----------------------------------------------------------
     shaders::CB cb = {};
     const auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
-    shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, peakNits_, fmtFlags);
+    const auto& dinfo = display_info::Refresh(swapChain);
+    const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
+    const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
+    shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, effectivePeak, fmtFlags);
     const bool bloomOn = (cb.flags & shaders::FLAG_BLOOM) != 0;
     const bool merged = (cb.flags & shaders::FLAG_MERGED) != 0;
     static bool loggedPath = false;
@@ -484,7 +561,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     // --- save state ----------------------------------------------------------
     ID3D11RenderTargetView* rtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
     ID3D11DepthStencilView* dsv = nullptr;
-    ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv);
+    ID3D11UnorderedAccessView* uavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
+    ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, &dsv, 0,
+                                                   D3D11_PS_CS_UAV_REGISTER_COUNT, uavs);
     D3D11_VIEWPORT vps[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE] = {};
     UINT nv = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
     ctx->RSGetViewports(&nv, vps);
@@ -500,11 +579,19 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ID3D11GeometryShader* gs0 = nullptr;
     ID3D11HullShader* hs0 = nullptr;
     ID3D11DomainShader* ds0 = nullptr;
-    ctx->VSGetShader(&vs0, nullptr, nullptr);
-    ctx->PSGetShader(&ps0, nullptr, nullptr);
-    ctx->GSGetShader(&gs0, nullptr, nullptr);
-    ctx->HSGetShader(&hs0, nullptr, nullptr);
-    ctx->DSGetShader(&ds0, nullptr, nullptr);
+    // Dynamic linkage (class instances) is part of the shader state; restoring
+    // with a count of 0 would silently break the game's shader pipeline.
+    ID3D11ClassInstance* vsI[256] = {};
+    ID3D11ClassInstance* psI[256] = {};
+    ID3D11ClassInstance* gsI[256] = {};
+    ID3D11ClassInstance* hsI[256] = {};
+    ID3D11ClassInstance* dsI[256] = {};
+    UINT vsN = 256, psN = 256, gsN = 256, hsN = 256, dsN = 256;
+    ctx->VSGetShader(&vs0, vsI, &vsN);
+    ctx->PSGetShader(&ps0, psI, &psN);
+    ctx->GSGetShader(&gs0, gsI, &gsN);
+    ctx->HSGetShader(&hs0, hsI, &hsN);
+    ctx->DSGetShader(&ds0, dsI, &dsN);
     ID3D11Buffer* cb0[2] = {};
     ctx->VSGetConstantBuffers(10, 1, &cb0[0]);
     ctx->PSGetConstantBuffers(10, 1, &cb0[1]);
@@ -599,16 +686,19 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ctx->PSSetShaderResources(10, 3, nullSrvs);
 
     // --- restore state ------------------------------------------------------------
-    ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv);
+    // Restore the full RTV + UAV set together; OMSetRenderTargets alone would
+    // unbind pixel-shader UAVs the game had bound through the combined call.
+    ctx->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv, 0,
+                                                   D3D11_PS_CS_UAV_REGISTER_COUNT, uavs, nullptr);
     ctx->RSSetViewports(nv, vps);
     ctx->RSSetScissorRects(ns, scissors);
     ctx->IASetPrimitiveTopology(topo);
     ctx->IASetInputLayout(il);
-    ctx->VSSetShader(vs0, nullptr, 0);
-    ctx->PSSetShader(ps0, nullptr, 0);
-    ctx->GSSetShader(gs0, nullptr, 0);
-    ctx->HSSetShader(hs0, nullptr, 0);
-    ctx->DSSetShader(ds0, nullptr, 0);
+    ctx->VSSetShader(vs0, vsI, vsN);
+    ctx->PSSetShader(ps0, psI, psN);
+    ctx->GSSetShader(gs0, gsI, gsN);
+    ctx->HSSetShader(hs0, hsI, hsN);
+    ctx->DSSetShader(ds0, dsI, dsN);
     ctx->VSSetConstantBuffers(10, 1, &cb0[0]);
     ctx->PSSetConstantBuffers(10, 1, &cb0[1]);
     ctx->PSSetShaderResources(10, 3, srv0);
@@ -620,6 +710,18 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     for (auto* p : rtvs)
         ReleaseIf(p);
     ReleaseIf(dsv);
+    for (auto* p : uavs)
+        ReleaseIf(p);
+    for (auto* p : vsI)
+        ReleaseIf(p);
+    for (auto* p : psI)
+        ReleaseIf(p);
+    for (auto* p : gsI)
+        ReleaseIf(p);
+    for (auto* p : hsI)
+        ReleaseIf(p);
+    for (auto* p : dsI)
+        ReleaseIf(p);
     ReleaseIf(il);
     ReleaseIf(vs0);
     ReleaseIf(ps0);
@@ -643,8 +745,11 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!swapChain)
         return;
 
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive();
+    const bool wantFilter = g_settings.enabled && !filter::CompareActive() && shaders::NeedsFilter(g_settings);
     const bool wantMenu = menu::IsOpen();
+    // Throttled internally to one query every 2 s. Keep it before the bypass so
+    // the OptiScaler tab (which has no standalone menu) still gets fresh data.
+    display_info::Refresh(swapChain);
     // Turning the filter off is not a crash: clear the guard so the next launch
     // does not start disabled.
     if (!wantFilter && g_guardArmed) {
@@ -655,6 +760,8 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
     if (!wantFilter && !wantMenu)
         return;
+
+    shader_tools::Poll();
 
     ID3D11Device* dev = nullptr;
     if (FAILED(swapChain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&dev))))
@@ -677,22 +784,10 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         }
     }
 
-    // Flip-model swap chains rotate between 2-4 back buffers. GetBuffer(0) is
-    // not necessarily the buffer the application just rendered into, so ask
-    // DXGI for the current index and keep an RTV per index.
-    UINT bbIndex = 0;
-    {
-        IDXGISwapChain3* sc3 = nullptr;
-        if (SUCCEEDED(swapChain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3))) && sc3) {
-            bbIndex = sc3->GetCurrentBackBufferIndex();
-            sc3->Release();
-        }
-    }
-    if (bbIndex >= static_cast<UINT>(kMaxBuffers))
-        bbIndex = 0;
-
+    // On D3D11 (including flip-model swap chains), buffer 0 is always the
+    // current writable back buffer.
     ID3D11Texture2D* bb = nullptr;
-    HRESULT hr = swapChain->GetBuffer(bbIndex, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&bb));
+    HRESULT hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&bb));
     if (SUCCEEDED(hr) && bb) {
         D3D11_TEXTURE2D_DESC bd = {};
         bb->GetDesc(&bd);
@@ -702,25 +797,24 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             GetSystemTimePreciseAsFileTime(&ft);
             const unsigned long long now =
                 (static_cast<unsigned long long>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
-            if (bbIndex == lastBbIndex_ && now - lastPresentTime_ < 10000ULL) {
+            if (now - lastPresentTime_ < 10000ULL) {
                 bb->Release();
                 ctx->Release();
                 dev->Release();
                 return;
             }
             lastPresentTime_ = now;
-            lastBbIndex_ = bbIndex;
         }
 
-        if (bbForRtv_[bbIndex] != bb) {
-            ReleaseIf(bbRtv_[bbIndex]);
-            bbForRtv_[bbIndex] = nullptr;
-            if (SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, &bbRtv_[bbIndex])))
-                bbForRtv_[bbIndex] = bb;
+        if (bbForRtv_ != bb) {
+            ReleaseIf(bbRtv_);
+            bbForRtv_ = nullptr;
+            if (SUCCEEDED(dev->CreateRenderTargetView(bb, nullptr, &bbRtv_)))
+                bbForRtv_ = bb;
         }
 
         if (wantFilter && bd.SampleDesc.Count == 1 && EnsureStatic(dev) && EnsureTextures(dev, &bd) &&
-            bbRtv_[bbIndex]) {
+            bbRtv_) {
             if (!g_guardArmed) {
                 settings::SetInt("FilterGuard", 1);
                 g_guardArmed = true;
@@ -733,13 +827,25 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                 ctx->End(timestampStart_);
             }
             ctx->CopyResource(srcTex_, bb);
-            DrawPasses(ctx, swapChain, bbRtv_[bbIndex], bd);
+            DrawPasses(ctx, swapChain, bbRtv_, bd);
             if (timing) {
                 ctx->End(timestampEnd_);
                 ctx->End(timestampDisjoint_);
                 timestampPending_ = true;
             }
             filter::NotifyFilteredFrame();
+            if (++histCounter_ % 60 == 0 && g_settings.hdrHistogram && EnsureHistStaging(dev, bd)) {
+                ctx->CopyResource(histStaging_, bb);
+                D3D11_MAPPED_SUBRESOURCE mapped = {};
+                if (SUCCEEDED(ctx->Map(histStaging_, 0, D3D11_MAP_READ, 0, &mapped))) {
+                    const auto ff = ResolveDxgiFormatFlags(swapChain, bd.Format);
+                    luminance_readback::SubmitTexture(mapped.pData, mapped.RowPitch, bd.Width, bd.Height,
+                                                      ReadbackFormatFromDxgi(bd.Format),
+                                                      shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
+                                                      ff.isSrgbUnorm, g_settings.hdrPaperWhite);
+                    ctx->Unmap(histStaging_, 0);
+                }
+            }
             if (!g_guardStable && ++g_guardFrames >= 60) {
                 g_guardStable = true;
                 settings::SetInt("FilterGuard", 0);
@@ -757,13 +863,15 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
 
     // Menu overlay (drawn above the filtered frame, before the real Present).
-    if (wantMenu && bbRtv_[bbIndex]) {
+    if (wantMenu && bbRtv_) {
         // Bind the current back buffer explicitly so the menu renders even when
         // filters are disabled or the game unbound its RTVs before Present.
         ID3D11RenderTargetView* savedRtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
         ID3D11DepthStencilView* savedDsv = nullptr;
-        ctx->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, &savedDsv);
-        ctx->OMSetRenderTargets(1, &bbRtv_[bbIndex], nullptr);
+        ID3D11UnorderedAccessView* savedUavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
+        ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, &savedDsv,
+                                                       0, D3D11_PS_CS_UAV_REGISTER_COUNT, savedUavs);
+        ctx->OMSetRenderTargets(1, &bbRtv_, nullptr);
 
         // OptiScaler owns its own ImGui context on this thread; switch to ours
         // and restore theirs afterwards.
@@ -776,11 +884,20 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         }
         ImGui::SetCurrentContext(prevCtx);
 
-        ctx->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, savedDsv);
+        ctx->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, savedDsv, 0,
+                                                       D3D11_PS_CS_UAV_REGISTER_COUNT, savedUavs, nullptr);
         for (auto* p : savedRtvs)
             ReleaseIf(p);
         ReleaseIf(savedDsv);
+        for (auto* p : savedUavs)
+            ReleaseIf(p);
     }
+
+    // Release the back-buffer RTV after each frame so we never hold a
+    // reference to the swap chain's back buffer across frames (allows DXGI
+    // swap chain teardown and recreation without E_ACCESSDENIED).
+    ReleaseIf(bbRtv_);
+    bbForRtv_ = nullptr;
 
     ctx->Release();
     dev->Release();

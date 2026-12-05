@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(CameraFiltersOptiScaler LANGUAGES CXX)
+project(CameraFiltersOptiScaler LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -15,6 +15,11 @@ set(CFX_SOURCES
     src/lut.cpp
     src/menu.cpp
     src/opti_menu.cpp
+    src/preset_store.cpp
+    src/display_info.cpp
+    src/shader_tools.cpp
+    src/histogram.cpp
+    src/luminance_readback.cpp
     src/i18n.cpp
     src/settings.cpp
     src/logg.cpp

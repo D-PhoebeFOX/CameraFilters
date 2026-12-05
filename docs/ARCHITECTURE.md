@@ -28,12 +28,16 @@ game Present / QueuePresent
 
 | Pass | Resolution | Reads | Writes | Work |
 | --- | --- | --- | --- | --- |
-| Final / grade | full | swap chain (SRV) | `rt1` | decode PQ/sRGB/scRGB, optional deband (8 taps), LGG/Levels, color grade, tone curve, encode, optional sharpen (4 taps), optional DoF (24 taps, graded once), LUT (1 tap), vignette, grain |
+| Final / grade | full | swap chain (SRV) | `rt1` | decode PQ/sRGB/scRGB, optional deband (4 taps), LGG/Levels, color grade, highlights/shadows/midtone/hue, tone curve, encode, optional sharpen (4 taps), optional DoF (12 taps, graded once), LUT (1 or 8 taps), vignette, grain, optional debug view |
 | Brightpass | 1/2 | `rt1` | `bloom0` | decode + luma threshold + re-encode (no second grade) |
 | Blur H | 1/2 | `bloom0` | `bloom1` | 9-tap separable Gaussian |
 | Blur V | 1/2 | `bloom1` | `bloom0` | 9-tap separable Gaussian |
 | Composite | full | `rt1`, `bloom0` | back buffer | optional CAS (4 taps), clarity (4 taps), HDR local tone (4 taps), bloom (5 taps), sharpen (4 taps), grain, tone map, encode |
 
+- **Neutral bypass**: when every setting is neutral, `shaders::NeedsFilter()`
+  returns false and the renderers return before acquiring a back buffer or
+  building pipelines — **zero extra GPU passes**. `ForceFilter=1` overrides it
+  for tests/debugging.
 - **Merged path** (no bloom / AutoHDR / HDR local tone): **1 full-resolution
   pass** that also tone maps, encodes and applies the LUT, plus one full-res copy
   (`rt1` → back buffer) on D3D12/Vulkan. D3D11 writes the back buffer directly.
@@ -89,7 +93,8 @@ game Present / QueuePresent
 - **Vulkan**: 3-slot fence/UBO ring with per-slot submission state, spec-correct
   `initialLayout`, 1×1 2D dummy bloom view, swapchain-format rebuilds, cleanup on
   `Destroy`/init failure.
-- **D3D12**: ring-buffered CB (`kSlots`), runtime DEFAULT-heap 3D LUT upload via
+- **D3D12**: ring-buffered CB (`kSlots`; 336-byte struct, 512-byte aligned
+  slices), runtime DEFAULT-heap 3D LUT upload via
   staging + `CopyTextureRegion`, menu-only RTV/viewport/heap binding, `fgDedup`
   COM leak fix, `ImGui NumFramesInFlight = kSlots`, `OnPreResize` GPU wait.
 - **D3D11**: release back-buffer RTVs and `Flush()` before `ResizeBuffers`, save
@@ -109,11 +114,50 @@ game Present / QueuePresent
   time is shown in **Other**.
 - **Compare**: holding **F10** makes the renderers treat the filter as disabled,
   so the game frame passes through unchanged. The status line shows `Comparing`.
-- **Custom preset**: the 10 color/sharpen/vignette/grain values are stored as
-  `Custom*` keys; the **Custom** combo entry loads them.
-- **HUD mask debug**: `FLAG_HUD_DEBUG` outputs red = text/icon mask, green =
-  spatial mask, blue = edge band. `FLAG_HUD_HALF` samples the same 13-tap pattern
-  on a 2x texel grid.
+- **Custom preset**: the 14 color/sharpen/vignette/grain/highlight/shadow/
+  midtone/hue values are stored as `Custom*` keys; the **Custom** combo entry
+  loads them.
+- **Debug views**: `FLAG_HUD_DEBUG` + `debugView` select the HUD mask (red =
+  text/icon, green = spatial, blue = edge), false-colour log luminance, or a
+  container-encoded banding ramp. `FLAG_HUD_HALF` samples the same mask on a
+  2x texel grid.
+- **RenoDX-inspired extras**: `ToneCurve` indexes 4–7 are RenoDRT / DICE /
+  Frostbite / Neutral and 8 is RenoDRT Full (luminance highlights/shadows/
+  contrast/flare + Hermite peak rolloff + OkLab dechroma/saturation/hue
+  correction). `FLAG_GRADE_EXT` gates highlights/shadows/midtone contrast/hue;
+  `FLAG_LUT_TETRA` uses 8-corner tetrahedral interpolation; `FLAG_GRAIN_FILM`
+  uses density-weighted coloured grain; `FLAG_RENODRT` skips the second display
+  tone map because RenoDRT already produced display-relative output. Neutral
+  values leave the previous pixel path unchanged.
+- **FP16 intermediates**: `InternalFp16=1` creates the graded/bloom targets as
+  R16G16B16A16_FLOAT (D3D11 typeless resource + typed FLOAT views). D3D12 uses
+  the composite pass as a format-converting blit in merged mode; Vulkan uses a
+  separate offscreen render pass format. `InternalFp16=0` restores the old
+  swap-chain-format targets.
+- **Global presets**: `src/preset_store.cpp` stores named user presets in
+  `%LOCALAPPDATA%\CameraFilters\presets.ini`; `[Games] <exe>.Preset` selects one
+  per game. Built-in presets stay in `presets.h`.
+- **Display management**: `src/display_info.cpp` reads IDXGIOutput6
+  (`MaxLuminance`, `MaxFullFrameLuminance`, colour space) and DisplayConfig
+  (advanced colour / HDR state, SDR white level). The UI can toggle Windows HDR
+  and copy the SDR white into the paper-white slider.
+- **Shader tools**: `src/shader_tools.cpp` dumps the embedded HLSL and watches
+  `CameraFilters_shaders/hlsl`; D3D11/D3D12 rebuild their pipelines when the
+  generation counter changes. Vulkan keeps precompiled SPIR-V.
+- **Upscaler status**: module probes for DLSS / Streamline / FSR / XeSS and the
+  secondary-FG-swap-chain state are exposed in the Other section.
+- **Tone-curve preview**: `src/curve_preview.h` mirrors the creative curve modes
+  on the CPU; the standalone menu uses ImGui `PlotLines` and the OptiScaler tab
+  uses a compact ASCII sparkline. No shader pass or readback is needed.
+- **HDR histogram**: `src/histogram.cpp` + `src/luminance_readback.cpp`. The
+  renderers copy the final frame to a staging/readback resource about once per
+  second, sample a 64x64 grid, convert PQ/scRGB/sRGB to paper-white-relative
+  luminance and submit 64 log2 bins. D3D11 maps a STAGING texture; D3D12 uses a
+  READBACK buffer after the slot fence; Vulkan copies the swapchain image to a
+  host-visible buffer and waits on the slot fence. `HdrHistogram=0` disables it.
+- **RenoDRT branches**: `renoDrtToneMap` selects Hermite / Daniele / Neutwo;
+  `renoDrtHueMethod` selects OkLab / ICtCp. The ICtCp path uses Dolby BT.709 ->
+  LMS matrices, PQ-encoded LMS and the standard IPT matrix.
 
 ## Safety
 

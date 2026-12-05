@@ -14,6 +14,40 @@ It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
 to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
+## New in 3.0
+
+- **Full review hardening**: all findings from the independent v2.2.1 review in
+  [issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1) are fixed.
+  Thank you, **Matheus Ferreira de Souza ([@MatheusFerreiraS](https://github.com/MatheusFerreiraS))**!
+  Thanks also to **TheAutomatic** for the upstream fix commit
+  [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+  (PR #2), merged under the MIT license.
+- **Global user presets**: named looks in `%LOCALAPPDATA%\CameraFilters`, with
+  per-game auto-apply.
+- **RenoDRT full**: highlights/shadows/contrast/flare, Hermite rolloff, OkLab
+  dechroma/saturation/hue correction.
+- **HDR display management**: peak, SDR white, Windows HDR state and a toggle.
+- **HDR container override** (`HdrContainer`): force HDR10 PQ / SDR when a game
+  never calls `SetColorSpace1`.
+- **FP16 intermediate targets** for the graded/bloom passes.
+- **Shader dump / hot reload** (D3D11/D3D12), a CPU tone-curve preview and a
+  real three-backend HDR luminance histogram.
+- **RenoDRT branches**: Daniele / Neutwo tone maps and ICtCp hue correction.
+- **DLSS / Streamline / FG status** in the Other section.
+- **Zero-cost passthrough** when every effect is neutral; the HDR histogram is
+  opt-in so it does not add a periodic readback by default.
+
+## New in 2.3
+
+- **RenoDX-inspired tone curves**: RenoDRT (Hermite rolloff), DICE, Frostbite
+  and Neutral, next to the original ACES / Reinhard / Filmic options.
+- **RenoDX-style grading**: highlights, shadows, 18%-grey midtone contrast and
+  hue rotation. Neutral defaults keep the old look.
+- **LUT upgrade**: tetrahedral interpolation, strength and a container / sRGB /
+  display-linear colour-space bridge.
+- **Debug views**: HUD mask, false-colour exposure and a banding ramp.
+- **Film grain model**: density-weighted coloured grain with highlight falloff.
+
 ## New in 2.2
 
 - **GPU timing** (D3D11/D3D12): last total filter time in milliseconds.
@@ -57,12 +91,12 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Controls | **50+** sliders / checkboxes / color pickers |
 | Presets | **7** (Default, Warm, Cool, Vivid, Vintage, Black & White, Custom) |
 | UI languages | **3** (English, 简体中文, 日本語) |
-| Shader passes | **2 full-res** + **3 half-res** (bloom only) |
+| Shader passes | **0** when neutral; **1** merged, **2** two-pass, + **3 half-res** (bloom only) |
 | Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
-| Shader taps | ~56 worst case; only enabled effects run |
-| Distribution | **one ASI, ~2.1 MB, no extra DLLs** |
+| Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
+| Distribution | **one ASI, ~2.6 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **20/20 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **40/40 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
@@ -70,22 +104,29 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Group | What you get |
 | --- | --- |
 | Color | Exposure, temperature, tint, brightness, contrast, saturation/vibrance, gamma |
-| Advanced color | Lift / Gamma / Gain, Levels, ACES / Reinhard / Filmic tone curve |
+| Advanced color | Lift / Gamma / Gain, Levels, ACES / Reinhard / Filmic / RenoDRT / DICE / Frostbite / Neutral, highlights, shadows, midtone contrast, hue shift |
 | Sharpen | Unsharp mask or CAS (contrast-adaptive sharpening) |
 | Deband | Edge-preserving 3×3 average for gradient banding |
 | Clarity | Local contrast |
 | Bloom | Threshold / intensity / radius + multi-scale (5-tap) glow |
 | Depth of field | Screen-space approximation (focus X/Y/radius, strength, blur scale) |
-| Vignette / grain | Strength, radius, color / animated noise |
-| LUT | 3D `.cube` files (ReShade-compatible) |
+| Vignette / grain | Strength, radius, color / animated noise or RenoDX-style film grain |
+| LUT | 3D `.cube` files (ReShade-compatible), trilinear or tetrahedral, strength, container / sRGB / linear |
 | HDR | HDR mode Auto / HDR10 PQ / AutoHDR / SDR; PQ decode → linear grade → soft-shoulder tone map → encode; scRGB; optional sRGB input |
 | Gamut | Hue/luma-preserving out-of-gamut compression; SDR-in-HDR BT.709 → BT.2020 |
 | UI / HUD | Screen-space, feathered, temporal-free mask keeps text, icons and the edge HUD out of the grade and spatial effects |
-| Presets | Default, Warm, Cool, Vivid, Vintage, Black & White, Custom |
+| Presets | Default, Warm, Cool, Vivid, Vintage, Black & White, Custom + global named user presets |
 | UI language | English / 简体中文 / 日本語 (Auto follows Windows; CJK needs a font in `OptiScaler.ini`) |
+| Tools | FP16 targets, shader dump / hot reload (D3D11/D3D12), HDR display readout, DLSS/Streamline/FG status |
 | Safety | Short bounded install wait, duplicate-copy detection, crash guard, FG dedup |
 
 All effect groups are toggles or zero-default sliders: disabled groups cost nothing.
+
+**Global user presets** live in `%LOCALAPPDATA%\CameraFilters\presets.ini` and are
+shared by every game; enable **Auto-apply for this game** to remember one per
+game. **Shader dump / hot reload** writes to `CameraFilters_shaders\hlsl` next to
+the game; D3D11/D3D12 recompile edited passes, Vulkan stays on precompiled
+SPIR-V.
 
 ## Requirements
 
@@ -190,7 +231,7 @@ per-effect render target and no per-frame pipeline creation. See
 | Half-resolution passes | 3 (bright + blurH + blurV), bloom only |
 | Worst-case texture taps | ~55 per pixel, only for enabled effects |
 | VRAM at 1440p, 8-byte HDR format | ~44 MB (D3D12/Vulkan), ~74 MB (D3D11 copy) |
-| Vulkan SPIR-V total | 73,004 bytes |
+| Vulkan SPIR-V total | 160,396 bytes |
 | Shader compile | ~0.4–0.5 s once at pipeline creation, never per frame |
 
 Reference cost on an RX 9070-class GPU (estimates; measure on your system):

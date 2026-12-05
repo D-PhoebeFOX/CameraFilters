@@ -9,6 +9,32 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
+## 3.0 新增
+
+- **完整审查修复**：已修复独立 v2.2.1 代码审查
+  [issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1) 的全部问题。
+  感谢 **Matheus Ferreira de Souza（[@MatheusFerreiraS](https://github.com/MatheusFerreiraS)）**！
+  同时感谢 **TheAutomatic** 的上游修复 commit
+  [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+  （PR #2），已按 MIT 许可证合并。
+- **全局用户预设**：命名预设保存在 `%LOCALAPPDATA%\CameraFilters`，可按游戏自动应用。
+- **RenoDRT 完整**：高光/阴影/对比/光晕、Hermite 峰值 rolloff、OkLab 去色/饱和度/色相修正。
+- **HDR 显示管理**：峰值、SDR 白、Windows HDR 状态与一键开关。
+- **HDR 容器覆盖**（`HdrContainer`）：游戏不调用 `SetColorSpace1` 时可强制 HDR10 PQ / SDR。
+- **FP16 中间目标**：调色/泛光 pass 使用 FP16（D3D11 typeless / D3D12 / Vulkan）。
+- **着色器导出 / 热重载**（D3D11/D3D12）、CPU 色调曲线预览，以及真正的三后端 HDR 亮度直方图。
+- **RenoDRT 分支**：Daniele / Neutwo 色调映射与 ICtCp 色相修正。
+- **DLSS / Streamline / FG 状态**显示。
+- **全中性零开销直通**：所有效果默认中性时不执行任何滤镜 pass；HDR 直方图默认关闭，需要时再开。
+
+## 2.3 新增
+
+- **RenoDX 风格色调曲线**：RenoDRT（Hermite 肩部）、DICE、Frostbite、Neutral，保留原 ACES / Reinhard / Filmic。
+- **RenoDX 风格调色**：高光、阴影、18% 灰中间调对比、灰轴色相旋转；中性默认值完全保留原画面。
+- **LUT 升级**：四面体插值、强度混合、容器 / sRGB / 显示线性色彩空间。
+- **调试视图**：HUD 遮罩、伪色曝光、色带渐变。
+- **胶片颗粒模型**：按密度加权、带颜色、高光减弱。
+
 ## 一眼数据
 
 | 指标 | 数值 |
@@ -17,12 +43,12 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 可调项 | **50+** 个滑块 / 开关 / 取色器 |
 | 预设 | **7** 个（默认、暖阳、冷调、鲜艳、复古、黑白、自定义） |
 | 界面语言 | **3** 种（English、简体中文、日本語） |
-| 着色器 pass | **2 个全分辨率** + **3 个半分辨率**（仅泛光） |
+| 着色器 pass | 全中性时 **0**；合并路径 **1**，两遍路径 **2**，泛光另加 **3 个半分辨率** |
 | 泛光 | 半分辨率 brightpass + 9-tap 可分离高斯 + 5-tap 合成 |
-| 最坏纹理采样 | 约 56 次/像素，只计算已启用的效果 |
-| 分发 | **单个 ASI，约 2.1 MB，无额外 DLL** |
+| 最坏纹理采样 | 约 63 次/像素（四面体 LUT），只计算已启用的效果 |
+| 分发 | **单个 ASI，约 2.6 MB，无额外 DLL** |
 | 每帧分配 | **0** —— 管线、堆、纹理只在初始化和改分辨率时创建 |
-| 离线测试 | **10/10 PASS**（`tools\run_tests.bat`） |
+| 离线测试 | **40/40 PASS**（`tools\run_tests.bat`） |
 | 宿主集成 | OptiScaler **Plugin API v3** + 经典 ASI 回退 |
 
 > **界面语言：英文 / 简体中文 / 日本語。** 标签页默认跟随 Windows 显示语言，
@@ -37,20 +63,26 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 分类 | 内容 |
 | --- | --- |
 | 颜色 | 曝光、色温、色调、亮度、对比度、饱和度/鲜艳度、伽马 |
-| 高级调色 | Lift / Gamma / Gain、Levels、ACES / Reinhard / Filmic |
+| 高级调色 | Lift / Gamma / Gain、Levels、ACES / Reinhard / Filmic / RenoDRT / DICE / Frostbite / Neutral、高光、阴影、中间调对比、色相偏移 |
 | 锐化 | 非锐化掩膜 或 CAS |
 | 去色带 | Deband（边缘保护 3×3） |
 | 局部对比度 | Clarity |
 | 泛光 | 阈值/强度/半径 + 多尺度（5-tap） |
 | 景深 | 屏幕空间近似 |
-| 暗角 / 颗粒 | 强度、半径、颜色 / 动态噪点 |
-| LUT | 3D `.cube` |
+| 暗角 / 颗粒 | 强度、半径、颜色 / 动态噪点或 RenoDX 风格胶片颗粒 |
+| LUT | 3D `.cube`，三线性或四面体、强度、容器 / sRGB / 线性色彩空间 |
 | HDR | HDR 模式 Auto / HDR10 PQ / AutoHDR / SDR；PQ 解码→线性调色→软肩 tone map→编码；scRGB；可选 sRGB 输入 |
 | 色域 | 保色相/保亮度的超色域压缩；SDR-in-HDR 做 BT.709 → BT.2020 |
 | UI / HUD | 纯屏幕空间、柔和过渡、无时域的遮罩，让文字、图标和边缘 HUD 不参与调色与空间效果 |
-| 预设 | 默认 / 暖阳 / 冷调 / 鲜艳 / 复古 / 黑白 / 自定义 |
+| 预设 | 默认 / 暖阳 / 冷调 / 鲜艳 / 复古 / 黑白 / 自定义 + 全局命名用户预设 |
 | 界面语言 | 英文 / 简体中文 / 日本語（自动跟随 Windows；CJK 需要 `OptiScaler.ini` 字体） |
+| 工具 | FP16 中间目标、着色器导出/热重载（D3D11/D3D12）、HDR 显示信息、DLSS/Streamline/FG 状态 |
 | 安全 | 有界安装等待、重复副本检测、崩溃保护、FG 去重 |
+
+**全局用户预设**保存在 `%LOCALAPPDATA%\CameraFilters\presets.ini`，所有游戏共用；
+勾选 **本游戏自动应用** 可按游戏记住一个预设。**着色器导出 / 热重载**会写到游戏
+目录下的 `CameraFilters_shaders\hlsl`；D3D11/D3D12 会重编译编辑过的 pass，
+Vulkan 继续使用预编译 SPIR-V。
 
 ## 要求
 
@@ -120,7 +152,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 半分辨率 pass | 3（bright + blurH + blurV，仅泛光） |
 | 最坏纹理采样 | 约 56 次/像素（只计算启用项） |
 | 1440p、8 字节 HDR 格式显存 | 约 44 MB（D3D12/Vulkan），约 74 MB（D3D11 含源拷贝） |
-| Vulkan SPIR-V 总计 | 73,004 字节 |
+| Vulkan SPIR-V 总计 | 160,396 字节 |
 | 着色器编译 | 管线创建时约 0.4–0.5 秒，仅一次，不逐帧 |
 
 RX 9070 级参考开销（估算，实际以你的显卡为准）：

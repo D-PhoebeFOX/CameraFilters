@@ -16,9 +16,11 @@ vec3 GradeWork(vec3 rawCol, float hud)
     bool linearSpace = pq || srgb || scrgb;
 
     vec3 c = rawCol;
-    if (sdrInHdr)
-        c = BT709ToBT2020(SRGBToLinear(rawCol)); // BT.709 -> BT.2020 primaries
-    else if (pq)
+    if (sdrInHdr) {
+        c = SRGBToLinear(rawCol);
+        if (pq)
+            c = BT709ToBT2020(c); // BT.709 -> BT.2020 primaries
+    } else if (pq)
         c = ToDisplayLinear(rawCol);
     else if (srgb)
         c = SRGBToLinear(rawCol);
@@ -34,9 +36,38 @@ vec3 GradeWork(vec3 rawCol, float hud)
         c = ApplyLevels(c);
 
     c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
+    if ((ubo.flags & FLAG_GRADE_EXT) != 0)
+    {
+        if (linearSpace)
+            c = ApplyMidtoneContrast(c, ubo.midtoneContrast);
+        else if (abs(ubo.midtoneContrast - 1.0) > 1e-3)
+            c = pow(max(c, vec3(0.0)), vec3(ubo.midtoneContrast));
+        if (ubo.toneCurve < 7.5)
+            c = ApplyHighlightShadow(c, ubo.highlights, ubo.shadows);
+        c = ApplyHueShift(c, ubo.hueShift);
+    }
+    if (ubo.toneCurve > 7.5) {
+        float peakRel = ((ubo.flags & FLAG_HDR) != 0)
+                            ? max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0)
+                            : 2.0;
+        if (!linearSpace)
+            c = SRGBToLinear(c);
+        bool bt2020 = (ubo.flags & FLAG_PQ) != 0;
+        if (bt2020)
+            c = BT2020ToBT709(c);
+        c = RenoDrtFull(c, peakRel, ubo.renoDrtMidGray, 1.0,
+                        1.0 + ubo.highlights, 1.0 + ubo.shadows, 1.0, 1.0,
+                        ubo.renoDrtDechroma, ubo.renoDrtFlare, ubo.renoDrtHueCorrection,
+                        ubo.renoDrtScaling, ubo.renoDrtWhiteClip, ubo.renoDrtToneMap,
+                        ubo.renoDrtHueMethod);
+        if (bt2020)
+            c = BT709ToBT2020(c);
+        if (!linearSpace)
+            c = LinearToSRGB(max(c, vec3(0.0)));
+    }
     if (linearSpace)
         c = GamutMapLinear(c, ubo.gamutMap);
-    if (ubo.toneCurve > 0.5)
+    if (ubo.toneCurve > 0.5 && ubo.toneCurve < 7.5)
         c = ApplyToneCurve(c);
 
     // Keep HUD/UI out of the grade (and out of the gamut compression).
@@ -96,9 +127,29 @@ void main()
     float hudSpatial = HudSpatialLevel(thin, vUv);
     float hudGrade = ((ubo.flags & FLAG_HUD_GRADE_EDGES) != 0) ? hudSpatial : HudGradeLevel(thin);
 
-    // Debug view: red = text/icon mask, green = spatial mask, blue = edge band.
+    // Debug views. HUD mask: red = text/icon, green = spatial, blue = edge.
     if ((ubo.flags & FLAG_HUD_DEBUG) != 0)
     {
+        if (ubo.debugView > 2.5)
+        {
+            float g = vUv.x;
+            outColor = vec4(FinishOutput(EncodeWork(vec3(g))), 1.0);
+            return;
+        }
+        if (ubo.debugView > 1.5)
+        {
+            vec3 lin = raw;
+            if ((ubo.flags & FLAG_PQ) != 0)
+                lin = ToDisplayLinear(raw);
+            else if ((ubo.flags & FLAG_SCRGB) != 0)
+                lin = ToDisplayLinearSCRGB(raw);
+            else if ((ubo.flags & FLAG_SRGB) != 0)
+                lin = SRGBToLinear(raw);
+            float l = max(dot(lin, vec3(0.2126, 0.7152, 0.0722)), 0.0);
+            float t = clamp((log2(l + 1e-5) + 8.0) / 12.0, 0.0, 1.0);
+            outColor = vec4(FinishOutput(EncodeWork(FalseColor(t))), 1.0);
+            return;
+        }
         float edge = HudEdgeBand(vUv);
         float spatial = clamp(max(thin, edge), 0.0, 1.0);
         outColor = vec4(FinishOutput(EncodeWork(vec3(thin, spatial, edge))), 1.0);
@@ -134,11 +185,14 @@ void main()
             float peakRel = max(ubo.hdrPeakNits, ubo.hdrPaperWhite) / max(ubo.hdrPaperWhite, 1.0);
             peakRel = max(peakRel, 1.0);
             float knee = peakRel * 0.85;
-            // Native HDR: higher paper white = brighter. SDR-in-HDR already maps
-            // SDR white to paper white in FromDisplayLinear.
-            if ((ubo.flags & FLAG_SDR_IN_HDR) == 0)
-                c *= pow(max(ubo.hdrPaperWhite, 1.0) / 203.0, 0.5);
-            c = ToneMapDisplayLinear(c, knee);
+            if ((ubo.flags & FLAG_RENODRT) == 0)
+            {
+                // Native HDR: higher paper white = brighter. SDR-in-HDR already maps
+                // SDR white to paper white in FromDisplayLinear.
+                if ((ubo.flags & FLAG_SDR_IN_HDR) == 0)
+                    c *= pow(max(ubo.hdrPaperWhite, 1.0) / 203.0, 0.5);
+                c = ToneMapDisplayLinear(c, knee);
+            }
             c = ((ubo.flags & FLAG_PQ) != 0) ? FromDisplayLinear(c) : FromDisplayLinearSCRGB(c);
         }
         else if ((ubo.flags & FLAG_SRGB) != 0)
@@ -152,13 +206,7 @@ void main()
     }
 
     if ((ubo.flags & FLAG_LUT) != 0)
-    {
-        vec3 beforeLut = c;
-        vec3 lc = clamp(c, 0.0, 1.0);
-        vec3 uvw = lc * ((ubo.lutSize - 1.0) / ubo.lutSize) + (0.5 / ubo.lutSize);
-        c = texture(tLut, uvw).rgb;
-        c = mix(c, beforeLut, hudGrade);
-    }
+        c = ApplyLut(c, hudGrade);
 
     if ((ubo.flags & FLAG_VIGNETTE) != 0)
     {
@@ -173,8 +221,13 @@ void main()
     if ((ubo.flags & FLAG_GRAIN) != 0)
     {
         vec2 p = gl_FragCoord.xy + vec2(5.588238) * mod(ubo.frame, 64.0);
-        float n = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
-        c += (n - 0.5) * ubo.grainAmount * (1.0 - hudSpatial);
+        if ((ubo.flags & FLAG_GRAIN_FILM) != 0)
+            c = ApplyFilmGrain(c, p, ubo.frame, ubo.grainAmount * (1.0 - hudSpatial));
+        else
+        {
+            float n = fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715))));
+            c += (n - 0.5) * ubo.grainAmount * (1.0 - hudSpatial);
+        }
     }
 
     outColor = vec4(FinishOutput(c), 1.0);

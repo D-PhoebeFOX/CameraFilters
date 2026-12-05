@@ -29,6 +29,13 @@ long HookedSwapChainCount();
 // output cannot be queried (flip-model/hidden windows). Used as the HDR tone
 // mapping target when the user leaves "Peak nits" on Auto.
 float QueryDisplayPeakNits(IDXGISwapChain* swapChain);
+// Swap chain currently being filtered (FG output when active, otherwise the
+// primary game swap chain). May be null on Vulkan or before the first present.
+IDXGISwapChain* ActiveSwapChain();
+// Detected upscalers / frame-generation modules (DLSS, Streamline, FSR, XeSS).
+const char* UpscalerStatus();
+// True while a secondary (frame-generation) output swap chain owns the filter.
+bool FrameGenerationActive();
 
 // Invalidates the cached display peak luminance (called on resize / display change).
 void InvalidateDisplayPeakNits();
@@ -74,6 +81,9 @@ struct VulkanCapture {
     VkExtent2D swapchainExtent = {};
 };
 const VulkanCapture* Vulkan();
+
+// Returns true if the queue family of `queue` was recorded from vkGetDeviceQueue(2).
+bool QueryVulkanQueueFamily(VkQueue queue, uint32_t* outFamily);
 
 } // namespace hooks
 } // namespace cfx

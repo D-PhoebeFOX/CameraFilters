@@ -1,0 +1,175 @@
+// D3D11 pixel readback test.
+//
+// The D3D12 test covers the shared shader source, but D3D11 has its own
+// constant-buffer size and copy path. This host creates a flip-model D3D11
+// swap chain, clears it to saturated orange, lets CameraFilters run, and checks
+// that Saturation=0 produced a grey back buffer.
+#include <windows.h>
+
+#include <d3d11.h>
+#include <dxgi1_2.h>
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+
+const UINT kW = 64;
+const UINT kH = 64;
+
+LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
+{
+    return DefWindowProcW(hwnd, msg, wp, lp);
+}
+
+HWND CreateHiddenWindow()
+{
+    WNDCLASSEXW wc = {};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = &WndProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"CameraFiltersD3D11PixelTest";
+    RegisterClassExW(&wc);
+    return CreateWindowExW(0, wc.lpszClassName, L"CameraFilters D3D11 pixel test", WS_OVERLAPPEDWINDOW, 0, 0, kW,
+                           kH, nullptr, nullptr, wc.hInstance, nullptr);
+}
+
+void WriteTestIni()
+{
+    FILE* f = nullptr;
+    if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
+        return;
+    fprintf(f,
+            "[CameraFilters]\n"
+            "Enable=1\n"
+            "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+            "Contrast=1\nSaturation=0\nGamma=1\n"
+            "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+            "BloomEnable=0\nDofEnable=0\n"
+            "HdrHistogram=1\nLutPath=\n");
+    fclose(f);
+}
+
+} // namespace
+
+int main(int argc, char** argv)
+{
+    const bool histogram = argc > 1 && strcmp(argv[1], "histogram") == 0;
+    WriteTestIni();
+
+    HMODULE module = LoadLibraryW(L"CameraFilters.asi");
+    std::printf("LoadLibraryW -> %p\n", module);
+    if (!module)
+        return 1;
+    auto initialize = reinterpret_cast<void (*)()>(GetProcAddress(module, "InitializeASI"));
+    if (initialize)
+        initialize();
+
+    HWND hwnd = CreateHiddenWindow();
+    if (!hwnd)
+        return 2;
+
+    DXGI_SWAP_CHAIN_DESC sd = {};
+    sd.BufferCount = 2;
+    sd.BufferDesc.Width = kW;
+    sd.BufferDesc.Height = kH;
+    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+    sd.OutputWindow = hwnd;
+    sd.SampleDesc.Count = 1;
+    sd.Windowed = TRUE;
+    sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+
+    ID3D11Device* device = nullptr;
+    ID3D11DeviceContext* context = nullptr;
+    IDXGISwapChain* swapChain = nullptr;
+    D3D_FEATURE_LEVEL featureLevel = D3D_FEATURE_LEVEL_11_0;
+    HRESULT hr = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
+                                               D3D11_SDK_VERSION, &sd, &swapChain, &device, &featureLevel, &context);
+    std::printf("D3D11CreateDeviceAndSwapChain -> hr=0x%08X\n", static_cast<unsigned>(hr));
+    if (FAILED(hr))
+        return 3;
+
+    ID3D11Texture2D* backbuffer = nullptr;
+    hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backbuffer));
+    if (FAILED(hr) || !backbuffer)
+        return 4;
+
+    ID3D11RenderTargetView* rtv = nullptr;
+    hr = device->CreateRenderTargetView(backbuffer, nullptr, &rtv);
+    if (FAILED(hr) || !rtv)
+        return 5;
+
+    const float orange[4] = { 0.8f, 0.2f, 0.1f, 1.0f };
+    context->ClearRenderTargetView(rtv, orange);
+    context->OMSetRenderTargets(0, nullptr, nullptr);
+    rtv->Release();
+
+    // The Present hook applies the filter, then calls the original Present.
+    const int frames = histogram ? 66 : 4;
+    for (int i = 0; i < frames; ++i) {
+        swapChain->Present(1, 0);
+        Sleep(16);
+    }
+
+    if (histogram) {
+        auto getHistogram = reinterpret_cast<int (*)(float*, int)>(
+            GetProcAddress(module, "CameraFilters_GetHistogram"));
+        float bins[64] = {};
+        const int ready = getHistogram ? getHistogram(bins, 64) : 0;
+        float sum = 0.0f;
+        for (float v : bins)
+            sum += v;
+        std::printf("histogram ready=%d sum=%.0f\n", ready, sum);
+        const bool ok = ready == 1 && sum > 0.0f;
+        backbuffer->Release();
+        swapChain->Release();
+        context->Release();
+        device->Release();
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 10;
+    }
+
+    backbuffer->Release();
+    hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&backbuffer));
+    if (FAILED(hr) || !backbuffer)
+        return 6;
+
+    D3D11_TEXTURE2D_DESC desc = {};
+    backbuffer->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+    ID3D11Texture2D* staging = nullptr;
+    hr = device->CreateTexture2D(&desc, nullptr, &staging);
+    if (FAILED(hr) || !staging)
+        return 7;
+
+    context->CopyResource(staging, backbuffer);
+    D3D11_MAPPED_SUBRESOURCE mapped = {};
+    hr = context->Map(staging, 0, D3D11_MAP_READ, 0, &mapped);
+    if (FAILED(hr))
+        return 8;
+
+    const BYTE* row = static_cast<const BYTE*>(mapped.pData) + (kH / 2) * mapped.RowPitch;
+    const BYTE* px = row + (kW / 2) * 4;
+    const int r = px[0], g = px[1], b = px[2];
+    context->Unmap(staging, 0);
+    staging->Release();
+    backbuffer->Release();
+    swapChain->Release();
+    context->Release();
+    device->Release();
+
+    std::printf("D3D11 centre pixel = (%d,%d,%d), expected ~82 grey\n", r, g, b);
+    const int maxc = r > g ? (r > b ? r : b) : (g > b ? g : b);
+    const int minc = r < g ? (r < b ? r : b) : (g < b ? g : b);
+    const bool grey = (maxc - minc) <= 4;
+    const bool changed = std::abs(r - 204) > 10 || std::abs(g - 51) > 10 || std::abs(b - 26) > 10;
+    const bool ok = grey && changed && r > 60 && r < 105;
+    std::printf("grey=%d changed=%d\n", grey ? 1 : 0, changed ? 1 : 0);
+    std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 9;
+}
