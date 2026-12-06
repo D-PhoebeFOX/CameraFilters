@@ -75,7 +75,7 @@ buffer or temporal accumulation is allocated.
 
 The published v3.0.2 `CameraFilters.asi` is **3,125,760 bytes** (~2.98 MiB).
 The current local review build with the early-injection, HDR and AutoHDR
-single-pass fixes is **3,196,928 bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
+single-pass fixes is **3,198,976 bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
 precompiled SPIR-V, so there are no extra DLLs beyond the system libraries.
 The review build additionally has no load-time d3d12/dxgi/d3dcompiler imports:
 `src/dynimports.cpp` resolves them on first use.
@@ -153,7 +153,7 @@ the FG queue is never used for the game swap chain. This eliminates the
 
 ## Test matrix (local, 2026-12-06)
 
-`tools\run_tests.bat` builds the hosts and runs all sixty checks:
+`tools\run_tests.bat` builds the hosts and runs all sixty-one checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |

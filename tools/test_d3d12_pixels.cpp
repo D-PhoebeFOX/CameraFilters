@@ -79,7 +79,7 @@ void WriteTestIni(const char* mode)
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "autohdr-radius") == 0 || strcmp(mode, "autohdr-strong") == 0 ||
-               strcmp(mode, "autohdr-fused") == 0 ||
+               strcmp(mode, "autohdr-fused") == 0 || strcmp(mode, "autohdr-fused-boost") == 0 ||
                strcmp(mode, "hdr-boost") == 0 || strcmp(mode, "hdr-peak") == 0 ||
                strcmp(mode, "hdr-mode1") == 0 || strcmp(mode, "hdr-mode1-neutral") == 0 ||
                strcmp(mode, "hdr-sdr") == 0 ||
@@ -110,12 +110,14 @@ void WriteTestIni(const char* mode)
         const int hdrMode = (strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                              strcmp(mode, "autohdr-radius") == 0 || strcmp(mode, "autohdr-strong") == 0 ||
                              strcmp(mode, "autohdr-fused") == 0 ||
+                             strcmp(mode, "autohdr-fused-boost") == 0 ||
                              strcmp(mode, "autohdr-reno") == 0 || strcmp(mode, "hdr-unknown-autohdr") == 0)
                                 ? 2
                                 : (strcmp(mode, "hdr-sdr") == 0 || strcmp(mode, "hdr-sdr-reno") == 0
                                        ? 3
                                        : (strcmp(mode, "hdr-unknown-auto") == 0 ? 0 : 1));
         const int hdrContainer = (strcmp(mode, "hdr-known-sdr") == 0 || strcmp(mode, "hdr-boost") == 0 ||
+                                  strcmp(mode, "autohdr-fused-boost") == 0 ||
                                   strcmp(mode, "hdr-mode1-neutral") == 0 ||
                                   strcmp(mode, "hdr-unknown-auto") == 0 ||
                                   strcmp(mode, "hdr-unknown-mode1") == 0 ||
@@ -139,7 +141,10 @@ void WriteTestIni(const char* mode)
         const float hdrBoost = strcmp(mode, "hdr-boost") == 0 ? 2.5f
                                : strcmp(mode, "autohdr-fused") == 0 ? 1.0f
                                                                     : 1.5f;
-        const char* hdrExtra = strcmp(mode, "autohdr-fused") == 0 ? "HudProtectEnable=0\n" : "";
+        const char* hdrExtra = (strcmp(mode, "autohdr-fused") == 0 ||
+                                strcmp(mode, "autohdr-fused-boost") == 0)
+                                   ? "HudProtectEnable=0\n"
+                                   : "";
         char renoIni[256] = {};
         if (renoMode) {
             snprintf(renoIni, sizeof(renoIni),
@@ -391,6 +396,7 @@ int main(int argc, char** argv)
     const bool autoHdrRadius = strcmp(mode, "autohdr-radius") == 0;
     const bool autoHdrStrong = strcmp(mode, "autohdr-strong") == 0;
     const bool autoHdrFused = strcmp(mode, "autohdr-fused") == 0;
+    const bool autoHdrFusedBoost = strcmp(mode, "autohdr-fused-boost") == 0;
     const bool hdrBoostTest = strcmp(mode, "hdr-boost") == 0;
     const bool hdrPeakTest = strcmp(mode, "hdr-peak") == 0;
     const bool hdrMode1Neutral = strcmp(mode, "hdr-mode1-neutral") == 0;
@@ -429,7 +435,7 @@ int main(int argc, char** argv)
     const bool renoIctcp = strcmp(mode, "reno-ictcp") == 0;
     const bool fp16Off = strcmp(mode, "fp16-off") == 0;
     const bool hdr = strcmp(mode, "hdr") == 0 || hdrExp || autoHdr || autoHdrDark || autoHdrRadius ||
-                     autoHdrStrong || autoHdrFused || hdrBoostTest || hdrPeakTest || hdrMode1Neutral ||
+                     autoHdrStrong || autoHdrFused || autoHdrFusedBoost || hdrBoostTest || hdrPeakTest || hdrMode1Neutral ||
                      hdrRenoBlack || hdrRenoLocal ||
                      hdrMode1 || hdrSdr ||
                      hdrPaper || hdrKnownSdr || hdrUnknownAuto || hdrUnknownMode1 ||
@@ -444,6 +450,7 @@ int main(int argc, char** argv)
     else if (autoHdrRadius) modeName = "autohdr-radius";
     else if (autoHdrStrong) modeName = "autohdr-strong";
     else if (autoHdrFused) modeName = "autohdr-fused";
+    else if (autoHdrFusedBoost) modeName = "autohdr-fused-boost";
     else if (hdrBoostTest) modeName = "hdr-boost";
     else if (hdrPeakTest) modeName = "hdr-peak";
     else if (hdrMode1Neutral) modeName = "hdr-mode1-neutral";
@@ -539,7 +546,7 @@ int main(int argc, char** argv)
     // Declare the real container colour space for the known-SDR regression
     // test. SetColorSpace1 is hooked by the ASI, so QuerySwapChainColorSpace
     // then reports G22 instead of "unknown".
-    if ((hdrKnownSdr || hdrBoostTest || hdrMode1Neutral) && sc3) {
+    if ((hdrKnownSdr || hdrBoostTest || hdrMode1Neutral || autoHdrFusedBoost) && sc3) {
         const HRESULT csHr = sc3->SetColorSpace1(DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
         printf("SetColorSpace1(G22) -> 0x%X\n", static_cast<unsigned>(csHr));
     }
@@ -596,7 +603,7 @@ int main(int argc, char** argv)
         // Pure BT.709 red, fed to the SDR-in-HDR path.
         list->ClearRenderTargetView(rtv, kRed, 0, nullptr);
     } else if (hdr) {
-        if (hdrBoostTest || hdrMode1Neutral)
+        if (hdrBoostTest || hdrMode1Neutral || autoHdrFusedBoost)
             list->ClearRenderTargetView(rtv, kWhite, 0, nullptr);
         else if (hdrPeakTest)
             list->ClearRenderTargetView(rtv, kPq1000, 0, nullptr);
@@ -754,6 +761,12 @@ int main(int argc, char** argv)
             const bool ok = r > 0.365f && r < 0.400f && fabsf(r - g) < 0.01f && fabsf(r - b) < 0.01f;
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 52;
+        }
+        if (autoHdrFusedBoost) {
+            printf("AutoHDR fused SDR white with boost=1.5 = (%.4f, %.4f, %.4f)\n", r, g, b);
+            const bool ok = r > 0.60f && r < 0.66f && fabsf(r - g) < 0.01f && fabsf(r - b) < 0.01f;
+            printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+            return ok ? 0 : 53;
         }
         if (hdrBoostTest) {
             printf("SDR white -> HDR PQ with boost=2.5 = (%.4f, %.4f, %.4f)\n", r, g, b);

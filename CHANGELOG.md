@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.1.2 — 2026-12-06
+
+### HDR UI clarity and AutoHDR performance
+
+- Show HDR fine controls, tone preview and histogram only in HDR10 PQ / AutoHDR
+  modes; Auto/SDR keep the mode and resolved-pipeline status without misleading
+  HDR tuning widgets. Hidden histogram readback is also gated off.
+- Cache post-grade AutoHDR luma in the FP16 intermediate alpha channel on
+  D3D11/D3D12, avoiding repeated neighboring RGB PQ decodes in the composite.
+  Non-FP16/Vulkan paths keep the full decode. RGB results remain pixel-tested.
+- In the neutral-grade fused AutoHDR case, skip the full HUD text mask while
+  retaining the same edge-band protection.
+- Added a host test for HDR fine controls being absent in SDR mode.
+- Pixel suite: 61/61 PASS, three consecutive runs.
+
 ## v3.1.1 — 2026-12-06
 
 ### HDR controls and HDR hot-path refinement

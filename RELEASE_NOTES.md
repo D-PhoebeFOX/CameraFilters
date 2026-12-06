@@ -1,3 +1,31 @@
+## CameraFilters v3.1.2 (2026-12-06)
+
+Focused HDR UI and AutoHDR performance update.
+
+- HDR fine-tuning controls, tone preview and histogram are visible only in
+  HDR10 PQ / AutoHDR modes. The mode selector and resolved pipeline readout stay
+  visible in Auto/SDR modes; SDR/Auto no longer triggers hidden HDR histogram
+  sampling.
+- FP16 D3D11/D3D12 AutoHDR paths reuse post-grade luminance stored in the
+  intermediate alpha channel, reducing repeated neighboring PQ RGB decodes
+  while preserving the tested RGB output.
+- The neutral-grade fused AutoHDR path skips the full HUD text mask but retains
+  the screen-edge guard. Effectful grades remain on the consistent two-pass
+  analysis path. The fused SDR-input estimate mirrors HDR boost in source-luma
+  samples.
+
+Validation:
+- Windows x64 build succeeds.
+- `tools\run_tests.bat`: 61/61 PASS, three consecutive runs, including an
+  OptiScaler host check that HDR fine controls are hidden in SDR mode.
+- D3D12 GPU timestamp timing remains unavailable in the tested XeFG path; no
+  GPU-ms or fixed FPS claim is made.
+- License files and attribution are included in the release package. RenoFX is
+  an MIT-licensed concept reference; no RenoFX source was copied.
+
+Windows x64 ASI: 3,198,976 bytes
+ASI SHA-256: `D43DC527C48450F4DFB208BE51E9E72F28257D7FDAEF2BA0D092C2AC73E4BEF9`
+
 ## CameraFilters v3.1.1 (2026-12-06)
 
 Focused UI clarity and HDR-path performance update.

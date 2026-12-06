@@ -100,7 +100,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
 | Distribution | **one ASI, ~3.0 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **60/60 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **61/61 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features

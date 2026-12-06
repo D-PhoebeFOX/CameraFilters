@@ -1050,14 +1050,23 @@ float3 DecodeAutoHdrInput(float3 raw)
 {
     // AutoHDR estimates SDR source luminance before the HDR expansion. Native
     // PQ/scRGB inputs already carry linearizable HDR values.
+    float3 c;
     if (flags & FLAG_SDR_IN_HDR)
     {
-        float3 c = SRGBToLinear(raw);
+        c = SRGBToLinear(raw);
         if (flags & FLAG_PQ)
             c = BT709ToBT2020(c);
+        if ((flags & FLAG_HDR) && hdrBoost > 1.001)
+        {
+            const float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
+            const float3 t = saturate(c);
+            c *= 1.0 + (hdrBoost - 1.0) * t * t;
+            c = min(c, peakRel);
+        }
         return c;
     }
-    return DecodeToWorkLinear(raw);
+    c = DecodeToWorkLinear(raw);
+    return c;
 }
 
 // Encode a work colour back into the container (two-pass final -> rt1).
@@ -1529,15 +1538,14 @@ bool NeedsFilter(const Settings& s)
 bool CanMergeAutoHdr(const Settings& s)
 {
     const auto closeTo = [](float a, float b) { return std::fabs(a - b) <= 1e-4f; };
-    // The fused shader estimates local luminance from the source image.
-    // The two-pass reference estimates it after GradeWork; only fuse when the
-    // operations before that estimate are identity, otherwise keep the exact
-    // graded-image analysis path.
+    // The fused shader estimates local luminance from the source image. The
+    // two-pass reference estimates it after GradeWork; fuse only when grading
+    // is neutral (the SDR->HDR boost is mirrored in DecodeAutoHdrInput).
     return s.toneCurve == 0 && !s.advancedColor && !s.lutPath[0] &&
            closeTo(s.exposure, 0.0f) && closeTo(s.temperature, 0.0f) && closeTo(s.tint, 0.0f) &&
            closeTo(s.brightness, 0.0f) && closeTo(s.contrast, 1.0f) && closeTo(s.saturation, 1.0f) &&
            closeTo(s.gamma, 1.0f) && closeTo(s.highlights, 0.0f) && closeTo(s.shadows, 0.0f) &&
-           closeTo(s.midtoneContrast, 1.0f) && closeTo(s.hueShift, 0.0f) && s.hdrBoost <= 1.001f &&
+           closeTo(s.midtoneContrast, 1.0f) && closeTo(s.hueShift, 0.0f) &&
            s.sharpenAmount <= 0.001f && s.clarity <= 0.001f && !s.debandEnabled &&
            s.vignetteStrength <= 0.001f && s.grainAmount <= 0.001f &&
            !(s.bloomEnabled && s.bloomIntensity > 0.001f) &&

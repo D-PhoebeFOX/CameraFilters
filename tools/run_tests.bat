@@ -83,7 +83,7 @@ del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_opti_host.exe "--expect-sdr" "opti_host_hdr_controls_hidden_sdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
-for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-mode1-neutral hdr-sdr hdr-paper hdr-boost hdr-peak hdr-known-sdr hdr-unknown-auto hdr-unknown-mode1 hdr-unknown-autohdr hdr-reno hdr-reno-daniele hdr-reno-neutwo hdr-sdr-reno hdr-reno-black hdr-reno-local autohdr-reno autohdr autohdr-dark autohdr-radius autohdr-strong autohdr-fused filmic advanced) do (
+for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-mode1-neutral hdr-sdr hdr-paper hdr-boost hdr-peak hdr-known-sdr hdr-unknown-auto hdr-unknown-mode1 hdr-unknown-autohdr hdr-reno hdr-reno-daniele hdr-reno-neutwo hdr-sdr-reno hdr-reno-black hdr-reno-local autohdr-reno autohdr autohdr-dark autohdr-radius autohdr-strong autohdr-fused autohdr-fused-boost filmic advanced) do (
     del /q OptiScaler.ini 2>nul
     call :run test_d3d12_pixels.exe "%%m" "pixels_%%m"
 )
