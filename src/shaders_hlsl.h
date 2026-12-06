@@ -46,6 +46,7 @@ enum {
     FLAG_LUT_TETRA = 16777216,  // tetrahedral LUT interpolation
     FLAG_GRAIN_FILM = 33554432, // RenoDX-style film grain
     FLAG_RENODRT = 67108864,    // RenoDRT already produced display-relative output
+    FLAG_AUTOHDR_LUMA_ALPHA = 134217728, // FP16 intermediate stores post-grade luma in alpha
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly (352 bytes).
@@ -182,6 +183,9 @@ struct CBFormatFlags {
     // D3D11/D3D12 final shaders can evaluate AutoHDR's local estimate from the
     // original input. Backends without that path must keep the composite pass.
     bool allowAutoHdrMerged = false;
+    // The full-resolution intermediate can carry post-grade luma in alpha,
+    // avoiding four RGB PQ decodes in the AutoHDR composite.
+    bool autoHdrLumaAlpha = false;
 };
 
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.

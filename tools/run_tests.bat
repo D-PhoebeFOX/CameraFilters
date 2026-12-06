@@ -64,15 +64,23 @@ call :run test_settings_bom.exe "" "settings_bom"
 call :run test_shader_dump.exe "" "shader_dump"
 call :run test_dynimports.exe "" "dynimports"
 call :run test_early_load.exe "" "early_load"
+> CameraFilters.ini echo [CameraFilters]
+>> CameraFilters.ini echo HdrMode=2
 call :run test_opti_host.exe "" "opti_host_english"
 
 > CameraFilters.ini echo [CameraFilters]
 >> CameraFilters.ini echo Language=2
+>> CameraFilters.ini echo HdrMode=2
 > OptiScaler.ini echo [Menu]
 >> OptiScaler.ini echo UseHQFont=true
 >> OptiScaler.ini echo TTFFontPath=C:\Windows\Fonts\msyh.ttc
 call :run test_opti_host.exe "" "opti_host_chinese"
 call :run test_i18n.exe "" "i18n_traditional"
+del /q CameraFilters.ini OptiScaler.ini 2>nul
+
+> CameraFilters.ini echo [CameraFilters]
+>> CameraFilters.ini echo HdrMode=3
+call :run test_opti_host.exe "--expect-sdr" "opti_host_hdr_controls_hidden_sdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
 for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-mode1-neutral hdr-sdr hdr-paper hdr-boost hdr-peak hdr-known-sdr hdr-unknown-auto hdr-unknown-mode1 hdr-unknown-autohdr hdr-reno hdr-reno-daniele hdr-reno-neutwo hdr-sdr-reno hdr-reno-black hdr-reno-local autohdr-reno autohdr autohdr-dark autohdr-radius autohdr-strong autohdr-fused filmic advanced) do (

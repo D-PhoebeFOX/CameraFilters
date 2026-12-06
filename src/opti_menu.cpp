@@ -1192,28 +1192,30 @@ void DrawPreviewPage()
     if (g_api->Separator)
         g_api->Separator();
 
-    bool hdrHist = g_settings.hdrHistogram;
-    if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图",
-                                                     "HDR 輝度ヒストグラム"),
-                                           &hdrHist)) {
-        g_settings.hdrHistogram = hdrHist;
-        settings::SetBool("HdrHistogram", g_settings.hdrHistogram);
-    }
-    if (g_settings.hdrHistogram) {
-        static float bins[cfx::histogram::kBins];
-        if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
-            char spark[64 + 1] = {};
-            cfx::histogram::BuildAscii(spark, 64, bins, cfx::histogram::kBins);
-            TextDisabled(spark);
-            DrawAsciiHistogramGrid(bins, cfx::histogram::kBins, 46, 10);
-        } else {
-            TextDisabled(i18n::Tr3("Waiting for the next histogram sample...", "等待下一次直方图采样...",
-                                   "次のヒストグラムサンプルを待っています..."));
+    if (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) {
+        bool hdrHist = g_settings.hdrHistogram;
+        if (g_api->Checkbox && g_api->Checkbox(i18n::Tr3("HDR luminance histogram", "HDR 亮度直方图",
+                                                         "HDR 輝度ヒストグラム"),
+                                               &hdrHist)) {
+            g_settings.hdrHistogram = hdrHist;
+            settings::SetBool("HdrHistogram", g_settings.hdrHistogram);
         }
-    } else {
-        TextDisabled(i18n::Tr3("Enable the histogram to read back a 64x64 sample about once per second.",
-                               "启用后会每秒左右回读最终画面的 64x64 采样。",
-                               "有効にすると約1秒ごとに最終フレームの 64x64 サンプルを読み戻します。"));
+        if (g_settings.hdrHistogram) {
+            static float bins[cfx::histogram::kBins];
+            if (cfx::histogram::Get(bins, cfx::histogram::kBins)) {
+                char spark[64 + 1] = {};
+                cfx::histogram::BuildAscii(spark, 64, bins, cfx::histogram::kBins);
+                TextDisabled(spark);
+                DrawAsciiHistogramGrid(bins, cfx::histogram::kBins, 46, 10);
+            } else {
+                TextDisabled(i18n::Tr3("Waiting for the next histogram sample...", "等待下一次直方图采样...",
+                                       "次のヒストグラムサンプルを待っています..."));
+            }
+        } else {
+            TextDisabled(i18n::Tr3("Enable the histogram to read a 64x64 HDR sample.",
+                                   "启用后会读取 64×64 HDR 采样。",
+                                   "有効にすると 64x64 の HDR サンプルを読み取ります。"));
+        }
     }
 }
 
@@ -1256,6 +1258,8 @@ void DrawHdrSection()
                            "HDR10 PQ / オート HDR は SDR ゲームを変換し、HDR10 PQ 出力に切り替えます。"
                            "SDR はゲームの SDR 出力を維持します。"));
 
+    const bool showHdrTuning = g_settings.hdrMode == 1 || g_settings.hdrMode == 2;
+    if (showHdrTuning) {
     SliderRow(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"), &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite", 203.0f,
               Help("HDR reference white in nits. Higher = brighter; 203 = neutral. SDR-in-HDR maps SDR white directly to this value.",
                    "HDR 参考白（尼特）。越高越亮；203 = 中性。SDR-in-HDR 会把 SDR 白直接映射到这个值。",
@@ -1317,6 +1321,7 @@ void DrawHdrSection()
               Help("Hue/luma-preserving compression of out-of-gamut colours. SDR-in-HDR also converts BT.709 to BT.2020, so SDR no longer looks oversaturated.",
                    "对超出色域的颜色做保色相、保亮度压缩。SDR-in-HDR 还会把 BT.709 转到 BT.2020，SDR 不再过饱和。",
                    "色域外の色を色相・輝度を保って圧縮します。SDR-in-HDR では BT.709 を BT.2020 に変換し、過飽和を防ぎます。"));
+    }
 
     const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
                                      "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
@@ -1365,6 +1370,7 @@ void DrawHdrSection()
         }
     }
 
+    if (showHdrTuning) {
     // The OptiScaler plugin API has no popup/window primitive, and its panel is
     // too narrow for a readable plot. Open a full-tab preview page instead.
     if (g_api->Button) {
@@ -1427,6 +1433,11 @@ void DrawHdrSection()
         TextDisabled(i18n::Tr3("Display info: waiting for the first filtered frame.",
                                "显示器信息：等待首帧滤镜画面。",
                                "表示情報：最初のフィルター済みフレームを待っています。"));
+    }
+    } else {
+        TextDisabled(i18n::Tr3("HDR tuning controls are shown only in HDR10 PQ or AutoHDR mode.",
+                               "HDR 细调参数仅在 HDR10 PQ 或自动 HDR 模式显示。",
+                               "HDR 詳細設定は HDR10 PQ またはオート HDR モードで表示されます。"));
     }
 }
 

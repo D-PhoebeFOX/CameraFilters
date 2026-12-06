@@ -1413,7 +1413,9 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
         return original(queue, info);
 
     const bool menuOpen = menu::IsOpen();
-    histVisible_ = g_settings.hdrHistogram && (menuOpen || opti_menu::Visible() || g_settings.forceFilter);
+    histVisible_ = g_settings.hdrHistogram &&
+                   (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) &&
+                   (menuOpen || opti_menu::Visible() || g_settings.forceFilter);
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible_);
     if (!wantFilter && g_guardArmed) {

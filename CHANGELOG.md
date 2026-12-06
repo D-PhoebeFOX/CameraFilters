@@ -1,5 +1,20 @@
 # Changelog
 
+## v3.1.1 — 2026-12-06
+
+### HDR controls and HDR hot-path refinement
+
+- Hide HDR fine-tuning controls in Auto/SDR modes; keep the HDR mode selector
+  and resolved input/output readout visible. HDR histogram sampling is also
+  gated off outside HDR10 PQ / AutoHDR modes.
+- Reduce AutoHDR composite ALU cost on FP16 D3D11/D3D12 intermediates by storing
+  post-grade luminance in alpha once, then sampling that scalar instead of
+  decoding four neighboring PQ RGB values again. Non-FP16 and Vulkan paths keep
+  the prior full-precision decode path.
+- In the neutral-grade fused AutoHDR path, skip the expensive text mask while
+  preserving the same screen-edge guard used by the composite path.
+- Pixel suite: 60/60 PASS, three consecutive runs.
+
 ## v3.1.0 — 2026-12-06
 
 ### Filter-off HDR restore, HDR controls, and D3D12/AutoHDR hot-path fix

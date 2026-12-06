@@ -198,7 +198,7 @@ void WriteTestIni(const char* mode)
                 "Contrast=1\nSaturation=0\nGamma=1\n"
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
-                "HdrHistogram=1\nForceFilter=1\nLutPath=\n");
+                "HdrMode=1\nHdrHistogram=1\nForceFilter=1\nLutPath=\n");
     } else if (strcmp(mode, "grain") == 0) {
         // Grain moved to the final pass; two neighbouring centre pixels must
         // still differ, and the overall level must stay near the input.

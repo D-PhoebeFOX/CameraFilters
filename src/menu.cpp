@@ -621,6 +621,8 @@ void DrawMenu()
             "HDR10 PQ / 自动 HDR 会把 SDR 游戏转换并切换到 HDR10 PQ 输出；SDR 模式保持 SDR。",
             "HDR10 PQ / オート HDR は SDR ゲームを変換し、HDR10 PQ 出力に切り替えます。SDR は SDR を維持します。"));
 
+        const bool showHdrTuning = g_settings.hdrMode == 1 || g_settings.hdrMode == 2;
+        if (showHdrTuning) {
         Slider(i18n::Tr3("Paper white (nits)", "纸张白 (尼特)", "ペーパーホワイト (nit)"),
                &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
         Slider(i18n::Tr3("Peak nits (0 = auto)", "峰值尼特 (0 = 自动)", "ピーク nit (0 = 自動)"),
@@ -650,6 +652,7 @@ void DrawMenu()
                &g_settings.hdrBoost, 1.0f, 4.0f, "%.2f", "HdrBoost");
         Slider(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"),
                &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap");
+        }
 
         const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
                                          "自动：PQ 用 HDR10 PQ，浮点用 scRGB，UNORM 用 SDR。",
@@ -687,6 +690,7 @@ void DrawMenu()
             }
         }
 
+        if (showHdrTuning) {
         static float curvePreview[64];
         curve_preview::Build(curvePreview, 64, g_settings.toneCurve, g_settings.curveStrength);
         ImGui::PlotLines(i18n::Tr3("Tone curve preview", "色调曲线预览", "トーンカーブプレビュー"),
@@ -743,8 +747,14 @@ void DrawMenu()
             }
         } else {
             ImGui::TextDisabled("%s", i18n::Tr3("Display info: waiting for the first filtered frame.",
-                                               "显示器信息：等待首帧滤镜画面。",
-                                               "表示情報：最初のフィルター済みフレームを待っています。"));
+                                                "显示器信息：等待首帧滤镜画面。",
+                                                "表示情報：最初のフィルター済みフレームを待っています。"));
+        }
+        } else {
+            ImGui::TextDisabled("%s", i18n::Tr3(
+                "HDR tuning controls are shown only in HDR10 PQ or AutoHDR mode.",
+                "HDR 细调参数仅在 HDR10 PQ 或自动 HDR 模式显示。",
+                "HDR 詳細設定は HDR10 PQ またはオート HDR モードで表示されます。"));
         }
     }
 

@@ -1,3 +1,30 @@
+## CameraFilters v3.1.1 (2026-12-06)
+
+Focused UI clarity and HDR-path performance update.
+
+- HDR fine-tuning sliders, tone preview and histogram controls are visible only
+  in HDR10 PQ / AutoHDR modes. The mode selector and resolved pipeline readout
+  remain visible in Auto/SDR modes.
+- SDR/Auto modes no longer trigger hidden HDR histogram readback.
+- AutoHDR on FP16 D3D11/D3D12 paths reuses a post-grade luma value in the
+  intermediate alpha channel, reducing repeated neighboring PQ decodes without
+  changing the RGB grade. Unsupported/non-FP16 backends retain the original path.
+- Neutral-grade AutoHDR fusion skips the full HUD text mask but retains the
+  screen-edge guard; effectful grades stay on the consistent two-pass path.
+
+Validation:
+- Windows x64 build succeeds.
+- `tools\run_tests.bat`: 60/60 PASS, three consecutive runs.
+- NTE live SDR/PQ filter-off restoration was verified in v3.1.0; this release
+  changes UI visibility and the AutoHDR luminance hot path. XeFG/D3D12 GPU timing
+  remains unavailable for a precise GPU-ms benchmark.
+- License and attribution files are included unchanged in scope; RenoFX remains
+  an MIT-licensed concept reference with no source copied.
+
+Windows x64 ASI: 3,196,928 bytes
+
+ASI SHA-256: `93B6ABB37DA551BE3B5E56ECE851F0ED0697579A433B36C5FD725B51801ACD95`
+
 ## CameraFilters v3.1.0 (2026-12-06)
 
 HDR output, AutoHDR, filter-off restoration and default sharpening fixes.

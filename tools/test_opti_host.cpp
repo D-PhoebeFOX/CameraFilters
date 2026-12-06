@@ -19,6 +19,8 @@ OptiDrawTabFn g_draw = nullptr;
 void* g_userData = nullptr;
 int g_widgetCalls = 0;
 bool g_sawPreview = false;
+int g_hdrFineSliderCalls = 0;
+const char* g_currentSection = "";
 
 bool Api_RegisterTab(OptiPlugin*, const char* name, const char* description, OptiDrawTabFn draw, void* userData)
 {
@@ -34,6 +36,7 @@ bool Api_RegisterTab(OptiPlugin*, const char* name, const char* description, Opt
 void Api_Section(const char* title)
 {
     ++g_widgetCalls;
+    g_currentSection = title ? title : "";
     if (title && (strcmp(title, "Preview") == 0 || strcmp(title, "预览") == 0 ||
                   strcmp(title, "プレビュー") == 0))
         g_sawPreview = true;
@@ -58,6 +61,8 @@ bool Api_Checkbox(const char*, bool*) { ++g_widgetCalls; return false; }
 bool Api_SliderFloat(const char*, float* value, float, float, const char*)
 {
     ++g_widgetCalls;
+    if (strcmp(g_currentSection, "HDR (PQ)") == 0)
+        ++g_hdrFineSliderCalls;
     if (value)
         *value += 0.01f;
     return true;
@@ -134,7 +139,8 @@ OptiPluginApi MakeApi()
 int main(int argc, char** argv)
 {
     const wchar_t* dll = L"CameraFilters.asi";
-    if (argc > 1) {
+    const bool expectSdrHdrUi = argc > 1 && strcmp(argv[1], "--expect-sdr") == 0;
+    if (argc > 1 && !expectSdrHdrUi) {
         static wchar_t path[MAX_PATH];
         MultiByteToWideChar(CP_ACP, 0, argv[1], -1, path, MAX_PATH);
         dll = path;
@@ -169,7 +175,12 @@ int main(int argc, char** argv)
     // The sidebar label is localized at registration time.
     const bool nameOk = strcmp(g_tabName, "Camera Filters") == 0 || strcmp(g_tabName, "相机滤镜") == 0 ||
                         strcmp(g_tabName, "カメラフィルター") == 0;
-    const bool ok = accepted && g_tabCount == 1 && nameOk && g_draw != nullptr && g_sawPreview;
+    const bool hdrUiOk = expectSdrHdrUi ? (g_hdrFineSliderCalls == 0 && !g_sawPreview)
+                                        : (g_hdrFineSliderCalls > 0 && g_sawPreview);
+    std::printf("HDR UI fine sliders=%d preview=%d expectation=%s -> %s\n", g_hdrFineSliderCalls,
+                g_sawPreview ? 1 : 0, expectSdrHdrUi ? "hidden in SDR" : "visible in HDR",
+                hdrUiOk ? "PASS" : "FAIL");
+    const bool ok = accepted && g_tabCount == 1 && nameOk && g_draw != nullptr && hdrUiOk;
     printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
     return ok ? 0 : 3;
 }

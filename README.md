@@ -74,7 +74,8 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
   HDR local 9 → 5, bloom 5 → 1 PQ decode. D3D11/D3D12 fuse AutoHDR only when
   grading/effects leave its local luminance estimate unchanged; D3D12 copies a
   same-format result instead of shading a second full-screen composite. Vulkan
-  keeps its tested two-pass AutoHDR path.
+  keeps its tested two-pass AutoHDR path. The two-pass FP16 path caches neighbor
+  luma in the intermediate alpha channel to avoid repeated PQ RGB decodes.
 
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
@@ -99,7 +100,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
 | Distribution | **one ASI, ~3.0 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **59/59 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **60/60 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features

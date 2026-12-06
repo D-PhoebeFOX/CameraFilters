@@ -45,6 +45,10 @@ game Present / QueuePresent
   its tested two-pass path.
 - **Two-pass fallback** (bloom / HDR local tone, and Vulkan AutoHDR): 2
   full-resolution passes, plus 3 half-resolution passes when bloom is on.
+- **AutoHDR luma reuse:** on FP16 D3D11/D3D12 intermediates, the final grade pass
+  stores its post-grade luminance in alpha. The composite uses that scalar for
+  its four neighbor taps instead of decoding four RGB samples from PQ again.
+  Swap-chain-format and Vulkan paths retain the normal RGB decode.
 - **D3D11:** one extra full-resolution `CopyResource`, because flip-model back
   buffers are usually not created with `D3D11_BIND_SHADER_RESOURCE`.
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled

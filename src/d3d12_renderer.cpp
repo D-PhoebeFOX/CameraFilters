@@ -832,6 +832,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     // needs the display state on the very first filtered frame.
     const auto& dinfo = display_info::Refresh(swapChain);
     auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
+    fmtFlags.autoHdrLumaAlpha = internalFmt_ == DXGI_FORMAT_R16G16B16A16_FLOAT;
     // The input colour space comes from the game. The output container is our
     // choice: HDR10 PQ for HDR10 PQ/AutoHDR, native SDR for Auto/SDR. Apply it
     // to every active swap chain so OptiScaler's frame-generation output does
@@ -1112,7 +1113,9 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
 
     const bool wantMenu = menu::IsOpen();
-    histVisible_ = g_settings.hdrHistogram && (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
+    histVisible_ = g_settings.hdrHistogram &&
+                   (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) &&
+                   (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible_);

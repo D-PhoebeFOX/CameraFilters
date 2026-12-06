@@ -569,6 +569,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     // sees the display state on the first filtered frame.
     const auto& dinfo = display_info::Refresh(swapChain);
     auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
+    fmtFlags.autoHdrLumaAlpha = internalFp16_;
     const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
     const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
                         (hdrMode == 1 || hdrMode == 2 ||
@@ -805,7 +806,9 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
 
     const bool wantMenu = menu::IsOpen();
-    const bool histVisible = g_settings.hdrHistogram && (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
+    const bool histVisible = g_settings.hdrHistogram &&
+                             (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) &&
+                             (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible);

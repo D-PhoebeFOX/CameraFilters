@@ -103,6 +103,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_LUT_TETRA 16777216
 #define FLAG_GRAIN_FILM 33554432
 #define FLAG_RENODRT 67108864
+#define FLAG_AUTOHDR_LUMA_ALPHA 134217728
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -1109,7 +1110,12 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
-    float thin = HudThin(uv);
+    // With only AutoHDR active, its legacy composite uses the inexpensive
+    // screen-edge guard rather than the 9-tap text mask. Preserve that behavior
+    // and avoid computing a mask that cannot affect any other active effect.
+    const bool autoHdrEdgeOnly = (flags & FLAG_AUTOHDR) && (flags & FLAG_MERGED) &&
+                                 !(flags & FLAG_HUD_DEBUG);
+    float thin = autoHdrEdgeOnly ? 0.0 : HudThin(uv);
     float hudSpatial = HudSpatialLevel(thin, uv);
     float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
 
@@ -1186,7 +1192,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
                 float blackGuard = smoothstep(0.0, 0.01, avg);
                 gain = 1.0 + (gain - 1.0) * highlightGuard * blackGuard;
-                c *= lerp(1.0, gain, strength * (1.0 - hudGrade));
+                c *= lerp(1.0, gain, strength * (1.0 - hudSpatial));
                 knee = lerp(knee, peakRel * 0.75, strength * 0.25);
             }
             if ((flags & FLAG_RENODRT) == 0)
@@ -1235,7 +1241,14 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         }
     }
 
-    return float4(FinishOutput(c), 1.0);
+    float3 output = FinishOutput(c);
+    float alpha = 1.0;
+    if (flags & FLAG_AUTOHDR_LUMA_ALPHA)
+    {
+        const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+        alpha = dot(DecodeToWorkLinear(output), lumaW);
+    }
+    return float4(output, alpha);
 }
 )HLSL";
 const char* kPsFinal = s_psFinal.c_str();
@@ -1368,10 +1381,20 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             // 5-tap cross: enough for a local average at a 24 px radius and much
             // cheaper than decoding 9 PQ taps.
             float sum = dot(c, lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb), lumaW);
-            sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb), lumaW);
+            if (flags & FLAG_AUTOHDR_LUMA_ALPHA)
+            {
+                sum += tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).a;
+                sum += tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).a;
+                sum += tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).a;
+                sum += tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).a;
+            }
+            else
+            {
+                sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb), lumaW);
+                sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb), lumaW);
+                sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb), lumaW);
+                sum += dot(DecodeToWorkLinear(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb), lumaW);
+            }
             avg = sum / 5.0;
         }
 
@@ -1519,7 +1542,7 @@ bool CanMergeAutoHdr(const Settings& s)
            s.vignetteStrength <= 0.001f && s.grainAmount <= 0.001f &&
            !(s.bloomEnabled && s.bloomIntensity > 0.001f) &&
            !(s.dofEnabled && s.dofStrength > 0.001f) &&
-           (!s.hudProtectEnabled || s.hudProtect <= 0.001f);
+           s.debugView == 0 && !s.hudDebug;
 }
 
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
@@ -1614,6 +1637,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
          (fmtFlags.allowAutoHdrMerged && CanMergeAutoHdr(s))) &&
         s.hdrLocal <= 0.001f && TuneHdrBlack(s.hdrBlack) <= 0.001f)
         cb.flags |= FLAG_MERGED;
+    if ((cb.flags & FLAG_AUTOHDR) && fmtFlags.autoHdrLumaAlpha &&
+        !(cb.flags & (FLAG_MERGED | FLAG_HUD_DEBUG)))
+        cb.flags |= FLAG_AUTOHDR_LUMA_ALPHA;
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
     cb.exposure = TuneExposure(s.exposure);
