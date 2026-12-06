@@ -13,17 +13,19 @@ capture on your hardware.
 | Case | Full-res passes | Half-res passes | Full-res copies |
 | --- | ---: | ---: | ---: |
 | Every effect neutral and Tone curve = Off | **0 (bypass)** | 0 | 0 |
-| Grade / sharpen / DoF / LUT (no bloom, AutoHDR, local tone) | **1 (merged)** | 0 | 1 on D3D12/Vulkan (rt1 → back buffer), 0 on D3D11 |
-| Bloom / AutoHDR / HDR local tone | 2 (final + composite) | 0–3 | 1 on D3D11, 0 on D3D12/Vulkan |
+| Grade / sharpen / DoF / LUT / AutoHDR (no bloom/local tone) | **1 (merged)** | 0 | 1 copy on D3D12, 0 on D3D11 |
+| Bloom / HDR local tone | 2 (final + composite) | 0–3 | 1 copy on D3D12, 0 on D3D11 |
 | HDR10 / scRGB | 1 or 2 | 0–3 | same |
 
 The merged path fuses decode, deband, sharpen/CAS, clarity, DoF, LGG/Levels,
 grading, tone curve, HDR tone map, encode, vignette and grain into one full-res
-pass; the renderer then copies `rt1` to the back buffer. The two-pass fallback
-is used when bloom, AutoHDR or HDR local tone mapping is active (those need the
-graded half-res source / graded analysis). LUTs are applied by the final shader,
-so they no longer force a second pass. Vulkan uses the same merged path; its
-composite pass becomes a blit into the swapchain.
+pass; D3D12 then copies same-format `rt1` to the back buffer instead of shading a
+second full-screen composite. D3D11 writes directly to the back buffer. D3D11
+and D3D12 also fuse AutoHDR's local estimate into that final pass only when the
+other grading/spatial operations are neutral, so both pipeline shapes use the
+same luminance domain. Bloom still needs its graded source and remains a
+two-full-res-pass path; Vulkan keeps the validated two-pass AutoHDR path. LUTs
+are applied by the final shader and do not force another pass.
 
 ## Texture taps per pixel
 
@@ -36,6 +38,7 @@ composite pass becomes a blit into the swapchain.
 | Clarity | 4 | cross; merged: final, fallback: composite |
 | DoF | 12 | 6 golden-angle pairs + centre; graded once |
 | LUT | 1 or 8 | 3D texture; 8-corner tetrahedral only when selected |
+| AutoHDR local estimate (D3D11/D3D12 merged) | 5 | source-linear cross, integrated in final pass |
 | Bloom brightpass | 1 | half-res |
 | Bloom blur H/V | 9 + 9 | half-res separable Gaussian |
 | Bloom composite | 5 taps / 1 decode | encoded taps blended, PQ decoded once |
@@ -70,8 +73,8 @@ buffer or temporal accumulation is allocated.
 ## Distribution size
 
 The published v3.0.2 `CameraFilters.asi` is **3,125,760 bytes** (~2.98 MiB).
-The current local review build with the early-injection and HDR fixes is
-**3,167,232 bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
+The current local review build with the early-injection, HDR and AutoHDR
+single-pass fixes is **3,189,760 bytes**. Both statically link the C++ runtime, MinHook, ImGui and the
 precompiled SPIR-V, so there are no extra DLLs beyond the system libraries.
 The review build additionally has no load-time d3d12/dxgi/d3dcompiler imports:
 `src/dynimports.cpp` resolves them on first use.
@@ -131,9 +134,25 @@ the FG queue is never used for the game swap chain. This eliminates the
 - HDR shader fixes: scRGB bloom decode, 5-tap multi-scale bloom, sharpen on
   graded `rt1`, CAS headroom, composite grain, corrected DoF angle/bokeh.
 
-## Test matrix (local, 2026-12-05)
+## HDR / hot-path review (local, 2026-12-06)
 
-`tools\run_tests.bat` builds the hosts and runs all fifty-one checks:
+- HDR output color space is restored to the game's declared color space (or
+  DXGI SDR default) as soon as filtering is disabled. The no-filter hot path
+  uses an atomic fast check and performs no per-frame allocation.
+- AutoHDR local analysis is fused into the D3D11/D3D12 merged final pass when
+  bloom and local tone mapping are off. NTE's XeFG x4 overlay remained active
+  through a live filter-off toggle. Frame-rate samples varied with scene/preset
+  state; `PerfLog` does not recognize this XeFG chain (`fg=0`) and D3D12
+  timestamp queries were unavailable, so this is not reported as a benchmark.
+- A live filter-off toggle logged `HDR output: restored game colour space=0`;
+  the SDR title image returned without restarting and XeFG x4 remained active.
+- Fixed HDR controls that were no-ops under RenoDRT: black point had been
+  excluded from the composite by the merged flag; local mapping was skipped by
+  RenoDRT; AutoHDR radius was clamped to 24 px. Pixel tests now pin these paths.
+
+## Test matrix (local, 2026-12-06)
+
+`tools\run_tests.bat` builds the hosts and runs all fifty-nine checks:
 
 | Test | What it proves | Result |
 | --- | --- | --- |
@@ -178,8 +197,13 @@ the FG queue is never used for the game swap chain. This eliminates the
 | `pixels_hdr-mode1` | Forced HDR10 PQ | PASS |
 | `pixels_hdr-sdr` | SDR content re-encoded into HDR | PASS |
 | `pixels_hdr-paper` | Paper-white control is visible | PASS |
+| `pixels_hdr-mode1-neutral` | Neutral HDR10 PQ selection still renders without ForceFilter | PASS |
+| `pixels_hdr-boost` / `pixels_hdr-peak` | SDR-to-HDR boost and peak controls change PQ output | PASS |
+| `pixels_hdr-reno-black` / `pixels_hdr-reno-local` | Black lift and local HDR mapping remain active with RenoDRT | PASS |
 | `pixels_autohdr` | 100-nit input does not get darker | PASS |
 | `pixels_autohdr-dark` | 20-nit input is lifted | PASS |
+| `pixels_autohdr-radius` / `pixels_autohdr-strong` | Local radius, strength and target are effective | PASS |
+| `pixels_autohdr-fused` | Neutral AutoHDR fused path preserves its PQ result | PASS |
 | `pixels_filmic` | Stable filmic shoulder | PASS |
 | `pixels_advanced` | Deband + CAS + clarity + vibrance + LGG + tone curve wiring | PASS |
 | `d3d11_pixels` | D3D11 flip-model swap chain reaches the back buffer | PASS |

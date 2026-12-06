@@ -20,7 +20,8 @@ present.
 ## AutoHDR first-version algorithm
 
 - Decode the source to paper-white-relative linear.
-- 9-tap local average (center + 8 neighbours) with a minimum radius of **24 px**.
+- 5-tap cross local average (center + 4 neighbours); `HdrLocalRadius` controls
+  its radius (1–16 px).
 - Target a paper-white-relative key, default **0.18** (`AutoHdrTarget=0.10..0.30`).
 - Gain is clamped to `[1.0, 1.6]`:
   - dark/mid content is lifted;
@@ -29,6 +30,17 @@ present.
 - Black guard: an all-black local patch stays black.
 - Strength blends the gain from 1.0 to the computed value.
 - The tone-map shoulder moves slightly earlier at higher strength.
+- D3D11/D3D12 may fuse this estimate into the final pass only when preceding
+  grading/effects are neutral; otherwise both passes analyze the same graded
+  intermediate. Vulkan retains the two-pass implementation.
+
+## Backend output constraints
+
+DXGI backends (D3D11/D3D12) can switch active swap chains to HDR10 PQ. Vulkan
+cannot change a created swap chain's color space in place, so `HdrMode=1/2`
+only emits PQ when the Vulkan swap chain was created with an HDR10 color space.
+On an SDR Vulkan swap chain the UI reports that HDR output is unavailable and
+the renderer keeps SDR.
 
 ## SDR mode
 

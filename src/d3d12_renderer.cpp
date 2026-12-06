@@ -131,7 +131,17 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
         f.isSrgbUnorm = true;
     }
     f.allowMerged = true; // single-pass path is implemented on D3D12
+    f.allowAutoHdrMerged = true;
     return f;
+}
+
+bool CurrentOutputIsPq(IDXGISwapChain* sc, bool fallback)
+{
+    DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    if (!hooks::QuerySwapChainColorSpace(sc, &cs))
+        return fallback;
+    return cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+           cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
 }
 
 luminance_readback::Format ReadbackFormatFromDxgi(DXGI_FORMAT fmt)
@@ -532,7 +542,18 @@ bool D3D12Renderer::EnsureHistReadback(ID3D12Device* dev, UINT w, UINT h, DXGI_F
 bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, UINT h)
 {
     const unsigned gen = shader_tools::ReloadGeneration();
-    DXGI_FORMAT requestedInternal = g_settings.internalFp16 ? DXGI_FORMAT_R16G16B16A16_FLOAT : fmt;
+    const bool bloomRequested = g_settings.bloomEnabled && g_settings.bloomIntensity > 0.001f;
+    const bool localHdrRequested = g_settings.hdrLocal > 0.001f;
+    const bool blackPointRequested = shaders::TuneHdrBlack(g_settings.hdrBlack) > 0.001f;
+    const bool autoHdrRequested = g_settings.hdrMode == 2 && g_settings.autoHdrStrength > 0.001f;
+    const bool autoHdrNeedsIntermediate = autoHdrRequested && !shaders::CanMergeAutoHdr(g_settings);
+    // In a merged/no-bloom path the final shader already writes display-ready
+    // values. Keeping an FP16 intermediate only forces a second full-screen
+    // composite; use the swap-chain format and copy the result instead.
+    const bool needsFp16Intermediate =
+        bloomRequested || localHdrRequested || blackPointRequested || autoHdrNeedsIntermediate;
+    DXGI_FORMAT requestedInternal =
+        (g_settings.internalFp16 && needsFp16Intermediate) ? DXGI_FORMAT_R16G16B16A16_FLOAT : fmt;
     if (requestedInternal != fmt) {
         D3D12_FEATURE_DATA_FORMAT_SUPPORT fs = {};
         fs.Format = requestedInternal;
@@ -826,19 +847,15 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         outputColorSpaceInit_ = true;
     } else if (!outputColorSpaceInit_ || wantPq != outputPq_) {
         bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
-        if (!ok && wantPq) {
-            if (fmtFlags.isPq) {
-                // The game already presents PQ; do not recode it as SDR just
-                // because our CheckColorSpaceSupport call failed on a wrapper.
-                outputPq_ = true;
-                logg::Write("HDR output: keeping the game's native PQ swap chain");
-            } else {
-                logg::Write("HDR output: PQ not supported by every active swap chain; using SDR");
-                hooks::SetAllSwapChainsColorSpace(false);
-                outputPq_ = false;
-            }
-        } else {
+        if (ok) {
             outputPq_ = wantPq;
+        } else {
+            // SetAllSwapChainsColorSpace is transactional. Match the shader to
+            // the primary chain's retained colour space instead of assuming
+            // that a partial PQ switch succeeded.
+            outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
+            logg::Write("HDR output: request %s unavailable; keeping current %s output",
+                        wantPq ? "HDR10 PQ" : "SDR", outputPq_ ? "HDR10 PQ" : "SDR");
         }
         outputColorSpaceInit_ = true;
         logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
@@ -849,14 +866,13 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     // frames after the primary, and the game may reset its colour space.
     if (!fmtFlags.isScRgb && ++colorSpaceTick_ >= 60) {
         colorSpaceTick_ = 0;
-        if (!hooks::SetAllSwapChainsColorSpace(outputPq_) && outputPq_ && !fmtFlags.isPq) {
-            outputPq_ = false;
-            hooks::SetAllSwapChainsColorSpace(false);
-            fmtFlags.outputPq = false;
+        if (!hooks::SetAllSwapChainsColorSpace(outputPq_)) {
+            outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
+            fmtFlags.outputPq = outputPq_;
         }
     }
     hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
-                                fmtFlags.displayHdr);
+                                fmtFlags.displayHdr, fmtFlags.isScRgb);
     auto captureHistogram = [&]() {
         if (!histVisible_ || (++histCounter_ % 60) != 0)
             return;
@@ -897,6 +913,15 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, effectivePeak, fmtFlags);
+    static bool loggedHdrTuning = false;
+    if (!loggedHdrTuning && (cbFull.hdrBlack > 0.001f || cbFull.hdrLocal > 0.001f ||
+                             (hdrMode == 2 && cbFull.autoHdrStrength > 0.001f))) {
+        loggedHdrTuning = true;
+        logg::Write("HDR tuning active: mode=%d flags=0x%X black=%.4f local=%.2f radius=%.1f "
+                    "autoStrength=%.2f target=%.2f boost=%.2f",
+                    hdrMode, static_cast<unsigned>(cbFull.flags), cbFull.hdrBlack, cbFull.hdrLocal,
+                    cbFull.hdrLocalRadius, cbFull.autoHdrStrength, cbFull.autoHdrTarget, cbFull.hdrBoost);
+    }
     static bool loggedPath = false;
     if (!loggedPath) {
         loggedPath = true;
@@ -947,25 +972,43 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     cl->DrawInstanced(3, 1, 0, 0);
 
     if (cbFull.flags & shaders::FLAG_MERGED) {
-        // The final pass already tone mapped/encoded. Blit rt1 to the back
-        // buffer through the composite shader: when rt1 is FP16 the formats no
-        // longer match, so CopyResource would fail.
-        auto m0 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_RENDER_TARGET,
-                                                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
-        D3D12_RESOURCE_BARRIER m01[] = { m0, m1 };
-        cl->ResourceBarrier(2, m01);
-        cl->SetGraphicsRootDescriptorTable(1, SrvGpu(kSrvRt1));
-        D3D12_CPU_DESCRIPTOR_HANDLE hMergedBb = RtvCpu(bbIndex);
-        cl->OMSetRenderTargets(1, &hMergedBb, FALSE, nullptr);
-        cl->RSSetViewports(1, &fullVp);
-        cl->RSSetScissorRects(1, &fullSc);
-        cl->SetPipelineState(psoComposite_);
-        cl->DrawInstanced(3, 1, 0, 0);
-        auto m2 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
-        cl->ResourceBarrier(1, &m2);
+        if (internalFmt_ == fmt_) {
+            // The final pass already tone mapped/encoded. Matching the
+            // intermediate to the swap-chain format lets us copy instead of
+            // shading a second full-screen composite pass.
+            auto m0 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                           D3D12_RESOURCE_STATE_COPY_SOURCE);
+            auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                           D3D12_RESOURCE_STATE_COPY_DEST);
+            D3D12_RESOURCE_BARRIER m01[] = { m0, m1 };
+            cl->ResourceBarrier(2, m01);
+            cl->CopyResource(backbuffer, rt1_);
+            auto m2 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+            auto m3 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+            D3D12_RESOURCE_BARRIER m23[] = { m2, m3 };
+            cl->ResourceBarrier(2, m23);
+        } else {
+            // Safe fallback for a mode change without pipeline recreation or a
+            // swap chain that cannot use a same-format intermediate.
+            auto m0 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+            D3D12_RESOURCE_BARRIER m01[] = { m0, m1 };
+            cl->ResourceBarrier(2, m01);
+            cl->SetGraphicsRootDescriptorTable(1, SrvGpu(kSrvRt1));
+            D3D12_CPU_DESCRIPTOR_HANDLE hMergedBb = RtvCpu(bbIndex);
+            cl->OMSetRenderTargets(1, &hMergedBb, FALSE, nullptr);
+            cl->RSSetViewports(1, &fullVp);
+            cl->RSSetScissorRects(1, &fullSc);
+            cl->SetPipelineState(psoComposite_);
+            cl->DrawInstanced(3, 1, 0, 0);
+            auto m2 = CD3DX12_RESOURCE_BARRIER::Transition(rt1_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+            cl->ResourceBarrier(1, &m2);
+        }
         captureHistogram();
         return;
     }
@@ -1084,6 +1127,14 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         g_guardStable = false;
         g_guardFrames = 0;
         settings::SetInt("FilterGuard", 0);
+    }
+    if (!wantFilter) {
+        // HDR10 PQ is only ours while the filter is active. Restore the game's
+        // declared (or default SDR) space before the unfiltered frame is shown.
+        hooks::RestoreGameSwapChainsColorSpace();
+        outputColorSpaceInit_ = false;
+        outputPq_ = false;
+        colorSpaceTick_ = 0;
     }
     if (!wantFilter && !wantMenu)
         return; // zero-overhead passthrough

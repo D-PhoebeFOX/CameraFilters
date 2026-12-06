@@ -1,3 +1,36 @@
+## CameraFilters v3.1.0 (2026-12-06)
+
+HDR output, AutoHDR, filter-off restoration and default sharpening fixes.
+
+### Fixes
+
+- Restores each active DXGI output to the game's original color space (or SDR
+  default) immediately when filters are disabled; failed color-space changes
+  are rolled back transactionally.
+- Activates HDR10 PQ even when all other filters and tone curves are neutral.
+- Corrects scRGB menu/readout labeling and avoids reporting it as SDR.
+- Makes HDR black lift, local tone mapping, AutoHDR radius/strength/target,
+  HDR boost and peak controls effective on the tested shader paths, including
+  RenoDRT.
+- Sets CAS as the default sharpen method for new/missing settings and reset.
+- Fuses AutoHDR into the D3D11/D3D12 final pass only when preceding grading is
+  neutral, preserving the same local-luminance interpretation as the two-pass
+  path. D3D12 avoids a second full-screen composite where same-format copying
+  is safe.
+- Vulkan preserves its swap-chain creation color space; forcing PQ from an SDR
+  Vulkan swap chain is unavailable and is surfaced in the HDR status UI.
+
+### Validation and distribution
+
+- `tools\run_tests.bat`: **59/59 PASS**, three consecutive runs.
+- NTE live test: filter-off restored SDR/G22 without restarting; XeFG x4 stayed
+  active. D3D12 timestamp queries were unavailable, so no GPU-ms claim is made.
+- License notices retain MIT attribution for RenoDX/RenoFX references; no
+  RenoFX source was copied. See `CREDITS.md`, `THIRD_PARTY_NOTICES.md`, and
+  `LICENSES/`.
+- Windows x64 ASI: 3,189,760 bytes
+- SHA-256: `AE968A9C83FEF309DC2CB87E1175B6230B958FD6DCF437E475EFC13C8B1243A6`
+
 ## CameraFilters v3.0.2 (2026-12-05)
 
 Performance hotfix for the one-time FPS drop when the first preset is selected.

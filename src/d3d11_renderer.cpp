@@ -105,7 +105,17 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
         f.isSrgbUnorm = true;
     }
     f.allowMerged = true; // single-pass path writes the back buffer directly
+    f.allowAutoHdrMerged = true;
     return f;
+}
+
+bool CurrentOutputIsPq(IDXGISwapChain* sc, bool fallback)
+{
+    DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    if (!hooks::QuerySwapChainColorSpace(sc, &cs))
+        return fallback;
+    return cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+           cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
 }
 
 luminance_readback::Format ReadbackFormatFromDxgi(DXGI_FORMAT fmt)
@@ -570,19 +580,15 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
         outputColorSpaceInit_ = true;
     } else if (!outputColorSpaceInit_ || wantPq != outputPq_) {
         bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
-        if (!ok && wantPq) {
-            if (fmtFlags.isPq) {
-                // The game already presents PQ; do not recode it as SDR just
-                // because our CheckColorSpaceSupport call failed on a wrapper.
-                outputPq_ = true;
-                logg::Write("HDR output: keeping the game's native PQ swap chain");
-            } else {
-                logg::Write("HDR output: PQ not supported by every active swap chain; using SDR");
-                hooks::SetAllSwapChainsColorSpace(false);
-                outputPq_ = false;
-            }
-        } else {
+        if (ok) {
             outputPq_ = wantPq;
+        } else {
+            // SetAllSwapChainsColorSpace is transactional. Match the shader to
+            // the primary chain's retained colour space instead of assuming
+            // that a partial PQ switch succeeded.
+            outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
+            logg::Write("HDR output: request %s unavailable; keeping current %s output",
+                        wantPq ? "HDR10 PQ" : "SDR", outputPq_ ? "HDR10 PQ" : "SDR");
         }
         outputColorSpaceInit_ = true;
         logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
@@ -591,14 +597,13 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     fmtFlags.outputPq = outputPq_;
     if (!fmtFlags.isScRgb && ++colorSpaceTick_ >= 60) {
         colorSpaceTick_ = 0;
-        if (!hooks::SetAllSwapChainsColorSpace(outputPq_) && outputPq_ && !fmtFlags.isPq) {
-            outputPq_ = false;
-            hooks::SetAllSwapChainsColorSpace(false);
-            fmtFlags.outputPq = false;
+        if (!hooks::SetAllSwapChainsColorSpace(outputPq_)) {
+            outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
+            fmtFlags.outputPq = outputPq_;
         }
     }
     hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
-                                fmtFlags.displayHdr);
+                                fmtFlags.displayHdr, fmtFlags.isScRgb);
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::FillCB(cb, g_settings, frame_++, bd.Width, bd.Height, lutSize_, effectivePeak, fmtFlags);
@@ -815,6 +820,14 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         g_guardStable = false;
         g_guardFrames = 0;
         settings::SetInt("FilterGuard", 0);
+    }
+    if (!wantFilter) {
+        // HDR10 PQ is only ours while the filter is active. Restore the game's
+        // declared (or default SDR) space before the unfiltered frame is shown.
+        hooks::RestoreGameSwapChainsColorSpace();
+        outputColorSpaceInit_ = false;
+        outputPq_ = false;
+        colorSpaceTick_ = 0;
     }
     if (!wantFilter && !wantMenu)
         return;

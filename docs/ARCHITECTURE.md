@@ -38,20 +38,20 @@ game Present / QueuePresent
   returns false and the renderers return before acquiring a back buffer or
   building pipelines — **zero extra GPU passes**. `ForceFilter=1` overrides it
   for tests/debugging.
-- **Merged path** (no bloom / AutoHDR / HDR local tone): **1 full-resolution
-  pass** that also tone maps, encodes and applies the LUT, plus one full-res copy
-  (`rt1` → back buffer) on D3D12/Vulkan. D3D11 writes the back buffer directly.
-  Vulkan uses this path too; its composite pass becomes a blit.
-- **Two-pass fallback** (bloom / AutoHDR / HDR local tone): 2 full-resolution
-  passes, plus 3 half-resolution passes when bloom is on.
+- **Merged path** (no bloom / HDR local tone): **1 full-resolution pass** that
+  also tone maps, encodes and applies the LUT. D3D11 writes the back buffer
+  directly; D3D12 copies same-format `rt1` to the back buffer. AutoHDR can fuse
+  only when all preceding grading/spatial operations are neutral; Vulkan keeps
+  its tested two-pass path.
+- **Two-pass fallback** (bloom / HDR local tone, and Vulkan AutoHDR): 2
+  full-resolution passes, plus 3 half-resolution passes when bloom is on.
 - **D3D11:** one extra full-resolution `CopyResource`, because flip-model back
   buffers are usually not created with `D3D11_BIND_SHADER_RESOURCE`.
 - **D3D12 / Vulkan:** the swap-chain image is transitioned to an SRV and sampled
   directly, so no source copy is needed.
-- **UI/HUD mask:** when active, both full-resolution passes compute one 13-tap
-  `thin` value (9 taps in half-rate mode). The grade/LUT use `thin` only, while sharpen/clarity/bloom/
-  grain/vignette/DoF use `max(thin, edge band)`, so the edge band never leaves
-  an ungraded frame around the picture.
+- **UI/HUD mask:** when active, the final pass computes one 13-tap `thin` value
+  (9 taps in half-rate mode). The grade/LUT use `thin` only; the composite uses
+  only the cheap edge band, so the mask is not recomputed across both passes.
 
 ## Backend notes
 

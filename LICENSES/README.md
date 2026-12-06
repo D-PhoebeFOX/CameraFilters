@@ -24,6 +24,7 @@ where the upstream project uses that layout.
 | [ReShade](https://github.com/crosire/reshade) | BSD-3-Clause | Effect ordering, `.cube` LUT convention, preset UX |
 | [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT | Contrast-adaptive sharpening concept; the shader here is a simplified independent 5-tap cross |
 | [RenoDX](https://github.com/clshortfuse/renodx) | MIT | RenoDRT Hermite rolloff (adapted in the shaders) plus DICE/Frostbite/film-grain/tetrahedral-LUT/grading technique references |
+| [RenoFX](https://github.com/clshortfuse/renofx) | MIT | SDR-to-HDR paper-white/peak/boost and swap-chain workflow concepts; original CameraFilters implementation |
 | Krzysztof Narkowicz (ACES fit) | — | The ACES filmic tone-curve constants |
 
 No OpenRR-ASI, ReShade, or FidelityFX source code is present in this repository

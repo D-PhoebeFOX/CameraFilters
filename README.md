@@ -27,9 +27,11 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 - **RenoDRT full**: highlights/shadows/contrast/flare, Hermite rolloff, OkLab
   dechroma/saturation/hue correction.
 - **HDR display management**: peak, SDR white, Windows HDR state and a toggle.
-- **SDR-to-HDR output**: HDR10 PQ / AutoHDR switch every active swap chain
-  (including OptiScaler frame generation) to HDR10 PQ and upgrade an SDR game;
-  the advanced `HdrContainer` key only overrides a missed input declaration.
+- **SDR-to-HDR output**: on D3D11/D3D12, HDR10 PQ / AutoHDR switch the primary
+  and active OptiScaler FG DXGI swap chains to PQ and upgrade SDR input. Vulkan
+  uses the color space selected when its swap chain was created; an SDR Vulkan
+  chain cannot be upgraded in place and the HDR tab reports the fallback.
+  Advanced `HdrContainer` only overrides a missed input declaration.
 - **FP16 intermediate targets** for the graded/bloom passes.
 - **Shader dump / hot reload** (D3D11/D3D12), a CPU tone-curve preview and a
   real three-backend HDR luminance histogram.
@@ -68,11 +70,11 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
   crossfade when applied.
 - **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
   gentler contrast and saturation controls.
-- **Performance**: HUD mask 42 → 13 taps, DoF 24 → 12, deband 8 → 4,
-  HDR local 9 → 5, bloom 5 → 1 PQ decode. On D3D11/D3D12 the grade and tone
-  map are merged into one full-resolution pass when bloom/AutoHDR/local tone are
-  off. LUTs are also merged now; Vulkan uses the same merged path and a blit into
-  the swapchain.
+- **Performance**: HUD mask 13 (9 half-rate) taps, DoF 24 → 12, deband 8 → 4,
+  HDR local 9 → 5, bloom 5 → 1 PQ decode. D3D11/D3D12 fuse AutoHDR only when
+  grading/effects leave its local luminance estimate unchanged; D3D12 copies a
+  same-format result instead of shading a second full-screen composite. Vulkan
+  keeps its tested two-pass AutoHDR path.
 
 The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
 
@@ -97,7 +99,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
 | Distribution | **one ASI, ~3.0 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **51/51 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **59/59 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
@@ -106,7 +108,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | --- | --- |
 | Color | Exposure, temperature, tint, brightness, contrast, saturation/vibrance, gamma |
 | Advanced color | Lift / Gamma / Gain, Levels, ACES / Reinhard / Filmic / RenoDRT / DICE / Frostbite / Neutral, highlights, shadows, midtone contrast, hue shift |
-| Sharpen | Unsharp mask or CAS (contrast-adaptive sharpening) |
+| Sharpen | CAS (default) or unsharp mask (contrast-adaptive sharpening) |
 | Deband | Edge-preserving 3×3 average for gradient banding |
 | Clarity | Local contrast |
 | Bloom | Threshold / intensity / radius + multi-scale (5-tap) glow |

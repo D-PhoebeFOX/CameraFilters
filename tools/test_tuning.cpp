@@ -4,6 +4,7 @@
 #include <cstdio>
 
 #include "presets.h"
+#include "filter.h"
 #include "shaders_hlsl.h"
 
 namespace {
@@ -42,6 +43,7 @@ int main()
     check("exposure(1.0)", TuneExposure(1.0f), 0.50f);
     check("brightness(1.0)", TuneBrightness(1.0f), 0.15f);
     check("hdr-black(0.1)", TuneHdrBlack(0.1f), 0.015f);
+    check("default CAS", cfx::Settings().casEnabled ? 1.0f : 0.0f, 1.0f);
 
     // Every preset must stay inside the slider ranges it writes to.
     auto range = [&](const char* name, float value, float lo, float hi) {

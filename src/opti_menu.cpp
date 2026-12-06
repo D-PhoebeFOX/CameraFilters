@@ -784,8 +784,8 @@ void DrawSharpenSection()
     if (g_api->SameLine)
         g_api->SameLine();
     if (g_api->Button && g_api->Button(i18n::Tr3("Reset##CasEnable", "重置##CasEnable", "リセット##CasEnable"))) {
-        g_settings.casEnabled = false;
-        settings::SetBool("CasEnable", false);
+        g_settings.casEnabled = true;
+        settings::SetBool("CasEnable", true);
     }
     if (g_api->SameLine)
         g_api->SameLine();
@@ -1342,8 +1342,9 @@ void DrawHdrSection()
         char pbuf[192];
         snprintf(pbuf, sizeof(pbuf), "%s: %s | %s: %s",
                  i18n::Tr3("Output", "输出", "出力"),
-                 hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
-                       : i18n::Tr3("SDR", "SDR", "SDR"),
+                  hc.scRgb ? i18n::Tr3("scRGB", "scRGB", "scRGB")
+                           : (hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
+                                    : i18n::Tr3("SDR", "SDR", "SDR")),
                  i18n::Tr3("Input", "输入", "入力"),
                  hc.inputPq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
                             : (hc.known ? i18n::Tr3("SDR", "SDR", "SDR")
@@ -1356,7 +1357,7 @@ void DrawHdrSection()
                                    "ゲームが HDR 色空間を宣言していないため、自動は SDR として扱います。"
                                    "HDR10 PQ / オート HDR は HDR にアップグレードします。"));
         }
-        if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq) {
+        if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq && !hc.scRgb) {
             TextColored(1.0f, 0.70f, 0.20f, 1.0f,
                         i18n::Tr3("HDR output is not available for this swap chain; using SDR.",
                                   "此交换链不支持 HDR 输出；当前使用 SDR。",

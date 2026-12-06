@@ -57,6 +57,9 @@ bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TY
 // format/display does not support the requested space.
 bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq);
 bool SetAllSwapChainsColorSpace(bool pq);
+// Restore each active output to the colour space last requested by the game.
+// If the game never declared one, restore DXGI's SDR/G22 default.
+bool RestoreGameSwapChainsColorSpace();
 
 // Last resolved HDR/container state, published by the active backend for the
 // menu readout. `pq` is the pipeline decision (after the container override and
@@ -67,10 +70,11 @@ struct HdrContainerState {
     bool known = false;   // the game declared its input colour space
     bool inputPq = false; // the game's input is HDR10 PQ
     bool pq = false;      // our output is HDR10 PQ
+    bool scRgb = false;   // output remains linear scRGB
     bool tenBit = false;
     bool displayHdr = false;
 };
-void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, bool displayHdr);
+void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, bool displayHdr, bool scRgb);
 HdrContainerState HdrContainer();
 
 // D3D12 context. The device is captured from the factory's CreateSwapChain

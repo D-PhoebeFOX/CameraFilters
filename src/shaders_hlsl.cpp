@@ -714,16 +714,28 @@ float3 DecodeToWorkLinear(float3 c)
 
 // Soft-shoulder tone mapping: identity below `knee`, exponential roll-off
 // above it, asymptotic to the display peak.
-float3 ToneMapDisplayLinear(float3 L, float knee)
+float3 ToneMapDisplayLinearNoBlack(float3 L, float knee)
 {
     float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
     peakRel = max(peakRel, 1.0);
-    float black = saturate(hdrBlack);
-    L = max(L - black, 0.0) / max(1.0 - black, 1e-3);
     float3 over = max(L - knee, 0.0);
     float range = max(peakRel - knee, 1e-3);
     float3 soft = knee + range * (1.0 - exp(-over / range));
     return L + (soft - L) * step(1e-6, over);
+}
+
+float3 LiftHdrBlack(float3 L)
+{
+    // Lift dark values toward paper white while leaving highlights alone.
+    // The old subtract/divide implementation crushed the blacks despite the
+    // control being labelled as a lift.
+    float black = saturate(hdrBlack);
+    return L + black * (1.0 - saturate(L));
+}
+
+float3 ToneMapDisplayLinear(float3 L, float knee)
+{
+    return ToneMapDisplayLinearNoBlack(LiftHdrBlack(L), knee);
 }
 
 float3 ApplyColorGrading(float3 c)
@@ -1033,6 +1045,20 @@ float3 GradeWork(float3 raw, float hud)
     return c; // linear for HDR/sRGB, encoded for plain UNORM SDR
 }
 
+float3 DecodeAutoHdrInput(float3 raw)
+{
+    // AutoHDR estimates SDR source luminance before the HDR expansion. Native
+    // PQ/scRGB inputs already carry linearizable HDR values.
+    if (flags & FLAG_SDR_IN_HDR)
+    {
+        float3 c = SRGBToLinear(raw);
+        if (flags & FLAG_PQ)
+            c = BT709ToBT2020(c);
+        return c;
+    }
+    return DecodeToWorkLinear(raw);
+}
+
 // Encode a work colour back into the container (two-pass final -> rt1).
 float3 EncodeWork(float3 c)
 {
@@ -1138,6 +1164,31 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             float peakRel = max(hdrPeakNits, hdrPaperWhite) / max(hdrPaperWhite, 1.0);
             peakRel = max(peakRel, 1.0);
             float knee = peakRel * 0.85;
+            if (flags & FLAG_AUTOHDR)
+            {
+                // Fuse AutoHDR into the final pass. The previous D3D12 path
+                // graded the whole frame to FP16, then ran another full-screen
+                // composite solely to calculate this local gain and encode PQ.
+                // Sampling four source neighbours here avoids those extra
+                // full-frame writes/reads and the second draw.
+                float2 o = texelSize * max(hdrLocalRadius, 1.0);
+                const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+                float sum = dot(DecodeAutoHdrInput(raw), lumaW);
+                sum += dot(DecodeAutoHdrInput(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb), lumaW);
+                sum += dot(DecodeAutoHdrInput(tColor.SampleLevel(sLinear, uv - float2(o.x, 0.0), 0.0).rgb), lumaW);
+                sum += dot(DecodeAutoHdrInput(tColor.SampleLevel(sLinear, uv + float2(0.0, o.y), 0.0).rgb), lumaW);
+                sum += dot(DecodeAutoHdrInput(tColor.SampleLevel(sLinear, uv - float2(0.0, o.y), 0.0).rgb), lumaW);
+                float avg = sum / 5.0;
+                float strength = saturate(autoHdrStrength);
+                float target = clamp(autoHdrTarget, 0.10, 0.30);
+                float gain = clamp(target / max(avg, 1e-4), 1.0, 1.6);
+                float luma = dot(c, lumaW);
+                float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
+                float blackGuard = smoothstep(0.0, 0.01, avg);
+                gain = 1.0 + (gain - 1.0) * highlightGuard * blackGuard;
+                c *= lerp(1.0, gain, strength * (1.0 - hudGrade));
+                knee = lerp(knee, peakRel * 0.75, strength * 0.25);
+            }
             if ((flags & FLAG_RENODRT) == 0)
             {
                 // Native HDR: a higher paper white brightens the image. SDR-in-HDR
@@ -1309,7 +1360,9 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             // AutoHDR uses a wider 9-tap local average so it adapts to the
             // local scene instead of a single pixel. Pure Local tone map keeps
             // its own radius.
-            float radius = autoHdr ? max(hdrLocalRadius, 24.0) : hdrLocalRadius;
+            // Honour the user's radius in AutoHDR too. The old 24 px minimum
+            // silently made the Local radius control ineffective.
+            float radius = max(hdrLocalRadius, 1.0);
             float2 o = texelSize * max(radius, 1.0);
             const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
             // 5-tap cross: enough for a local average at a 24 px radius and much
@@ -1341,7 +1394,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         }
 
         if (hdrLocal > 0.001)
-            knee = lerp(peakRel * 0.85, peakRel * 0.55, saturate(avg / max(peakRel, 1e-3)) * hdrLocal);
+            knee = lerp(peakRel * 0.85, peakRel * 0.55,
+                        saturate(avg / 0.18) * hdrLocal);
 
         if ((flags & FLAG_RENODRT) == 0)
         {
@@ -1355,6 +1409,21 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
 
             c = ToneMapDisplayLinear(c, knee);
+        }
+        else if (hdrBlack > 0.001 || hdrLocal > 0.001)
+        {
+            // RenoDRT already supplies its own global shoulder. Keep the HDR
+            // black/local controls active without applying a second global
+            // shoulder when their sliders are at neutral.
+            if (hdrBlack > 0.001)
+                c = LiftHdrBlack(c);
+            if (hdrLocal > 0.001) {
+                const float localLuma = dot(c, float3(0.2126, 0.7152, 0.0722));
+                const float highlightWeight = smoothstep(0.18, 0.9, localLuma);
+                const float compression = rcp(1.0 + max(avg - 0.18, 0.0) * hdrLocal);
+                c *= lerp(1.0, compression, highlightWeight);
+                c = ToneMapDisplayLinearNoBlack(c, knee);
+            }
         }
         if ((flags & FLAG_RENODRT) && (flags & FLAG_BLOOM))
             c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
@@ -1426,11 +1495,31 @@ bool NeedsFilter(const Settings& s)
     // configuration stays zero-cost when nobody can see the histogram.
 
     // HDR pipeline changes that are visible even without a creative effect.
-    if (s.hdrMode == 2 || s.hdrMode == 3 || s.hdrLocal > 0.001f || s.hdrBlack > 0.001f ||
+    if (s.hdrMode == 1 || s.hdrMode == 2 || s.hdrMode == 3 ||
+        s.hdrLocal > 0.001f || s.hdrBlack > 0.001f ||
         std::fabs(s.hdrPaperWhite - 203.0f) > 0.01f || std::fabs(s.hdrPeakNits - 1000.0f) > 0.01f)
         return true;
 
     return false;
+}
+
+bool CanMergeAutoHdr(const Settings& s)
+{
+    const auto closeTo = [](float a, float b) { return std::fabs(a - b) <= 1e-4f; };
+    // The fused shader estimates local luminance from the source image.
+    // The two-pass reference estimates it after GradeWork; only fuse when the
+    // operations before that estimate are identity, otherwise keep the exact
+    // graded-image analysis path.
+    return s.toneCurve == 0 && !s.advancedColor && !s.lutPath[0] &&
+           closeTo(s.exposure, 0.0f) && closeTo(s.temperature, 0.0f) && closeTo(s.tint, 0.0f) &&
+           closeTo(s.brightness, 0.0f) && closeTo(s.contrast, 1.0f) && closeTo(s.saturation, 1.0f) &&
+           closeTo(s.gamma, 1.0f) && closeTo(s.highlights, 0.0f) && closeTo(s.shadows, 0.0f) &&
+           closeTo(s.midtoneContrast, 1.0f) && closeTo(s.hueShift, 0.0f) && s.hdrBoost <= 1.001f &&
+           s.sharpenAmount <= 0.001f && s.clarity <= 0.001f && !s.debandEnabled &&
+           s.vignetteStrength <= 0.001f && s.grainAmount <= 0.001f &&
+           !(s.bloomEnabled && s.bloomIntensity > 0.001f) &&
+           !(s.dofEnabled && s.dofStrength > 0.001f) &&
+           (!s.hudProtectEnabled || s.hudProtect <= 0.001f);
 }
 
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
@@ -1521,7 +1610,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     // two-pass pipeline. LUTs are applied by the final shader itself, so they
     // no longer force a second pass.
     if (fmtFlags.allowMerged && !(cb.flags & FLAG_BLOOM) &&
-        !(cb.flags & FLAG_AUTOHDR) && s.hdrLocal <= 0.001f)
+        (!(cb.flags & FLAG_AUTOHDR) ||
+         (fmtFlags.allowAutoHdrMerged && CanMergeAutoHdr(s))) &&
+        s.hdrLocal <= 0.001f && TuneHdrBlack(s.hdrBlack) <= 0.001f)
         cb.flags |= FLAG_MERGED;
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
@@ -1614,6 +1705,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.renoPad1 = 0.0f;
     cb.renoPad2 = 0.0f;
     cb.renoPad3 = 0.0f;
+
 }
 
 } // namespace shaders

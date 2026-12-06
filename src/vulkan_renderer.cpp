@@ -1210,7 +1210,8 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     // whatever the swap chain was created with; PQ only when it is already PQ.
     fmtFlags.outputPq = is10Bit && fmtFlags.isPq;
     histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
-    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, histPq_, is10Bit, fmtFlags.displayHdr);
+    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, histPq_, is10Bit,
+                                fmtFlags.displayHdr, fmtFlags.isScRgb);
     histScRgb_ = fmtFlags.isScRgb;
     histSrgb_ = fmtFlags.isSrgbUnorm;
 

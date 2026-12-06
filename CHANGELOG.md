@@ -1,13 +1,47 @@
 # Changelog
 
-## Unreleased
+## v3.1.0 — 2026-12-06
+
+### Filter-off HDR restore, HDR controls, and D3D12/AutoHDR hot-path fix
+
+- **Turning filters off restores the game's color space** on the primary and
+  OptiScaler FG swap chains. Unfiltered frames are no longer left in PQ; the
+  passthrough path only checks an atomic flag and does not allocate per frame.
+- **AutoHDR is fused into the D3D11/D3D12 final pass** only when grading and
+  spatial effects leave its local luminance estimate unchanged. D3D12 uses a
+  same-format intermediate plus copy instead of a second full-screen composite.
+  Vulkan keeps its existing two-pass path.
+- **Neutral HDR10 PQ now activates filtering** even when the tone curve and all
+  other effects are neutral; previously `NeedsFilter()` omitted `HdrMode=1`.
+- **scRGB is identified as HDR in the menu**, not mislabeled as SDR.
+- **Swap-chain color-space changes are transactional**: on a failed multi-chain
+  request, already changed chains are rolled back before output encoding is
+  resolved from the primary chain.
+- **FP16 is retained for HDR black-point processing** when that option is on,
+  even though the feature requires the two-pass composite.
+- **HDR controls now work with RenoDRT**: HDR black lift and local tone mapping
+  were skipped by the RenoDRT branch; `HdrLocalRadius` had been forced to at
+  least 24 px; the black-point merge decision also inspected the zero-initialized
+  CB instead of the setting. All are fixed and covered by pixel tests.
+- **CAS is the default sharpen mode**, including missing-key INI loads and reset.
+- **DXBC embedding is rebuilt by both build scripts** from the current shared HLSL,
+  preventing a release ASI from shipping stale embedded shaders after a shader
+  source change.
+- NTE live A/B: disabling filters logged `HDR output: restored game colour
+  space=0`; the SDR title image returned without restarting and XeFG x4 remained
+  active. Frame-rate samples varied with scene/preset state; the plugin's
+  `PerfLog` does not recognize this XeFG chain (`fg=0`) and D3D12 GPU timestamp
+  timing was unavailable, so no benchmark claim is made.
+- Offline suite: **59/59 PASS**. Added HDR10-neutral activation, boost, peak,
+  black-point, local-map, AutoHDR strength, radius and fused-path pixel checks.
 
 ### SDR-to-HDR output, FG swap-chain colour space, and UI simplification
 
-- **HDR10 PQ / AutoHDR now actually switch the output to HDR10 PQ.** The
-  renderer calls `SetColorSpace1` on **every active swap chain** (including
-  OptiScaler's frame-generation output), so a PQ primary is no longer presented
-  through an SDR FG swap chain (the washed-out/raised-black HDR bug).
+- **HDR10 PQ / AutoHDR now actually switch DXGI output to HDR10 PQ.** The
+  D3D11/D3D12 renderer calls `SetColorSpace1` on the primary and active
+  OptiScaler FG swap chains, so a PQ primary is no longer presented through an
+  SDR FG swap chain. Vulkan keeps the color space selected at swap-chain
+  creation; an SDR Vulkan chain cannot be upgraded in place.
 - **SDR games are converted instead of being misread as PQ.** An SDR input is
   decoded as sRGB, expanded toward the display peak, and encoded to PQ. This is
   what AutoHDR was supposed to do; it now works with the SDR container too.

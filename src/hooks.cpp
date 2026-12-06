@@ -111,6 +111,7 @@ std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_swapChainColorSpace
 // not make us believe the game now renders in that space.
 std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_gameColorSpaces;
 thread_local bool g_oursColorSpaceChange = false;
+std::atomic<bool> g_outputColorSpaceOverrideActive{ false };
 
 // The first presenting swap chain is the game's main one. Frame-generation
 // plugins (OptiScaler FG, XeFG, FSR FG) create a secondary swap chain with
@@ -1890,15 +1891,13 @@ bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TY
     return true;
 }
 
-bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq)
+bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TYPE cs)
 {
     if (!swapChain)
         return false;
     IDXGISwapChain3* sc3 = nullptr;
     if (FAILED(swapChain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3))) || !sc3)
         return false;
-    const DXGI_COLOR_SPACE_TYPE cs = pq ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
-                                        : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
     UINT support = 0;
     bool ok = SUCCEEDED(sc3->CheckColorSpaceSupport(cs, &support)) &&
               (support & DXGI_SWAP_CHAIN_COLOR_SPACE_SUPPORT_FLAG_PRESENT) != 0;
@@ -1915,9 +1914,24 @@ bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq)
     return ok;
 }
 
+bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq)
+{
+    return SetSwapChainColorSpace(swapChain, pq ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                                               : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
+}
+
 bool SetAllSwapChainsColorSpace(bool pq)
 {
-    std::vector<IDXGISwapChain*> chains;
+    struct Change {
+        IDXGISwapChain* swapChain;
+        DXGI_COLOR_SPACE_TYPE previous;
+        DXGI_COLOR_SPACE_TYPE desired;
+        bool attempted;
+    };
+    std::vector<Change> chains;
+    const DXGI_COLOR_SPACE_TYPE desired =
+        pq ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    const bool wasOverrideActive = g_outputColorSpaceOverrideActive.load(std::memory_order_acquire);
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         // Only the game's primary output and OptiScaler's frame-generation
@@ -1927,30 +1941,123 @@ bool SetAllSwapChainsColorSpace(bool pq)
         auto addUnique = [&](IDXGISwapChain* sc) {
             if (!sc)
                 return;
-            for (auto* c : chains)
-                if (c == sc)
+            for (const auto& c : chains)
+                if (c.swapChain == sc)
                     return;
+            DXGI_COLOR_SPACE_TYPE previous = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+            const auto current = g_swapChainColorSpaces.find(sc);
+            if (current != g_swapChainColorSpaces.end()) {
+                previous = current->second;
+            } else {
+                const auto game = g_gameColorSpaces.find(sc);
+                if (game != g_gameColorSpaces.end())
+                    previous = game->second;
+            }
             sc->AddRef();
-            chains.push_back(sc);
+            chains.push_back({ sc, previous, desired, false });
         };
         addUnique(g_primarySwapChain);
         addUnique(g_filterSwapChain);
     }
     bool ok = !chains.empty();
-    for (auto* sc : chains) {
-        if (!SetSwapChainColorSpace(sc, pq))
+    size_t attempted = 0;
+    for (; attempted < chains.size(); ++attempted) {
+        auto& change = chains[attempted];
+        if (change.previous == change.desired)
+            continue;
+        change.attempted = true;
+        if (!SetSwapChainColorSpace(change.swapChain, change.desired)) {
             ok = false;
-        sc->Release();
+            ++attempted; // include the failing call in the best-effort rollback
+            break;
+        }
+    }
+
+    bool rollbackOk = true;
+    if (!ok) {
+        while (attempted > 0) {
+            auto& change = chains[--attempted];
+            if (change.attempted && !SetSwapChainColorSpace(change.swapChain, change.previous))
+                rollbackOk = false;
+        }
+        logg::Write("HDR output: colour-space change failed; rollback %s",
+                    rollbackOk ? "complete" : "incomplete");
+    }
+    for (const auto& change : chains)
+        change.swapChain->Release();
+
+    if (ok && !chains.empty()) {
+        g_outputColorSpaceOverrideActive.store(true, std::memory_order_release);
+    } else if (!ok) {
+        // Preserve a prior active override if the request was just a periodic
+        // reassert; if rollback itself failed, keep trying to restore on disable.
+        g_outputColorSpaceOverrideActive.store(!rollbackOk || wasOverrideActive, std::memory_order_release);
     }
     return ok;
 }
 
+bool RestoreGameSwapChainsColorSpace()
+{
+    // Keep the normal disabled-filter passthrough to one cheap atomic read.
+    if (!g_outputColorSpaceOverrideActive.load(std::memory_order_acquire))
+        return true;
+
+    struct RestoreTarget {
+        IDXGISwapChain* swapChain;
+        DXGI_COLOR_SPACE_TYPE colorSpace;
+        bool alreadySet;
+    };
+    RestoreTarget targets[2] = {};
+    size_t targetCount = 0;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        auto addUnique = [&](IDXGISwapChain* sc) {
+            if (!sc)
+                return;
+            for (size_t i = 0; i < targetCount; ++i)
+                if (targets[i].swapChain == sc)
+                    return;
+            if (targetCount >= sizeof(targets) / sizeof(targets[0]))
+                return;
+
+            DXGI_COLOR_SPACE_TYPE desired = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+            const auto game = g_gameColorSpaces.find(sc);
+            if (game != g_gameColorSpaces.end())
+                desired = game->second;
+            const auto current = g_swapChainColorSpaces.find(sc);
+            const bool alreadySet = current != g_swapChainColorSpaces.end() && current->second == desired;
+            sc->AddRef();
+            targets[targetCount++] = { sc, desired, alreadySet };
+        };
+        addUnique(g_primarySwapChain);
+        addUnique(g_filterSwapChain);
+    }
+
+    bool ok = targetCount != 0;
+    for (size_t i = 0; i < targetCount; ++i) {
+        const auto& target = targets[i];
+        if (!target.alreadySet) {
+            if (SetSwapChainColorSpace(target.swapChain, target.colorSpace)) {
+                logg::Write("HDR output: restored game colour space=%d", static_cast<int>(target.colorSpace));
+            } else {
+                ok = false;
+            }
+        }
+        target.swapChain->Release();
+    }
+    // Keep retrying on later presents if a wrapper temporarily rejects the
+    // restore; never leave an unfiltered frame in our PQ override.
+    if (ok || targetCount == 0)
+        g_outputColorSpaceOverrideActive.store(false, std::memory_order_release);
+    return ok;
+}
+
 namespace {
-// Bit 0 valid, 1 known, 2 inputPq, 3 outputPq, 4 tenBit, 5 displayHdr.
+// Bit 0 valid, 1 known, 2 inputPq, 3 outputPq, 4 tenBit, 5 displayHdr, 6 scRgb.
 std::atomic<uint32_t> g_hdrContainerBits{ 0 };
 } // namespace
 
-void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, bool displayHdr)
+void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, bool displayHdr, bool scRgb)
 {
     uint32_t bits = 1u; // valid
     if (known)
@@ -1963,6 +2070,8 @@ void SetHdrContainerState(bool known, bool inputPq, bool outputPq, bool tenBit, 
         bits |= 1u << 4;
     if (displayHdr)
         bits |= 1u << 5;
+    if (scRgb)
+        bits |= 1u << 6;
     g_hdrContainerBits.store(bits, std::memory_order_relaxed);
 }
 
@@ -1976,6 +2085,7 @@ HdrContainerState HdrContainer()
     s.pq = (bits & (1u << 3)) != 0;
     s.tenBit = (bits & (1u << 4)) != 0;
     s.displayHdr = (bits & (1u << 5)) != 0;
+    s.scRgb = (bits & (1u << 6)) != 0;
     return s;
 }
 

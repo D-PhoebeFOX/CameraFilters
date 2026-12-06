@@ -671,20 +671,19 @@ void DrawMenu()
         const auto hc = hooks::HdrContainer();
         if (hc.valid) {
             ImGui::TextDisabled("%s: %s | %s: %s", i18n::Tr3("Pipeline", "管线", "パイプライン"),
-                                hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
-                                      : (hc.tenBit ? i18n::Tr3("SDR (10-bit container)", "SDR（10 位容器）",
-                                                               "SDR（10bit コンテナ）")
-                                                   : i18n::Tr3("SDR (8-bit)", "SDR（8 位）", "SDR（8bit）")),
+                                hc.scRgb ? i18n::Tr3("scRGB", "scRGB", "scRGB")
+                                         : (hc.pq ? i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ")
+                                                  : (hc.tenBit ? i18n::Tr3("SDR (10-bit container)", "SDR（10 位容器）",
+                                                                "SDR（10bit コンテナ）")
+                                                               : i18n::Tr3("SDR (8-bit)", "SDR（8 位）", "SDR（8bit）"))),
                                 i18n::Tr3("container", "容器", "コンテナ"),
                                 hc.known ? i18n::Tr3("declared", "已声明", "宣言済み")
                                          : i18n::Tr3("not declared", "未声明", "未宣言"));
-            if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq) {
+            if ((g_settings.hdrMode == 1 || g_settings.hdrMode == 2) && !hc.pq && !hc.scRgb) {
                 ImGui::TextColored(ImVec4(1.0f, 0.70f, 0.20f, 1.0f), "%s",
-                                   i18n::Tr3("The container is SDR, so this HDR mode falls back to SDR. Set "
-                                             "Container override to HDR10 PQ only if the game really outputs PQ.",
-                                             "容器是 SDR，因此该 HDR 模式会回退到 SDR。只有当游戏确实输出 PQ 时，才把容器覆盖设为 HDR10 PQ。",
-                                             "コンテナが SDR のため、この HDR モードは SDR にフォールバックします。ゲームが実際に"
-                                             "PQ を出力する場合のみ、コンテナ上書きを HDR10 PQ にしてください。"));
+                                   i18n::Tr3("HDR output is not available for this swap chain; using SDR.",
+                                             "此交换链无法使用 HDR 输出，当前已回退到 SDR。",
+                                             "このスワップチェーンでは HDR 出力を利用できないため、SDR にフォールバックしています。"));
             }
         }
 
@@ -1358,7 +1357,7 @@ void LoadSettingsFromIni()
     g_settings.debandEnabled = GetBool("DebandEnable", false);
     g_settings.debandThreshold = GetFloat("DebandThreshold", 0.02f);
     g_settings.debandRadius = GetFloat("DebandRadius", 1.0f);
-    g_settings.casEnabled = GetBool("CasEnable", false);
+    g_settings.casEnabled = GetBool("CasEnable", true);
     g_settings.vibranceMode = GetBool("VibranceMode", false);
     g_settings.multiScaleBloom = GetBool("MultiScaleBloom", true);
     g_settings.srgbInput = GetBool("SrgbInput", false);

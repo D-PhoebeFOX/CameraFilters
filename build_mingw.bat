@@ -1,8 +1,7 @@
 @echo off
-rem Build CameraFilters.asi with MinGW-w64 (g++). No external libraries needed.
-rem Verified with w64devkit 2.11.0 (GCC 16.2.0). The Vulkan shader binaries
-rem (shaders\vk\*.o) are committed; rebuild them with tools\build_vk_shaders.bat
-rem only when the .glsl sources change.
+rem Build CameraFilters.asi with MinGW-w64 (g++). Regenerate embedded DXBC from
+rem current HLSL before building. Vulkan shader binaries are rebuilt only when
+rem their GLSL sources change (tools\build_vk_shaders.bat).
 setlocal
 cd /d "%~dp0"
 where g++ >nul 2>nul
@@ -15,6 +14,13 @@ rem Keep GCC temp files inside the project (some machines deny writes to the sys
 if not exist "%~dp0build_tmp" mkdir "%~dp0build_tmp"
 set "TMP=%~dp0build_tmp"
 set "TEMP=%~dp0build_tmp"
+
+g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE ^
+    -Isrc -I3rdparty\directx tools\embed_dxbc.cpp src\shaders_hlsl.cpp ^
+    src\shader_cache.cpp src\logg.cpp -o build_tmp\embed_dxbc.exe -ld3dcompiler_47
+if errorlevel 1 exit /b 1
+build_tmp\embed_dxbc.exe src\shaders_dxbc.h
+if errorlevel 1 exit /b 1
 
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -DUNICODE -D_UNICODE -D_M_X64 ^
     -DVK_USE_PLATFORM_WIN32_KHR -DCFX_HAVE_DX12_BACKEND -DCFX_HAVE_VULKAN_BACKEND ^

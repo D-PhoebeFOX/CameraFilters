@@ -13,6 +13,14 @@ if not exist "%~dp0build_tmp" mkdir "%~dp0build_tmp"
 set "TMP=%~dp0build_tmp"
 set "TEMP=%~dp0build_tmp"
 
+cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE ^
+   /Iinclude /Isrc /I3rdparty /I3rdparty\directx ^
+   tools\embed_dxbc.cpp src\shaders_hlsl.cpp src\shader_cache.cpp src\logg.cpp ^
+   /Fe:build_tmp\embed_dxbc.exe /link d3dcompiler.lib
+if errorlevel 1 exit /b 1
+build_tmp\embed_dxbc.exe src\shaders_dxbc.h
+if errorlevel 1 exit /b 1
+
 cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE /D_M_X64 ^
    /DVK_USE_PLATFORM_WIN32_KHR /DCFX_HAVE_DX12_BACKEND /DCFX_HAVE_VULKAN_BACKEND ^
    /DIMGUI_IMPL_VULKAN_NO_PROTOTYPES ^

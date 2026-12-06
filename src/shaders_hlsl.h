@@ -179,6 +179,9 @@ struct CBFormatFlags {
     // Renderer supports the single-pass display path (final writes rt1, then a
     // cheap copy to the back buffer). Vulkan stays two-pass for now.
     bool allowMerged = false;
+    // D3D11/D3D12 final shaders can evaluate AutoHDR's local estimate from the
+    // original input. Backends without that path must keep the composite pass.
+    bool allowAutoHdrMerged = false;
 };
 
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.
@@ -188,6 +191,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
 // True when at least one effect would change the image. When false the
 // renderers bypass the filter completely (zero extra GPU passes).
 bool NeedsFilter(const Settings& s);
+// True only when the AutoHDR local-luminance estimate is equivalent before
+// and after grading, allowing D3D11/D3D12 to fuse it into the final pass.
+bool CanMergeAutoHdr(const Settings& s);
 
 // Effective PQ output decision. SetColorSpace1 is not always observed, so a
 // 10-bit UNORM swap chain defaults to SDR unless the user explicitly selects

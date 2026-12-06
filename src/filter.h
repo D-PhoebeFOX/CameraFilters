@@ -147,7 +147,7 @@ struct Settings {
     bool debandEnabled = false;
     float debandThreshold = 0.02f;
     float debandRadius = 1.0f;
-    bool casEnabled = false;      // sharpen mode: false = unsharp, true = CAS
+    bool casEnabled = true;       // sharpen mode: false = unsharp, true = CAS
     bool vibranceMode = false;    // saturation slider: false = saturation, true = vibrance
     bool multiScaleBloom = true;
     // For UNORM swap chains whose content is actually sRGB-encoded. _SRGB
