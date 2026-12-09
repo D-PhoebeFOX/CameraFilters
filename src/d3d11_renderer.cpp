@@ -181,6 +181,8 @@ private:
     ID3D11Texture2D* histStaging_ = nullptr;
     D3D11_TEXTURE2D_DESC histDesc_ = {};
     unsigned histCounter_ = 0;
+    ID3D11Query* histEvent_ = nullptr;
+    bool histPending_ = false;
 
     ID3D11VertexShader* vs_ = nullptr;
     ID3D11PixelShader* psFinal_ = nullptr;
@@ -262,6 +264,8 @@ void D3D11Renderer::DestroyAll()
     memset(&halfDesc_, 0, sizeof(halfDesc_));
     memset(&histDesc_, 0, sizeof(histDesc_));
     ReleaseIf(histStaging_);
+    ReleaseIf(histEvent_);
+    histPending_ = false;
     ReleaseIf(vs_);
     ReleaseIf(psFinal_);
     ReleaseIf(psBright_);
@@ -422,6 +426,12 @@ bool D3D11Renderer::EnsureHistStaging(ID3D11Device* dev, const D3D11_TEXTURE2D_D
     if (FAILED(dev->CreateTexture2D(&hd, nullptr, &histStaging_)))
         return false;
     histDesc_ = hd;
+    if (!histEvent_) {
+        D3D11_QUERY_DESC qd = {};
+        qd.Query = D3D11_QUERY_EVENT;
+        if (FAILED(dev->CreateQuery(&qd, &histEvent_)))
+            histEvent_ = nullptr;
+    }
     return true;
 }
 
@@ -844,6 +854,23 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     dev->GetImmediateContext(&ctx);
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
+    // Read the previous histogram copy only after its GPU event has completed.
+    // The old code mapped the staging texture immediately, which forced the
+    // present thread to wait for the copy every 60 frames.
+    if (histPending_ && histEvent_ &&
+        ctx->GetData(histEvent_, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
+        histPending_ = false;
+        D3D11_MAPPED_SUBRESOURCE mapped = {};
+        if (SUCCEEDED(ctx->Map(histStaging_, 0, D3D11_MAP_READ, 0, &mapped))) {
+            const auto ff = ResolveDxgiFormatFlags(swapChain, histDesc_.Format);
+            luminance_readback::SubmitTexture(mapped.pData, mapped.RowPitch, histDesc_.Width, histDesc_.Height,
+                                              ReadbackFormatFromDxgi(histDesc_.Format),
+                                              shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
+                                              ff.isSrgbUnorm, g_settings.hdrPaperWhite);
+            ctx->Unmap(histStaging_, 0);
+        }
+    }
+
     if (timestampPending_ && timestampDisjoint_) {
         D3D11_QUERY_DATA_TIMESTAMP_DISJOINT dj = {};
         if (ctx->GetData(timestampDisjoint_, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
@@ -913,14 +940,21 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             filter::NotifyFilteredFrame();
             if (histVisible && ++histCounter_ % 60 == 0 && EnsureHistStaging(dev, bd)) {
                 ctx->CopyResource(histStaging_, bb);
-                D3D11_MAPPED_SUBRESOURCE mapped = {};
-                if (SUCCEEDED(ctx->Map(histStaging_, 0, D3D11_MAP_READ, 0, &mapped))) {
-                    const auto ff = ResolveDxgiFormatFlags(swapChain, bd.Format);
-                    luminance_readback::SubmitTexture(mapped.pData, mapped.RowPitch, bd.Width, bd.Height,
-                                                      ReadbackFormatFromDxgi(bd.Format),
-                                                      shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
-                                                      ff.isSrgbUnorm, g_settings.hdrPaperWhite);
-                    ctx->Unmap(histStaging_, 0);
+                if (histEvent_) {
+                    ctx->End(histEvent_);
+                    histPending_ = true;
+                } else {
+                    // Query creation failed: keep the old synchronous path as a
+                    // last-resort fallback so the histogram still works.
+                    D3D11_MAPPED_SUBRESOURCE mapped = {};
+                    if (SUCCEEDED(ctx->Map(histStaging_, 0, D3D11_MAP_READ, 0, &mapped))) {
+                        const auto ff = ResolveDxgiFormatFlags(swapChain, bd.Format);
+                        luminance_readback::SubmitTexture(mapped.pData, mapped.RowPitch, bd.Width, bd.Height,
+                                                          ReadbackFormatFromDxgi(bd.Format),
+                                                          shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
+                                                          ff.isSrgbUnorm, g_settings.hdrPaperWhite);
+                        ctx->Unmap(histStaging_, 0);
+                    }
                 }
             }
             if (!g_guardStable && ++g_guardFrames >= 60) {
