@@ -882,7 +882,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
             return;
         if (!EnsureHistReadback(dev_, w, h, fmt_))
             return;
-        auto c0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
+        auto c0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                        D3D12_RESOURCE_STATE_COPY_SOURCE);
         cl->ResourceBarrier(1, &c0);
         D3D12_TEXTURE_COPY_LOCATION src = {};
@@ -899,7 +899,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         dst.PlacedFootprint.Footprint.RowPitch = histRowPitch_;
         cl->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
         auto c1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_SOURCE,
-                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+                                                       D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         cl->ResourceBarrier(1, &c1);
         histPending_ = true;
         histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
@@ -957,6 +957,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     auto b0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
                                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cl->ResourceBarrier(1, &b0);
+    captureHistogram();
 
     ID3D12DescriptorHeap* heaps[] = { srvHeap_ };
     cl->SetDescriptorHeaps(1, heaps);
@@ -1013,7 +1014,6 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
                                                            D3D12_RESOURCE_STATE_RENDER_TARGET);
             cl->ResourceBarrier(1, &m2);
         }
-        captureHistogram();
         return;
     }
 
@@ -1088,7 +1088,6 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         D3D12_RESOURCE_BARRIER barriers89[] = { b8, b9 };
         cl->ResourceBarrier(2, barriers89);
     }
-    captureHistogram();
 }
 
 void D3D12Renderer::OnPreResize(IDXGISwapChain*)

@@ -958,7 +958,10 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             }
             filter::NotifyFilteredFrame();
             if (histVisible && ++histCounter_ % 60 == 0 && EnsureHistStaging(dev, bd)) {
-                ctx->CopyResource(histStaging_, bb);
+                // Auto exposure must measure the input frame, otherwise the
+                // gain feeds back into its own histogram and pumps. The
+                // histogram UI keeps measuring the filtered output.
+                ctx->CopyResource(histStaging_, g_settings.autoExposure ? srcTex_ : bb);
                 if (histEvent_) {
                     ctx->End(histEvent_);
                     histPending_ = true;
