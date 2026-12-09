@@ -54,6 +54,17 @@ int main()
     check("cb-halation", std::fabs(cb.halation - 0.4f) < 1e-6f);
     check("cb-gamut-expand", std::fabs(cb.gamutExpand - 0.5f) < 1e-6f);
 
+    // Kelvin white balance maps through the existing temperature gains.
+    Settings kelvin;
+    kelvin.enabled = true;
+    kelvin.toneCurve = 0;
+    kelvin.colorTempK = 3200;
+    FillCB(cb, kelvin, 0, 2560, 1440, 0, 1000.0f, f);
+    check("kelvin-warm", cb.temperature > 0.4f && cb.tempGainR > 1.0f && cb.tempGainB < 1.0f);
+    kelvin.colorTempK = 6500;
+    FillCB(cb, kelvin, 0, 2560, 1440, 0, 1000.0f, f);
+    check("kelvin-neutral", std::fabs(cb.temperature) < 1e-4f);
+
     // Neutral settings must stay off the hot path.
     Settings neutral;
     neutral.enabled = true;

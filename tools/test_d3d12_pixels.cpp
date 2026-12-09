@@ -76,6 +76,19 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=1\nBloomThreshold=0.2\nBloomIntensity=1\nBloomRadius=2\n"
                 "DofEnable=0\nLutPath=\n");
+    } else if (strcmp(mode, "cinematic-sun") == 0) {
+        // White left half, black right half. The glow must bleed into the
+        // black half; without the HDR-sun shader that pixel stays at 0.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HdrSun=1\nHdrSunRadius=16\nHdrSunThreshold=0.5\n"
+                "ChromaAmount=0\nLensDistortion=0\nAnamorphic=0\nHalation=0\n"
+                "ForceFilter=1\nLutPath=\n");
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "autohdr-radius") == 0 || strcmp(mode, "autohdr-strong") == 0 ||
@@ -390,6 +403,7 @@ int main(int argc, char** argv)
     const char* mode = argc > 1 ? argv[1] : "gray";
     const bool neutral = strcmp(mode, "neutral") == 0;
     const bool bloom = strcmp(mode, "bloom") == 0;
+    const bool cinematicSun = strcmp(mode, "cinematic-sun") == 0;
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
     const bool autoHdr = strcmp(mode, "autohdr") == 0;
     const bool autoHdrDark = strcmp(mode, "autohdr-dark") == 0;
@@ -589,7 +603,11 @@ int main(int argc, char** argv)
     auto toRt = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
                                                     D3D12_RESOURCE_STATE_RENDER_TARGET);
     list->ResourceBarrier(1, &toRt);
-    if (bloom) {
+    if (cinematicSun) {
+        list->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
+        D3D12_RECT leftHalf = { 0, 0, static_cast<LONG>(kW / 2), static_cast<LONG>(kH) };
+        list->ClearRenderTargetView(rtv, kWhite, 1, &leftHalf);
+    } else if (bloom) {
         list->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
         D3D12_RECT square = { static_cast<LONG>(kW / 2 - 8), static_cast<LONG>(kH / 2 - 8),
                               static_cast<LONG>(kW / 2 + 8), static_cast<LONG>(kH / 2 + 8) };
@@ -706,6 +724,16 @@ int main(int argc, char** argv)
         const bool ok = std::abs(r - 204) <= 2 && std::abs(g - 51) <= 2 && std::abs(b - 26) <= 2;
         printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 33;
+    }
+
+    if (cinematicSun) {
+        const BYTE* p = at(kW / 2 + 8, kH / 2);
+        const int r = p[0], g = p[1], b = p[2];
+        readback->Unmap(0, nullptr);
+        printf("cinematic HDR sun glow = (%d,%d,%d), expected > 5 in the black half\n", r, g, b);
+        const bool ok = r > 5 && g > 2 && b > 2;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 54;
     }
 
     if (hdr) {
