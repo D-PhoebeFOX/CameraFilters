@@ -173,6 +173,7 @@ private:
     // current writable back buffer; buffers with index > 0 are read-only.
     ID3D11RenderTargetView* bbRtv_ = nullptr;
     ID3D11Texture2D* bbForRtv_ = nullptr;
+    ID3D11Texture2D* bbCache_ = nullptr;
     D3D11_TEXTURE2D_DESC fullDesc_ = {};
     D3D11_TEXTURE2D_DESC halfDesc_ = {};
     bool internalFp16_ = false;
@@ -224,6 +225,7 @@ void D3D11Renderer::OnPreResize(IDXGISwapChain*)
     outputColorSpaceInit_ = false;
     colorSpaceTick_ = 0;
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
     if (ctx_) {
         ctx_->OMSetRenderTargets(0, nullptr, nullptr);
@@ -259,6 +261,7 @@ void D3D11Renderer::DestroyAll()
         ReleaseIf(bloomTex_[i]);
     }
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
     memset(&fullDesc_, 0, sizeof(fullDesc_));
     memset(&halfDesc_, 0, sizeof(halfDesc_));
@@ -454,6 +457,7 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
         ReleaseIf(bloomTex_[i]);
     }
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
 
     D3D11_TEXTURE2D_DESC d = *bd;
@@ -886,10 +890,20 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
 
     // On D3D11 (including flip-model swap chains), buffer 0 is always the
-    // current writable back buffer.
-    ID3D11Texture2D* bb = nullptr;
-    HRESULT hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&bb));
-    if (SUCCEEDED(hr) && bb) {
+    // current writable back buffer. Cache it so Present does not call
+    // GetBuffer/AddRef/Release every frame.
+    ID3D11Texture2D* bb = bbCache_;
+    if (!bb) {
+        HRESULT hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&bb));
+        if (FAILED(hr) || !bb) {
+            ctx->Release();
+            dev->Release();
+            return;
+        }
+        bbCache_ = bb;
+    }
+    bb->AddRef(); // caller reference, released at the end of OnPresent
+    if (bb) {
         D3D11_TEXTURE2D_DESC bd = {};
         bb->GetDesc(&bd);
 
@@ -1008,6 +1022,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     // reference to the swap chain's back buffer across frames (allows DXGI
     // swap chain teardown and recreation without E_ACCESSDENIED).
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
 
     ctx->Release();
