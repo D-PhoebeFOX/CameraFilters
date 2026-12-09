@@ -30,6 +30,9 @@ struct Settings {
     // user's individual sliders.
     int imageQuality = 0;
 
+    // Menu UI preference: false = beginner layout, true = full controls.
+    bool advancedMode = false;
+
     // Color
     float exposure = 0.0f;
     // Optional eye adaptation driven by the luminance histogram. Off by default

@@ -333,6 +333,98 @@ void DrawRuntimeStatusLine()
         ImGui::TextColored(color, "%s", text);
 }
 
+void DrawSimpleBody()
+{
+    using i18n::Key;
+
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", i18n::Tr3("Quick start", "快速上手", "クイックスタート"));
+
+    // Image quality tier.
+    const char* quality[] = {
+        i18n::Tr3("Off", "关闭", "オフ"),
+        i18n::Tr3("Performance", "性能", "パフォーマンス"),
+        i18n::Tr3("Balanced", "平衡", "バランス"),
+        i18n::Tr3("Quality", "质量", "品質"),
+    };
+    int q = g_settings.imageQuality;
+    if (q < 0 || q > 3)
+        q = 0;
+    if (ImGui::Combo(i18n::Tr3("Image quality boost##SimpleQuality", "画面质感提升##SimpleQuality",
+                               "画質ブースト##SimpleQuality"),
+                     &q, quality, 4)) {
+        g_settings.imageQuality = q;
+        settings::SetInt("ImageQuality", q);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", i18n::Tr3(
+            "Performance: CAS + deband. Balanced: adds light bloom/grain/vignette. Quality: adds wider glow and gamut expansion.",
+            "性能：CAS + 去色带。平衡：增加轻量泛光/颗粒/暗角。质量：增加更宽光晕和色域扩展。",
+            "パフォーマンス：CAS + デバンド。バランス：軽いブルーム/グレイン/ビネット。品質：広いグローと色域拡張。"));
+
+    // Styles.
+    ImGui::Separator();
+    if (ImGui::Button(i18n::Tr3("Original", "原版", "オリジナル")))
+        filter::ApplyStylePreset(filter::StylePreset::Original);
+    ImGui::SameLine();
+    if (ImGui::Button(i18n::Tr3("Enhanced", "增强", "強化")))
+        filter::ApplyStylePreset(filter::StylePreset::Enhanced);
+    ImGui::SameLine();
+    if (ImGui::Button(i18n::Tr3("HDR style", "HDR 风格", "HDR スタイル")))
+        filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
+    ImGui::SameLine();
+    if (ImGui::Button(i18n::Tr3("Cinematic", "电影感", "シネマティック")))
+        filter::ApplyStylePreset(filter::StylePreset::Cinematic);
+    ImGui::TextDisabled("%s", i18n::Tr3(
+        "Original bypasses the filter; Enhanced keeps the game's HDR mode; HDR style forces HDR10 PQ + AutoHDR.",
+        "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
+        "オリジナルはフィルターを迂回、強化はゲームの HDR モードを維持、HDR スタイルは HDR10 PQ + オート HDR を強制します。"));
+
+    // Basic color.
+    ImGui::Separator();
+    Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
+    Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast");
+    Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
+
+    // HDR mode.
+    ImGui::Separator();
+    const char* hdrModes[] = {
+        i18n::Tr3("Auto (recommended)", "自动（推荐）", "自動（推奨）"),
+        i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ"),
+        i18n::Tr3("AutoHDR", "自动 HDR", "オート HDR"),
+        i18n::Tr3("SDR", "SDR", "SDR"),
+    };
+    int hdrMode = g_settings.hdrMode;
+    if (hdrMode < 0 || hdrMode > 3)
+        hdrMode = 0;
+    if (ImGui::Combo(i18n::Tr3("HDR mode##SimpleHdr", "HDR 模式##SimpleHdr", "HDR モード##SimpleHdr"),
+                     &hdrMode, hdrModes, 4)) {
+        g_settings.hdrMode = hdrMode;
+        settings::SetInt("HdrMode", hdrMode);
+        settings::SetBool("AutoHdr", hdrMode == 2);
+    }
+    ImGui::TextDisabled("%s", i18n::Tr3(
+        "Auto follows the game. HDR10 / AutoHDR convert an SDR game to HDR; SDR keeps SDR.",
+        "自动跟随游戏。HDR10 / 自动 HDR 会把 SDR 游戏转成 HDR；SDR 保持 SDR。",
+        "自動はゲームに追従。HDR10 / オート HDR は SDR ゲームを HDR に変換し、SDR は SDR を維持します。"));
+
+    // Sharpen / bloom.
+    ImGui::Separator();
+    Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
+    if (ImGui::Checkbox(i18n::Tr(Key::BloomEnable), &g_settings.bloomEnabled))
+        settings::SetBool("BloomEnable", g_settings.bloomEnabled);
+    if (g_settings.bloomEnabled)
+        Slider(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity");
+
+    ImGui::Separator();
+    ImGui::TextDisabled("%s", i18n::Tr3(
+        "Advanced settings (LUT, HDR tuning, HUD, cinematic details, debug and shader tools) are one click away.",
+        "高级选项（LUT、HDR 细调、HUD、电影感细节、调试和着色器工具）在上面的 Advanced settings 里。",
+        "詳細設定（LUT、HDR 調整、HUD、シネマティック、デバッグ、シェーダーツール）は上の Advanced settings にあります。"));
+    ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
+                                        "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+}
+
 void DrawMenu()
 {
     using i18n::Key;
@@ -366,6 +458,19 @@ void DrawMenu()
     else if (g_settings.enabled)
         filter::ClearGuardTripped();
     DrawRuntimeStatusLine();
+
+    bool advanced = g_settings.advancedMode;
+    if (ImGui::Checkbox(i18n::Tr3("Advanced settings##SimpleToggle", "高级选项##SimpleToggle",
+                                  "詳細設定##SimpleToggle"), &advanced)) {
+        g_settings.advancedMode = advanced;
+        settings::SetBool("AdvancedMode", advanced);
+    }
+    if (!g_settings.advancedMode) {
+        DrawSimpleBody();
+        ImGui::End();
+        SyncCursor();
+        return;
+    }
 
     // Presets --------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1371,6 +1476,7 @@ void LoadSettingsFromIni()
     using namespace cfx::settings;
     g_settings.enabled = GetBool("Enable", true);
     g_settings.imageQuality = GetInt("ImageQuality", 0);
+    g_settings.advancedMode = GetBool("AdvancedMode", false);
 
     // Crash-loop guard. The renderer arms FilterGuard=1 just before its first
     // filtered frame and clears it after a few successful frames. If a previous
@@ -1643,6 +1749,7 @@ void SaveSettingsToIni()
     using namespace cfx::settings;
     SetBool("Enable", g_settings.enabled);
     SetInt("ImageQuality", g_settings.imageQuality);
+    SetBool("AdvancedMode", g_settings.advancedMode);
     SetFloat("Exposure", g_settings.exposure);
     SetBool("AutoExposure", g_settings.autoExposure);
     SetFloat("AutoExposureStrength", g_settings.autoExposureStrength);
@@ -1764,10 +1871,12 @@ void ResetToDefaults()
     // Preserve them (and apply the language immediately) so Reset does not
     // silently switch the overlay back to Auto/English.
     const int language = g_settings.language;
+    const bool advancedMode = g_settings.advancedMode;
     char cjkFont[sizeof(g_settings.cjkFontPath)];
     memcpy(cjkFont, g_settings.cjkFontPath, sizeof(cjkFont));
     g_settings = Settings();
     g_settings.language = language;
+    g_settings.advancedMode = advancedMode;
     memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
     i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
     SaveSettingsToIni();
@@ -1785,11 +1894,13 @@ void ApplyStylePreset(StylePreset style)
     // Keep UI preferences; replace only the image pipeline.
     const int language = g_settings.language;
     const bool autoApply = g_settings.autoApplyPreset;
+    const bool advancedMode = g_settings.advancedMode;
     char cjkFont[sizeof(g_settings.cjkFontPath)];
     memcpy(cjkFont, g_settings.cjkFontPath, sizeof(cjkFont));
     g_settings = Settings();
     g_settings.language = language;
     g_settings.autoApplyPreset = autoApply;
+    g_settings.advancedMode = advancedMode;
     memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
 
     if (style == StylePreset::Original) {

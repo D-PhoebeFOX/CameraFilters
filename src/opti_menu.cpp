@@ -1724,6 +1724,96 @@ void DrawOtherSection()
     TextDisabled(buf);
 }
 
+void DrawSimpleTab()
+{
+    Section(i18n::Tr3("Quick start", "快速上手", "クイックスタート"));
+
+    const char* quality[] = {
+        i18n::Tr3("Off", "关闭", "オフ"),
+        i18n::Tr3("Performance", "性能", "パフォーマンス"),
+        i18n::Tr3("Balanced", "平衡", "バランス"),
+        i18n::Tr3("Quality", "质量", "品質"),
+    };
+    int q = g_settings.imageQuality;
+    if (q < 0 || q > 3)
+        q = 0;
+    if (g_api->Combo &&
+        g_api->Combo(i18n::Tr3("Image quality boost##SimpleQuality", "画面质感提升##SimpleQuality",
+                               "画質ブースト##SimpleQuality"),
+                     &q, quality, 4, nullptr)) {
+        g_settings.imageQuality = q;
+        settings::SetInt("ImageQuality", q);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3(
+        "Performance: CAS + deband. Balanced: adds light bloom/grain/vignette. Quality: adds wider glow and gamut expansion.",
+        "性能：CAS + 去色带。平衡：增加轻量泛光/颗粒/暗角。质量：增加更宽光晕和色域扩展。",
+        "パフォーマンス：CAS + デバンド。バランス：軽いブルーム/グレイン/ビネット。品質：広いグローと色域拡張。"));
+
+    if (g_api->Button && g_api->Button(i18n::Tr3("Original##SimpleStyle", "原版##SimpleStyle", "オリジナル##SimpleStyle")))
+        filter::ApplyStylePreset(filter::StylePreset::Original);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button(i18n::Tr3("Enhanced##SimpleStyle", "增强##SimpleStyle", "強化##SimpleStyle")))
+        filter::ApplyStylePreset(filter::StylePreset::Enhanced);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button(i18n::Tr3("HDR style##SimpleStyle", "HDR 风格##SimpleStyle", "HDR スタイル##SimpleStyle")))
+        filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    if (g_api->Button && g_api->Button(i18n::Tr3("Cinematic##SimpleStyle", "电影感##SimpleStyle", "シネマティック##SimpleStyle")))
+        filter::ApplyStylePreset(filter::StylePreset::Cinematic);
+    TextDisabled(i18n::Tr3(
+        "Original bypasses the filter; Enhanced keeps the game's HDR mode; HDR style forces HDR10 PQ + AutoHDR.",
+        "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
+        "オリジナルはフィルターを迂回、強化はゲームの HDR モードを維持、HDR スタイルは HDR10 PQ + オート HDR を強制します。"));
+
+    SliderRow(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure", 0.0f,
+              Help("Exposure in stops. 0 = neutral.", "曝光（EV）。0 = 中性。", "露出（EV）。0 = ニュートラル。"));
+    SliderRow(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast", 1.0f,
+              Help("Contrast. 1 = neutral.", "对比度。1 = 中性。", "コントラスト。1 = ニュートラル。"));
+    SliderRow(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation", 1.0f,
+              Help("Saturation. 1 = neutral.", "饱和度。1 = 中性。", "彩度。1 = ニュートラル。"));
+
+    const char* hdrModes[] = {
+        i18n::Tr3("Auto (recommended)", "自动（推荐）", "自動（推奨）"),
+        i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ"),
+        i18n::Tr3("AutoHDR", "自动 HDR", "オート HDR"),
+        i18n::Tr3("SDR", "SDR", "SDR"),
+    };
+    int hdrMode = g_settings.hdrMode;
+    if (hdrMode < 0 || hdrMode > 3)
+        hdrMode = 0;
+    if (g_api->Combo &&
+        g_api->Combo(i18n::Tr3("HDR mode##SimpleHdr", "HDR 模式##SimpleHdr", "HDR モード##SimpleHdr"),
+                     &hdrMode, hdrModes, 4, nullptr)) {
+        g_settings.hdrMode = hdrMode;
+        settings::SetInt("HdrMode", hdrMode);
+        settings::SetBool("AutoHdr", hdrMode == 2);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Auto follows the game. HDR10 / AutoHDR convert an SDR game; SDR keeps SDR.",
+                         "自动跟随游戏。HDR10 / 自动 HDR 转换 SDR 游戏；SDR 保持 SDR。",
+                         "自動はゲームに追従。HDR10 / オート HDR は SDR を変換し、SDR は SDR を維持します。"));
+
+    SliderRow(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount", 0.0f,
+              Help("Sharpening strength. 0 = off.", "锐化强度。0 = 关闭。", "シャープ強度。0 = オフ。"));
+    CheckboxRow(i18n::Tr(Key::BloomEnable), &g_settings.bloomEnabled, "BloomEnable", false,
+                i18n::Tr3("Adds a soft glow around bright highlights.", "在亮部周围增加柔和光晕。",
+                          "明るいハイライトの周囲に柔らかなグローを追加します。"));
+    if (g_settings.bloomEnabled)
+        SliderRow(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity", 0.5f,
+                  Help("Bloom brightness.", "泛光亮度。", "ブルームの明るさ。"));
+
+    TextDisabled(i18n::Tr3(
+        "Turn on Advanced settings for LUT, HDR tuning, HUD, cinematic details, debug and shader tools.",
+        "打开 Advanced settings 可调 LUT、HDR 细调、HUD、电影感细节、调试和着色器工具。",
+        "Advanced settings で LUT、HDR 調整、HUD、シネマティック、デバッグ、シェーダーツールを表示します。"));
+}
+
 void DrawTab(void*)
 {
     if (!g_api || !g_active)
@@ -1773,6 +1863,18 @@ void DrawTab(void*)
             filter::ClearGuardTripped();
         }
         RuntimeStatusLine();
+
+        bool advanced = g_settings.advancedMode;
+        if (g_api->Checkbox &&
+            g_api->Checkbox(i18n::Tr3("Advanced settings##SimpleToggle", "高级选项##SimpleToggle",
+                                      "詳細設定##SimpleToggle"), &advanced)) {
+            g_settings.advancedMode = advanced;
+            settings::SetBool("AdvancedMode", advanced);
+        }
+        if (!g_settings.advancedMode) {
+            DrawSimpleTab();
+            return;
+        }
 
         // Presets ----------------------------------------------------------
         Section(i18n::Tr(Key::PresetSection));

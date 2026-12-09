@@ -69,11 +69,13 @@ call :run test_dynimports.exe "" "dynimports"
 call :run test_early_load.exe "" "early_load"
 > CameraFilters.ini echo [CameraFilters]
 >> CameraFilters.ini echo HdrMode=2
+>> CameraFilters.ini echo AdvancedMode=1
 call :run test_opti_host.exe "" "opti_host_english"
 
 > CameraFilters.ini echo [CameraFilters]
 >> CameraFilters.ini echo Language=2
 >> CameraFilters.ini echo HdrMode=2
+>> CameraFilters.ini echo AdvancedMode=1
 > OptiScaler.ini echo [Menu]
 >> OptiScaler.ini echo UseHQFont=true
 >> OptiScaler.ini echo TTFFontPath=C:\Windows\Fonts\msyh.ttc
