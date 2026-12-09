@@ -25,6 +25,11 @@ enum class RenderApi {
 struct Settings {
     bool enabled = true;
 
+    // One-slider image-quality stack. 0 = off, 1 = performance, 2 = balanced,
+    // 3 = quality. It raises effect minimums in FillCB without overwriting the
+    // user's individual sliders.
+    int imageQuality = 0;
+
     // Color
     float exposure = 0.0f;
     // Optional eye adaptation driven by the luminance histogram. Off by default

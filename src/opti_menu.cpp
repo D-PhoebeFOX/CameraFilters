@@ -571,6 +571,36 @@ const char* Help(const char* en, const char* zh, const char* ja)
     return i18n::Tr3(en, zh, ja);
 }
 
+void DrawImageQualitySection()
+{
+    Section(i18n::Tr3("Image quality boost", "画面质感提升", "画質ブースト"));
+
+    const char* quality[] = {
+        i18n::Tr3("Off", "关闭", "オフ"),
+        i18n::Tr3("Performance", "性能", "パフォーマンス"),
+        i18n::Tr3("Balanced", "平衡", "バランス"),
+        i18n::Tr3("Quality", "质量", "品質"),
+    };
+    int q = g_settings.imageQuality;
+    if (q < 0 || q > 3)
+        q = 0;
+    if (g_api->Combo &&
+        g_api->Combo(i18n::Tr3("Quality preset##ImageQuality", "质感档位##ImageQuality", "画質プリセット##ImageQuality"),
+                     &q, quality, 4, nullptr)) {
+        g_settings.imageQuality = q;
+        settings::SetInt("ImageQuality", q);
+    }
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3(
+        "Raises effect minimums without overwriting your sliders. Performance = CAS + deband; "
+        "Balanced adds light bloom/grain/vignette; Quality adds wider bloom, halation/anamorphic glow and gamut expansion.",
+        "在不覆盖你滑块的前提下提高效果下限。性能 = CAS + 去色带；平衡增加轻量泛光/颗粒/暗角；"
+        "质量增加更宽泛光、光晕/变形光条和色域扩展。",
+        "スライダーを上書きせずに効果の下限を上げます。パフォーマンス = CAS + デバンド、"
+        "バランスは軽いブルーム/グレイン/ビネット、品質は広いブルーム/ハレーション/アナモルフィック/色域拡張を追加。"));
+}
+
 void DrawColorSection()
 {
     Section(i18n::Tr(Key::ColorSection));
@@ -1890,6 +1920,7 @@ void DrawTab(void*)
 
         // ReShade-style order: output/HDR -> color/tonemap -> sharpen ->
         // clarity/deband -> bloom/DoF -> vignette/grain -> LUT -> misc.
+        DrawImageQualitySection();
         DrawHdrSection();
         DrawColorSection();
         DrawAdvancedColorSection();

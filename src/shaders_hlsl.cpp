@@ -1661,13 +1661,54 @@ bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags)
     return fmtFlags.outputPq;
 }
 
-bool NeedsFilter(const Settings& s)
+// One-slider quality stack shared by D3D11/D3D12/Vulkan. It only raises
+// effect minimums; a user slider that is already stronger wins. Tier 1 stays
+// single-pass (CAS + deband), tier 2 adds a cheap bloom/grain/vignette, tier 3
+// adds the wider bloom, halation/anamorphic glow and gamut expansion.
+void ApplyImageQuality(Settings& s, int tier)
 {
-    if (!s.enabled)
+    if (tier <= 0)
+        return;
+    s.sharpenAmount = std::max(s.sharpenAmount, 0.18f);
+    s.casEnabled = true;
+    s.debandEnabled = true;
+    s.hudProtectEnabled = true;
+    s.hudProtect = std::max(s.hudProtect, 0.85f);
+    s.hudMargin = std::max(s.hudMargin, 0.05f);
+
+    if (tier >= 2) {
+        s.clarity = std::max(s.clarity, 0.10f);
+        s.bloomEnabled = true;
+        s.bloomThreshold = std::min(s.bloomThreshold, 1.0f);
+        s.bloomIntensity = std::max(s.bloomIntensity, 0.12f);
+        s.grainAmount = std::max(s.grainAmount, 0.006f);
+        s.grainFilm = true;
+        s.vignetteStrength = std::max(s.vignetteStrength, 0.04f);
+        s.gamutExpand = std::max(s.gamutExpand, 0.03f);
+    }
+
+    if (tier >= 3) {
+        s.clarity = std::max(s.clarity, 0.18f);
+        s.multiScaleBloom = true;
+        s.bloomIntensity = std::max(s.bloomIntensity, 0.22f);
+        s.bloomThreshold = std::min(s.bloomThreshold, 0.90f);
+        s.grainAmount = std::max(s.grainAmount, 0.012f);
+        s.vignetteStrength = std::max(s.vignetteStrength, 0.08f);
+        s.hdrSun = std::max(s.hdrSun, 0.05f);
+        s.hdrSunRadius = std::max(s.hdrSunRadius, 12.0f);
+        s.hdrSunThreshold = std::min(s.hdrSunThreshold, 0.75f);
+        s.halation = std::max(s.halation, 0.04f);
+        s.anamorphic = std::max(s.anamorphic, 0.05f);
+        s.gamutExpand = std::max(s.gamutExpand, 0.08f);
+    }
+}
+
+bool NeedsFilter(const Settings& s)
+{    if (!s.enabled)
         return false;
     if (s.forceFilter)
         return true;
-    if (s.autoExposure)
+    if (s.autoExposure || s.imageQuality > 0)
         return true;
 
     // Color / grade
@@ -1734,9 +1775,13 @@ bool CanMergeAutoHdr(const Settings& s)
     return true;
 }
 
-void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
+void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_t height,
             int lutSize, float peakNits, const CBFormatFlags& fmtFlags)
 {
+    Settings tuned = raw;
+    ApplyImageQuality(tuned, raw.imageQuality);
+    const Settings& s = tuned;
+
     cb = {};
     cb.flags = 0;
     if (s.sharpenAmount > 0.001f)

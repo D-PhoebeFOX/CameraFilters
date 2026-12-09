@@ -79,6 +79,27 @@ int main()
         gain = filter::AutoExposureGain();
     check("auto-exposure-neutral", std::fabs(gain - 1.0f) < 0.01f);
 
+    // Image quality boost: tier 1 stays single-pass, tier 2/3 add bloom and
+    // progressively more cinematic effects.
+    Settings quality;
+    quality.enabled = true;
+    quality.toneCurve = 0;
+    quality.imageQuality = 1;
+    FillCB(cb, quality, 0, 2560, 1440, 0, 1000.0f, f);
+    check("quality-1-cas", (cb.flags & FLAG_CAS) != 0);
+    check("quality-1-deband", (cb.flags & FLAG_DEBAND) != 0);
+    check("quality-1-no-bloom", (cb.flags & FLAG_BLOOM) == 0);
+    quality.imageQuality = 2;
+    FillCB(cb, quality, 0, 2560, 1440, 0, 1000.0f, f);
+    check("quality-2-bloom", (cb.flags & FLAG_BLOOM) != 0);
+    check("quality-2-grain", (cb.flags & FLAG_GRAIN) != 0);
+    quality.imageQuality = 3;
+    FillCB(cb, quality, 0, 2560, 1440, 0, 1000.0f, f);
+    check("quality-3-halation", cb.halation > 0.001f);
+    check("quality-3-anamorphic", cb.anamorphic > 0.001f);
+    check("quality-3-sun", cb.hdrSun > 0.001f);
+    check("quality-3-bloom", (cb.flags & FLAG_BLOOM) != 0);
+
     // Neutral settings must stay off the hot path.
     Settings neutral;
     neutral.enabled = true;
