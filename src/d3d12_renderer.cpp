@@ -282,6 +282,7 @@ private:
 
     // Back buffer resources the per-index descriptors currently point at.
     ID3D12Resource* bbRes_[kMaxBuffers] = {};
+    IDXGISwapChain3* sc3_ = nullptr;
     UINT w_ = 0;
     UINT h_ = 0;
     DXGI_FORMAT fmt_ = DXGI_FORMAT_UNKNOWN;
@@ -415,7 +416,8 @@ void D3D12Renderer::DestroyAll()
     }
     ReleaseIf(dev_);
     for (int i = 0; i < kMaxBuffers; ++i)
-        bbRes_[i] = nullptr;
+        ReleaseIf(bbRes_[i]);
+    ReleaseIf(sc3_);
     ready_ = false;
 }
 
@@ -1190,23 +1192,33 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
     UINT bbIndex = 0;
-    {
-        IDXGISwapChain3* sc3 = nullptr;
-        if (SUCCEEDED(swapChain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3))) && sc3) {
-            bbIndex = sc3->GetCurrentBackBufferIndex();
-            sc3->Release();
+    if (!sc3_) {
+        if (SUCCEEDED(swapChain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3_))) &&
+            sc3_) {
+            // cached for this swap chain
+        } else {
+            sc3_ = nullptr;
         }
     }
+    if (sc3_)
+        bbIndex = sc3_->GetCurrentBackBufferIndex();
     if (bbIndex >= static_cast<UINT>(kMaxBuffers)) {
         dev->Release();
         return;
     }
 
-    ID3D12Resource* bb = nullptr;
-    if (FAILED(swapChain->GetBuffer(bbIndex, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&bb))) || !bb) {
-        dev->Release();
-        return;
+    ID3D12Resource* bb = bbRes_[bbIndex];
+    bool newBb = false;
+    if (!bb) {
+        if (FAILED(swapChain->GetBuffer(bbIndex, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&bb))) ||
+            !bb) {
+            dev->Release();
+            return;
+        }
+        bbRes_[bbIndex] = bb; // cache owns the GetBuffer reference
+        newBb = true;
     }
+    bb->AddRef(); // caller reference, released at the end of OnPresent
     D3D12_RESOURCE_DESC bd = {};
     bb->GetDesc(&bd);
 
@@ -1244,10 +1256,9 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     dev->Release();
     dev = nullptr;
 
-    if (bbRes_[bbIndex] != bb) {
+    if (newBb) {
         dev_->CreateRenderTargetView(bb, nullptr, RtvCpu(bbIndex));
         dev_->CreateShaderResourceView(bb, nullptr, SrvCpu(bbIndex));
-        bbRes_[bbIndex] = bb;
     }
 
     const int slot = slot_++ % kSlots;
