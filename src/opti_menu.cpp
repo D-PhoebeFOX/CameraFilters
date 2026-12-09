@@ -986,6 +986,14 @@ void DrawCinematicSection()
               &g_settings.hdrSunThreshold, 0.05f, 1.0f, "%.2f", "HdrSunThreshold", 0.75f,
               Help("Encoded luma above which a pixel glows.", "高于该编码亮度的像素产生光晕。",
                    "このエンコード輝度を超えるピクセルがグローします。"));
+    SliderRow(i18n::Tr3("Anamorphic streaks", "变形宽银幕光条", "アナモルフィック光条"),
+              &g_settings.anamorphic, 0.0f, 1.0f, "%.2f", "Anamorphic", 0.0f,
+              Help("Horizontal blue streak glow around highlights.", "高光周围的水平蓝色光条。",
+                   "ハイライト周囲の水平ブルー光条。"));
+    SliderRow(i18n::Tr3("Halation", "光晕扩散 (Halation)", "ハレーション"),
+              &g_settings.halation, 0.0f, 1.0f, "%.2f", "Halation", 0.0f,
+              Help("Red/orange glow around bright highlights, like film halation.", "亮部周围的红色/橙色光晕，类似胶片 halation。",
+                   "明るいハイライト周囲の赤/オレンジのグロー。フィルムのハレーション風。"));
     TextDisabled(i18n::Tr3("D3D11/D3D12 only. Screen-space approximations.",
                            "仅 D3D11/D3D12。屏幕空间近似。",
                            "D3D11/D3D12 のみ。スクリーンスペース近似です。"));

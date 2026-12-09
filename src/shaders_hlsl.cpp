@@ -72,6 +72,7 @@ cbuffer CBFilters : register(b10)
     float renoDrtScaling; float renoDrtWhiteClip; float renoDrtToneMap; float renoDrtHueMethod;
     float lutBrightness; float chromaAmount; float lensDistortion; float hdrSun;
     float hdrSunRadius; float hdrSunThreshold; float gamutExpand;
+    float anamorphic; float halation; float glowPad0; float glowPad1;
 };
 
 #define FLAG_SHARPEN   1
@@ -156,6 +157,57 @@ float3 ApplyHdrSun(float2 uv, float3 c, float hudSpatial)
     }
     glow /= max(wsum, 1.0);
     return c + glow * hdrSun * (1.0 - saturate(hudSpatial)) * float3(1.0, 0.85, 0.65);
+}
+
+float3 ApplyAnamorphic(float2 uv, float3 c, float hudSpatial)
+{
+    if (anamorphic <= 0.001)
+        return c;
+    float2 o = texelSize * max(hdrSunRadius * 2.0, 2.0);
+    const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+    const float2 taps[6] = {
+        float2( 1.0, 0.0), float2(-1.0, 0.0),
+        float2( 2.0, 0.0), float2(-2.0, 0.0),
+        float2( 3.0, 0.0), float2(-3.0, 0.0),
+    };
+    float3 glow = 0.0;
+    float wsum = 0.0;
+    const float t0 = clamp(hdrSunThreshold, 0.05, 0.9);
+    const float t1 = min(t0 * 1.5, 1.0);
+    [unroll]
+    for (int i = 0; i < 6; ++i) {
+        float3 s = tColor.SampleLevel(sLinear, uv + taps[i] * o, 0.0).rgb;
+        float w = smoothstep(t0, t1, dot(s, lumaW));
+        glow += s * w;
+        wsum += w;
+    }
+    glow /= max(wsum, 1.0);
+    return c + glow * anamorphic * (1.0 - saturate(hudSpatial)) * float3(0.35, 0.55, 1.0);
+}
+
+float3 ApplyHalation(float2 uv, float3 c, float hudSpatial)
+{
+    if (halation <= 0.001)
+        return c;
+    float2 o = texelSize * max(hdrSunRadius * 0.6, 1.0);
+    const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+    const float2 taps[4] = {
+        float2( 1.0, 0.0), float2(-1.0, 0.0),
+        float2( 0.0, 1.0), float2( 0.0, -1.0),
+    };
+    float3 glow = 0.0;
+    float wsum = 0.0;
+    const float t0 = clamp(hdrSunThreshold, 0.05, 0.9);
+    const float t1 = min(t0 * 1.5, 1.0);
+    [unroll]
+    for (int i = 0; i < 4; ++i) {
+        float3 s = tColor.SampleLevel(sLinear, uv + taps[i] * o, 0.0).rgb;
+        float w = smoothstep(t0, t1, dot(s, lumaW));
+        glow += s * w;
+        wsum += w;
+    }
+    glow /= max(wsum, 1.0);
+    return c + glow * halation * (1.0 - saturate(hudSpatial)) * float3(1.0, 0.35, 0.20);
 }
 
 // Luminance-preserving AP1 chroma expansion. This is a creative HDR gamut
@@ -1340,6 +1392,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     c = ApplyHdrSun(uv, c, hudSpatial);
+    c = ApplyAnamorphic(uv, c, hudSpatial);
+    c = ApplyHalation(uv, c, hudSpatial);
 
     if (flags & FLAG_LUT)
         c = ApplyLut(c, hudGrade);
@@ -1591,6 +1645,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     c = ApplyHdrSun(uv, c, hudSpatial);
+    c = ApplyAnamorphic(uv, c, hudSpatial);
+    c = ApplyHalation(uv, c, hudSpatial);
     return float4(FinishOutput(c), 1.0);
 }
 )HLSL";
@@ -1636,7 +1692,8 @@ bool NeedsFilter(const Settings& s)
         (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
         (s.dofEnabled && s.dofStrength > 0.001f) ||
         s.chromaAmount > 0.001f || std::fabs(s.lensDistortion) > 0.001f ||
-        s.hdrSun > 0.001f || s.gamutExpand > 0.001f)
+        s.hdrSun > 0.001f || s.anamorphic > 0.001f || s.halation > 0.001f ||
+        s.gamutExpand > 0.001f)
         return true;
 
     // LUT / debug
@@ -1873,6 +1930,10 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.hdrSunRadius = s.hdrSunRadius;
     cb.hdrSunThreshold = s.hdrSunThreshold;
     cb.gamutExpand = s.gamutExpand;
+    cb.anamorphic = s.anamorphic;
+    cb.halation = s.halation;
+    cb.glowPad0 = 0.0f;
+    cb.glowPad1 = 0.0f;
 
 }
 

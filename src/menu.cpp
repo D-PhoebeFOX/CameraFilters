@@ -615,6 +615,10 @@ void DrawMenu()
                &g_settings.hdrSunRadius, 1.0f, 32.0f, "%.0f", "HdrSunRadius");
         Slider(i18n::Tr3("Sun glow threshold", "光晕阈值", "グローしきい値"),
                &g_settings.hdrSunThreshold, 0.05f, 1.0f, "%.2f", "HdrSunThreshold");
+        Slider(i18n::Tr3("Anamorphic streaks", "变形宽银幕光条", "アナモルフィック光条"),
+               &g_settings.anamorphic, 0.0f, 1.0f, "%.2f", "Anamorphic");
+        Slider(i18n::Tr3("Halation", "光晕扩散 (Halation)", "ハレーション"),
+               &g_settings.halation, 0.0f, 1.0f, "%.2f", "Halation");
         ImGui::TextDisabled("%s", i18n::Tr3(
             "Screen-space approximations. HDR sun is a highlight glow, not a game sun-shader replacement.",
             "屏幕空间近似。HDR 太阳是亮部光晕，不是替换游戏太阳着色器。",
@@ -1346,6 +1350,8 @@ void LoadSettingsFromIni()
     g_settings.hdrSun = GetFloat("HdrSun", 0.0f);
     g_settings.hdrSunRadius = GetFloat("HdrSunRadius", 12.0f);
     g_settings.hdrSunThreshold = GetFloat("HdrSunThreshold", 0.75f);
+    g_settings.anamorphic = GetFloat("Anamorphic", 0.0f);
+    g_settings.halation = GetFloat("Halation", 0.0f);
     g_settings.dofEnabled = GetBool("DofEnable", false);
     g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
     g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);
@@ -1483,6 +1489,8 @@ void LoadSettingsFromIni()
     g_settings.hdrSun = clamp(g_settings.hdrSun, 0.0f, 1.0f);
     g_settings.hdrSunRadius = clamp(g_settings.hdrSunRadius, 1.0f, 32.0f);
     g_settings.hdrSunThreshold = clamp(g_settings.hdrSunThreshold, 0.05f, 1.0f);
+    g_settings.anamorphic = clamp(g_settings.anamorphic, 0.0f, 1.0f);
+    g_settings.halation = clamp(g_settings.halation, 0.0f, 1.0f);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
     g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
     g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
@@ -1591,6 +1599,8 @@ void SaveSettingsToIni()
     SetFloat("HdrSun", g_settings.hdrSun);
     SetFloat("HdrSunRadius", g_settings.hdrSunRadius);
     SetFloat("HdrSunThreshold", g_settings.hdrSunThreshold);
+    SetFloat("Anamorphic", g_settings.anamorphic);
+    SetFloat("Halation", g_settings.halation);
     SetBool("DofEnable", g_settings.dofEnabled);
     SetFloat("DofStrength", g_settings.dofStrength);
     SetFloat("DofFocusX", g_settings.dofFocusX);

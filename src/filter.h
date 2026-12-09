@@ -61,6 +61,8 @@ struct Settings {
     float hdrSun = 0.0f;          // screen-space highlight glow, 0..1
     float hdrSunRadius = 12.0f;   // glow tap radius in pixels
     float hdrSunThreshold = 0.75f; // encoded luma above which a pixel glows
+    float anamorphic = 0.0f;      // horizontal blue streak glow, 0..1
+    float halation = 0.0f;        // red/orange highlight glow, 0..1
 
     // Depth of field (screen-space approximation, no game depth needed)
     bool dofEnabled = false;

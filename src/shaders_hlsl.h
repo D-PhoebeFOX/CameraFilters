@@ -114,9 +114,10 @@ struct CB {
     float renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod;
     float lutBrightness, chromaAmount, lensDistortion, hdrSun;
     float hdrSunRadius, hdrSunThreshold, gamutExpand;
+    float anamorphic, halation, glowPad0, glowPad1;
 };
 // The D3D12 ring buffer still aligns every slice to 256 bytes.
-static_assert(sizeof(CB) == 352, "CB layout must match the HLSL cbuffer");
+static_assert(sizeof(CB) == 368, "CB layout must match the HLSL cbuffer");
 static_assert(sizeof(CB) <= 512, "D3D12 CB slice must hold the whole struct");
 
 // Perceptual smoothing applied on the CPU before values reach the shader.
