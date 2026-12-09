@@ -1740,6 +1740,7 @@ void ResetToDefaults()
     memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
     i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
     SaveSettingsToIni();
+    filter::ResetAutoExposure();
     filter::ClearLut();
     g_settings.lutPath[0] = '\0';
     settings::SetString("LutPath", g_settings.lutPath);
@@ -1867,6 +1868,7 @@ void ApplyStylePreset(StylePreset style)
     }
 
     SaveSettingsToIni();
+    filter::ResetAutoExposure();
     if (!g_settings.lutPath[0]) {
         filter::ClearLut();
         settings::SetString("LutPath", g_settings.lutPath);
