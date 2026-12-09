@@ -55,6 +55,13 @@ struct Settings {
     float bloomIntensity = 0.5f;  // composite weight
     float bloomRadius = 1.0f;     // blur radius scale
 
+    // Cinematic post effects. All default to 0 so the hot path is unchanged.
+    float chromaAmount = 0.0f;    // radial R/B split, 0..1
+    float lensDistortion = 0.0f;  // barrel/pincushion, -1..1
+    float hdrSun = 0.0f;          // screen-space highlight glow, 0..1
+    float hdrSunRadius = 12.0f;   // glow tap radius in pixels
+    float hdrSunThreshold = 0.75f; // encoded luma above which a pixel glows
+
     // Depth of field (screen-space approximation, no game depth needed)
     bool dofEnabled = false;
     float dofStrength = 0.0f;    // 0..1 blur amount
@@ -91,6 +98,9 @@ struct Settings {
     // colours after grading (0 = off, 1 = full). SDR-in-HDR also converts
     // BT.709 primaries to BT.2020 so SDR does not look oversaturated.
     float gamutMap = 1.0f;
+    // Optional HDR gamut expansion after mapping (0 = off, 1 = full). Expands
+    // chroma in AP1 while preserving luminance; only active in linear output.
+    float gamutExpand = 0.0f;
 
     // UI/HUD protection. Builds a stable screen-space mask (thin high-contrast
     // detail + optional soft edge band) and keeps those pixels out of grading,

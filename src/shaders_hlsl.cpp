@@ -70,10 +70,8 @@ cbuffer CBFilters : register(b10)
     float lutStrength; float lutInterp; float lutSpace; float debugView;
     float renoDrtMidGray; float renoDrtDechroma; float renoDrtFlare; float renoDrtHueCorrection;
     float renoDrtScaling; float renoDrtWhiteClip; float renoDrtToneMap; float renoDrtHueMethod;
-    float lutBrightness; float renoPad1; float renoPad2; float renoPad3;
-    // D3D11 constant buffers must be a multiple of 16 bytes. The struct is
-    // 352 bytes with these pads; the shader only reads the fields above.
-    float hdrPad0; float hdrPad1; float hdrPad2;
+    float lutBrightness; float chromaAmount; float lensDistortion; float hdrSun;
+    float hdrSunRadius; float hdrSunThreshold; float gamutExpand;
 };
 
 #define FLAG_SHARPEN   1
@@ -105,6 +103,87 @@ cbuffer CBFilters : register(b10)
 #define FLAG_RENODRT 67108864
 #define FLAG_AUTOHDR_LUMA_ALPHA 134217728
 #define FLAG_HUD_EDGE_ONLY 268435456
+#define FLAG_CHROMA 536870912
+#define FLAG_HDR_SUN 1073741824
+
+// --- Cinematic helpers ------------------------------------------------------
+float2 LensDistortUV(float2 uv)
+{
+    if (abs(lensDistortion) <= 0.001)
+        return uv;
+    float2 p = uv * 2.0 - 1.0;
+    float r2 = dot(p, p);
+    p *= 1.0 + lensDistortion * 0.25 * r2;
+    return saturate(p * 0.5 + 0.5);
+}
+
+float3 ApplyChroma(float2 uv, float3 c)
+{
+    if (chromaAmount <= 0.001)
+        return c;
+    float2 d = uv - 0.5;
+    float2 off = d * (chromaAmount * 0.01);
+    c.r = tColor.SampleLevel(sLinear, uv + off, 0.0).r;
+    c.b = tColor.SampleLevel(sLinear, uv - off, 0.0).b;
+    return c;
+}
+
+// Cheap screen-space highlight glow. It samples the encoded source around the
+// pixel; no extra render target or decode is needed. This is deliberately an
+// approximation of RenoDX's engine-level HDR sun, not the real sun shader.
+float3 ApplyHdrSun(float2 uv, float3 c, float hudSpatial)
+{
+    if (hdrSun <= 0.001)
+        return c;
+    float2 o = texelSize * max(hdrSunRadius, 1.0);
+    const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
+    const float2 taps[6] = {
+        float2( 1.0,  0.0), float2(-1.0,  0.0),
+        float2( 2.0,  0.0), float2(-2.0,  0.0),
+        float2( 0.0,  1.0), float2( 0.0, -1.0),
+    };
+    float3 glow = 0.0;
+    float wsum = 0.0;
+    const float t0 = clamp(hdrSunThreshold, 0.05, 0.9);
+    const float t1 = min(t0 * 1.5, 1.0);
+    [unroll]
+    for (int i = 0; i < 6; ++i) {
+        float3 s = tColor.SampleLevel(sLinear, uv + taps[i] * o, 0.0).rgb;
+        float l = dot(s, lumaW);
+        float w = smoothstep(t0, t1, l);
+        glow += s * w;
+        wsum += w;
+    }
+    glow /= max(wsum, 1.0);
+    return c + glow * hdrSun * (1.0 - saturate(hudSpatial)) * float3(1.0, 0.85, 0.65);
+}
+
+// Luminance-preserving AP1 chroma expansion. This is a creative HDR gamut
+// expansion, not a colour-managed wide-gamut conversion.
+float3 ExpandGamutLinear(float3 c, float amt)
+{
+    amt = saturate(amt);
+    if (amt <= 0.001)
+        return c;
+    const float3x3 srgbToAp1 = {
+        0.6131914784, 0.3395120888, 0.0473663312,
+        0.0702069045, 0.9163358171, 0.0134500113,
+        0.0206188714, 0.1095672943, 0.8696067475,
+    };
+    const float3x3 ap1ToSrgb = {
+         1.7050515455, -0.6217906804, -0.0832583971,
+        -0.1302571442,  1.1408028901, -0.0105485284,
+        -0.0240032750, -0.1289687693,  1.1529717079,
+    };
+    float3 ap1 = mul(srgbToAp1, max(c, 0.0));
+    float y = max(dot(ap1, float3(0.2722287168, 0.6740817658, 0.0536895174)), 1e-5);
+    float3 chroma = ap1 / y;
+    float dist = dot(chroma - 1.0, chroma - 1.0);
+    float amount = (1.0 - exp2(-4.0 * dist)) * (1.0 - exp2(-4.0 * amt * y * y));
+    ap1 = lerp(ap1, y * (chroma * 1.15), saturate(amount));
+    return mul(ap1ToSrgb, ap1);
+}
+
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -1063,8 +1142,11 @@ float3 GradeWork(float3 raw, float hud)
         if (!linearSpace)
             c = LinearToSRGB(max(c, 0.0));
     }
-    if (linearSpace)
+    if (linearSpace) {
         c = GamutMapLinear(c, gamutMap);
+        if (gamutExpand > 0.001)
+            c = ExpandGamutLinear(c, gamutExpand);
+    }
     if (toneCurve > 0.5 && toneCurve < 7.5)
         c = ApplyToneCurve(c);
 
@@ -1145,7 +1227,9 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
+    uv = LensDistortUV(uv);
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
+    raw = ApplyChroma(uv, raw);
     // With only AutoHDR active, its legacy composite uses the inexpensive
     // screen-edge guard rather than the 9-tap text mask. Preserve that behavior
     // and avoid computing a mask that cannot affect any other active effect.
@@ -1254,6 +1338,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     {
         c = EncodeWork(work);
     }
+
+    c = ApplyHdrSun(uv, c, hudSpatial);
 
     if (flags & FLAG_LUT)
         c = ApplyLut(c, hudGrade);
@@ -1384,7 +1470,9 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     const bool srgb = (flags & FLAG_SRGB) != 0;
     const bool scrgb = (flags & FLAG_SCRGB) != 0;
 
+    uv = LensDistortUV(uv);
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
+    raw = ApplyChroma(uv, raw);
     // The thin HUD mask is computed once in the final pass; this pass only needs
     // the cheap edge band, so it adds no texture taps.
     float hudSpatial = saturate(HudEdgeBand(uv) * saturate(hudProtect));
@@ -1502,6 +1590,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         c += SampleBloomWorkLinear(uv) * bloomIntensity * (1.0 - hudSpatial);
     }
 
+    c = ApplyHdrSun(uv, c, hudSpatial);
     return float4(FinishOutput(c), 1.0);
 }
 )HLSL";
@@ -1545,7 +1634,9 @@ bool NeedsFilter(const Settings& s)
     if (s.sharpenAmount > 0.001f || s.clarity > 0.001f || s.debandEnabled ||
         s.vignetteStrength > 0.001f || s.grainAmount > 0.001f ||
         (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
-        (s.dofEnabled && s.dofStrength > 0.001f))
+        (s.dofEnabled && s.dofStrength > 0.001f) ||
+        s.chromaAmount > 0.001f || std::fabs(s.lensDistortion) > 0.001f ||
+        s.hdrSun > 0.001f || s.gamutExpand > 0.001f)
         return true;
 
     // LUT / debug
@@ -1594,6 +1685,10 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
         cb.flags |= FLAG_VIGNETTE;
     if (s.grainAmount > 0.001f)
         cb.flags |= FLAG_GRAIN;
+    if (s.chromaAmount > 0.001f)
+        cb.flags |= FLAG_CHROMA;
+    if (s.hdrSun > 0.001f)
+        cb.flags |= FLAG_HDR_SUN;
     if (s.dofEnabled && s.dofStrength > 0.001f)
         cb.flags |= FLAG_DOF;
     if (lutSize > 0)
@@ -1772,9 +1867,12 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.renoDrtToneMap = static_cast<float>(s.renoDrtToneMap);
     cb.renoDrtHueMethod = static_cast<float>(s.renoDrtHueMethod);
     cb.lutBrightness = s.lutBrightness;
-    cb.renoPad1 = 0.0f;
-    cb.renoPad2 = 0.0f;
-    cb.renoPad3 = 0.0f;
+    cb.chromaAmount = s.chromaAmount;
+    cb.lensDistortion = s.lensDistortion;
+    cb.hdrSun = s.hdrSun;
+    cb.hdrSunRadius = s.hdrSunRadius;
+    cb.hdrSunThreshold = s.hdrSunThreshold;
+    cb.gamutExpand = s.gamutExpand;
 
 }
 

@@ -960,6 +960,37 @@ void DrawBloomSection()
                           "合成時に広いブルームタップを追加し、より柔らかなフィルム風のグローにします。"));
 }
 
+void DrawCinematicSection()
+{
+    Section(i18n::Tr3("Cinematic", "电影感", "シネマティック"));
+
+    SliderRow(i18n::Tr3("Chromatic aberration", "色差", "色収差"),
+              &g_settings.chromaAmount, 0.0f, 1.0f, "%.2f", "ChromaAmount", 0.0f,
+              Help("Radial red/blue split. 0 = off.", "径向红/蓝分离。0 = 关闭。",
+                   "放射状の赤/青分離。0 = オフ。"));
+    SliderRow(i18n::Tr3("Lens distortion", "镜头畸变", "レンズ歪み"),
+              &g_settings.lensDistortion, -1.0f, 1.0f, "%.2f", "LensDistortion", 0.0f,
+              Help("Barrel (negative) / pincushion (positive) lens distortion. 0 = off.",
+                   "桶形（负）/ 枕形（正）镜头畸变。0 = 关闭。",
+                   "樽型（負）/ 糸巻き型（正）のレンズ歪み。0 = オフ。"));
+    SliderRow(i18n::Tr3("HDR sun glow", "HDR 太阳光晕", "HDR サングロー"),
+              &g_settings.hdrSun, 0.0f, 1.0f, "%.2f", "HdrSun", 0.0f,
+              Help("Screen-space highlight glow. This is not the game's sun shader.",
+                   "屏幕空间亮部光晕。不是游戏太阳着色器。",
+                   "スクリーンスペースのハイライトグロー。ゲームの太陽シェーダーではありません。"));
+    SliderRow(i18n::Tr3("Sun glow radius (px)", "光晕半径 (像素)", "グロー半径 (px)"),
+              &g_settings.hdrSunRadius, 1.0f, 32.0f, "%.0f", "HdrSunRadius", 12.0f,
+              Help("Radius of the glow taps in pixels.", "光晕采样半径（像素）。",
+                   "グロータップの半径（px）。"));
+    SliderRow(i18n::Tr3("Sun glow threshold", "光晕阈值", "グローしきい値"),
+              &g_settings.hdrSunThreshold, 0.05f, 1.0f, "%.2f", "HdrSunThreshold", 0.75f,
+              Help("Encoded luma above which a pixel glows.", "高于该编码亮度的像素产生光晕。",
+                   "このエンコード輝度を超えるピクセルがグローします。"));
+    TextDisabled(i18n::Tr3("D3D11/D3D12 only. Screen-space approximations.",
+                           "仅 D3D11/D3D12。屏幕空间近似。",
+                           "D3D11/D3D12 のみ。スクリーンスペース近似です。"));
+}
+
 void DrawDofSection()
 {
     Section(i18n::Tr(Key::DofSection));
@@ -1323,6 +1354,11 @@ void DrawHdrSection()
               Help("Lifts an SDR game's upper range toward the HDR peak. 1.0 keeps SDR white at paper white; 2.0 doubles it.",
                    "把 SDR 游戏的高光范围提升到 HDR 峰值。1.0 表示 SDR 白=纸张白；2.0 表示翻倍。",
                    "SDR ゲームの高輝度域を HDR ピークへ持ち上げます。1.0 で SDR 白=ペーパーホワイト、2.0 で 2 倍。"));
+    SliderRow(i18n::Tr3("HDR gamut expansion", "HDR 色域扩展", "HDR 色域拡張"),
+              &g_settings.gamutExpand, 0.0f, 1.0f, "%.2f", "GamutExpand", 0.0f,
+              Help("Expands chroma in AP1 while preserving luminance. 0 = off. Linear output only.",
+                   "在 AP1 中扩展彩度并保持亮度。0 = 关闭。仅线性输出有效。",
+                   "AP1 で輝度を保ちながら彩度を拡張します。0 = オフ。リニア出力のみ。"));
     SliderRow(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"), &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap", 1.0f,
               Help("Hue/luma-preserving compression of out-of-gamut colours. SDR-in-HDR also converts BT.709 to BT.2020, so SDR no longer looks oversaturated.",
                    "对超出色域的颜色做保色相、保亮度压缩。SDR-in-HDR 还会把 BT.709 转到 BT.2020，SDR 不再过饱和。",
@@ -1815,6 +1851,7 @@ void DrawTab(void*)
         DrawClaritySection();
         DrawDebandSection();
         DrawBloomSection();
+        DrawCinematicSection();
         DrawDofSection();
         DrawVignetteSection();
         DrawGrainSection();

@@ -48,6 +48,8 @@ enum {
     FLAG_RENODRT = 67108864,    // RenoDRT already produced display-relative output
     FLAG_AUTOHDR_LUMA_ALPHA = 134217728, // FP16 intermediate stores post-grade luma in alpha
     FLAG_HUD_EDGE_ONLY = 268435456, // AutoHDR is the only mask consumer: skip the text taps
+    FLAG_CHROMA = 536870912, // radial chromatic aberration
+    FLAG_HDR_SUN = 1073741824, // screen-space highlight glow
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly (352 bytes).
@@ -110,9 +112,8 @@ struct CB {
     float lutStrength, lutInterp, lutSpace, debugView;
     float renoDrtMidGray, renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection;
     float renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod;
-    float lutBrightness, renoPad1, renoPad2, renoPad3;
-    // D3D11 constant buffers must be a multiple of 16 bytes.
-    float hdrPad0, hdrPad1, hdrPad2;
+    float lutBrightness, chromaAmount, lensDistortion, hdrSun;
+    float hdrSunRadius, hdrSunThreshold, gamutExpand;
 };
 // The D3D12 ring buffer still aligns every slice to 256 bytes.
 static_assert(sizeof(CB) == 352, "CB layout must match the HLSL cbuffer");

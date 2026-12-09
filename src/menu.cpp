@@ -602,6 +602,25 @@ void DrawMenu()
         Slider(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f", "BloomRadius");
     }
 
+    // Cinematic ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("Cinematic", "电影感", "シネマティック"),
+                                ImGuiTreeNodeFlags_DefaultOpen)) {
+        Slider(i18n::Tr3("Chromatic aberration", "色差", "色収差"),
+               &g_settings.chromaAmount, 0.0f, 1.0f, "%.2f", "ChromaAmount");
+        Slider(i18n::Tr3("Lens distortion", "镜头畸变", "レンズ歪み"),
+               &g_settings.lensDistortion, -1.0f, 1.0f, "%.2f", "LensDistortion");
+        Slider(i18n::Tr3("HDR sun glow", "HDR 太阳光晕", "HDR サングロー"),
+               &g_settings.hdrSun, 0.0f, 1.0f, "%.2f", "HdrSun");
+        Slider(i18n::Tr3("Sun glow radius (px)", "光晕半径 (像素)", "グロー半径 (px)"),
+               &g_settings.hdrSunRadius, 1.0f, 32.0f, "%.0f", "HdrSunRadius");
+        Slider(i18n::Tr3("Sun glow threshold", "光晕阈值", "グローしきい値"),
+               &g_settings.hdrSunThreshold, 0.05f, 1.0f, "%.2f", "HdrSunThreshold");
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Screen-space approximations. HDR sun is a highlight glow, not a game sun-shader replacement.",
+            "屏幕空间近似。HDR 太阳是亮部光晕，不是替换游戏太阳着色器。",
+            "スクリーンスペース近似です。HDR サンはハイライトグローで、ゲームの太陽シェーダー置換ではありません。"));
+    }
+
     // Depth of field -------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::DofSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         bool b = g_settings.dofEnabled;
@@ -669,6 +688,8 @@ void DrawMenu()
                &g_settings.hdrBoost, 1.0f, 4.0f, "%.2f", "HdrBoost");
         Slider(i18n::Tr3("Gamut mapping", "色域映射", "色域マッピング"),
                &g_settings.gamutMap, 0.0f, 1.0f, "%.2f", "GamutMap");
+        Slider(i18n::Tr3("HDR gamut expansion", "HDR 色域扩展", "HDR 色域拡張"),
+               &g_settings.gamutExpand, 0.0f, 1.0f, "%.2f", "GamutExpand");
         }
 
         const char* modeNote = i18n::Tr3("Auto: HDR10 PQ on PQ, scRGB on float, SDR on UNORM.",
@@ -1320,6 +1341,11 @@ void LoadSettingsFromIni()
     g_settings.bloomThreshold = GetFloat("BloomThreshold", 1.0f);
     g_settings.bloomIntensity = GetFloat("BloomIntensity", 0.5f);
     g_settings.bloomRadius = GetFloat("BloomRadius", 1.0f);
+    g_settings.chromaAmount = GetFloat("ChromaAmount", 0.0f);
+    g_settings.lensDistortion = GetFloat("LensDistortion", 0.0f);
+    g_settings.hdrSun = GetFloat("HdrSun", 0.0f);
+    g_settings.hdrSunRadius = GetFloat("HdrSunRadius", 12.0f);
+    g_settings.hdrSunThreshold = GetFloat("HdrSunThreshold", 0.75f);
     g_settings.dofEnabled = GetBool("DofEnable", false);
     g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
     g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);
@@ -1345,6 +1371,7 @@ void LoadSettingsFromIni()
     g_settings.autoHdrTarget = GetFloat("AutoHdrTarget", 0.18f);
     g_settings.hdrBoost = GetFloat("HdrBoost", 1.5f);
     g_settings.gamutMap = GetFloat("GamutMap", 1.0f);
+    g_settings.gamutExpand = GetFloat("GamutExpand", 0.0f);
     g_settings.hudProtectEnabled = GetBool("HudProtectEnable", true);
     g_settings.hudProtect = GetFloat("HudProtect", 0.85f);
     g_settings.hudMargin = GetFloat("HudMargin", 0.05f);
@@ -1451,6 +1478,11 @@ void LoadSettingsFromIni()
     g_settings.bloomThreshold = clamp(g_settings.bloomThreshold, 0.5f, 3.0f);
     g_settings.bloomIntensity = clamp(g_settings.bloomIntensity, 0.0f, 1.5f);
     g_settings.bloomRadius = clamp(g_settings.bloomRadius, 0.5f, 3.0f);
+    g_settings.chromaAmount = clamp(g_settings.chromaAmount, 0.0f, 1.0f);
+    g_settings.lensDistortion = clamp(g_settings.lensDistortion, -1.0f, 1.0f);
+    g_settings.hdrSun = clamp(g_settings.hdrSun, 0.0f, 1.0f);
+    g_settings.hdrSunRadius = clamp(g_settings.hdrSunRadius, 1.0f, 32.0f);
+    g_settings.hdrSunThreshold = clamp(g_settings.hdrSunThreshold, 0.05f, 1.0f);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
     g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
     g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
@@ -1466,6 +1498,7 @@ void LoadSettingsFromIni()
     g_settings.hdrBoost = clamp(g_settings.hdrBoost, 1.0f, 4.0f);
     g_settings.hdrContainer = std::max(0, std::min(2, g_settings.hdrContainer));
     g_settings.gamutMap = clamp(g_settings.gamutMap, 0.0f, 1.0f);
+    g_settings.gamutExpand = clamp(g_settings.gamutExpand, 0.0f, 1.0f);
     g_settings.hudProtect = clamp(g_settings.hudProtect, 0.0f, 1.0f);
     g_settings.hudMargin = clamp(g_settings.hudMargin, 0.0f, 0.25f);
     for (int i = 0; i < 3; ++i) {
@@ -1553,6 +1586,11 @@ void SaveSettingsToIni()
     SetFloat("BloomThreshold", g_settings.bloomThreshold);
     SetFloat("BloomIntensity", g_settings.bloomIntensity);
     SetFloat("BloomRadius", g_settings.bloomRadius);
+    SetFloat("ChromaAmount", g_settings.chromaAmount);
+    SetFloat("LensDistortion", g_settings.lensDistortion);
+    SetFloat("HdrSun", g_settings.hdrSun);
+    SetFloat("HdrSunRadius", g_settings.hdrSunRadius);
+    SetFloat("HdrSunThreshold", g_settings.hdrSunThreshold);
     SetBool("DofEnable", g_settings.dofEnabled);
     SetFloat("DofStrength", g_settings.dofStrength);
     SetFloat("DofFocusX", g_settings.dofFocusX);
@@ -1571,6 +1609,7 @@ void SaveSettingsToIni()
     SetFloat("AutoHdrTarget", g_settings.autoHdrTarget);
     SetFloat("HdrBoost", g_settings.hdrBoost);
     SetFloat("GamutMap", g_settings.gamutMap);
+    SetFloat("GamutExpand", g_settings.gamutExpand);
     SetBool("HudProtectEnable", g_settings.hudProtectEnabled);
     SetFloat("HudProtect", g_settings.hudProtect);
     SetFloat("HudMargin", g_settings.hudMargin);
