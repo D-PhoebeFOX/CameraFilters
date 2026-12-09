@@ -865,7 +865,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     fmtFlags.outputPq = outputPq_;
     // Re-assert periodically: OptiScaler may create the FG swap chain a few
     // frames after the primary, and the game may reset its colour space.
-    if (!fmtFlags.isScRgb && ++colorSpaceTick_ >= 60) {
+    if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
         colorSpaceTick_ = 0;
         if (!hooks::SetAllSwapChainsColorSpace(outputPq_)) {
             outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);

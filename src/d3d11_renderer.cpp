@@ -606,7 +606,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
                     fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
     }
     fmtFlags.outputPq = outputPq_;
-    if (!fmtFlags.isScRgb && ++colorSpaceTick_ >= 60) {
+    if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
         colorSpaceTick_ = 0;
         if (!hooks::SetAllSwapChainsColorSpace(outputPq_)) {
             outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);

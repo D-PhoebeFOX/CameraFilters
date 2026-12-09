@@ -57,6 +57,11 @@ bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TY
 // format/display does not support the requested space.
 bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq);
 bool SetAllSwapChainsColorSpace(bool pq);
+// True when the game (or a new FG swap chain) changed the declared colour
+// space since the last re-assert. Renderers use this instead of calling
+// SetColorSpace1 every N frames.
+bool ColorSpaceDirty();
+void ClearColorSpaceDirty();
 // Restore each active output to the colour space last requested by the game.
 // If the game never declared one, restore DXGI's SDR/G22 default.
 bool RestoreGameSwapChainsColorSpace();

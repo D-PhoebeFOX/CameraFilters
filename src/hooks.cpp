@@ -112,6 +112,7 @@ std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_swapChainColorSpace
 std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_gameColorSpaces;
 thread_local bool g_oursColorSpaceChange = false;
 std::atomic<bool> g_outputColorSpaceOverrideActive{ false };
+std::atomic<bool> g_colorSpaceDirty{ true };
 
 // The first presenting swap chain is the game's main one. Frame-generation
 // plugins (OptiScaler FG, XeFG, FSR FG) create a secondary swap chain with
@@ -210,6 +211,8 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
         if (oldFilter != g_filterSwapChain)
             logg::Write("swapchain FG output=%p (old=%p, primary=%p)", g_filterSwapChain, oldFilter,
                         g_primarySwapChain);
+        if (oldPrimary != g_primarySwapChain || oldFilter != g_filterSwapChain)
+            g_colorSpaceDirty.store(true, std::memory_order_release);
 
         const IDXGISwapChain* active = g_primarySwapChain;
         if (g_settings.filterFgOutput && g_filterSwapChain)
@@ -368,8 +371,13 @@ HRESULT STDMETHODCALLTYPE SetColorSpace1Hook(IDXGISwapChain* This, DXGI_COLOR_SP
     if (SUCCEEDED(hr) && This) {
         std::lock_guard<std::mutex> lk(g_mutex);
         g_swapChainColorSpaces[This] = ColorSpace;
-        if (!g_oursColorSpaceChange)
-            g_gameColorSpaces[This] = ColorSpace;
+        if (!g_oursColorSpaceChange) {
+            auto it = g_gameColorSpaces.find(This);
+            if (it == g_gameColorSpaces.end() || it->second != ColorSpace) {
+                g_gameColorSpaces[This] = ColorSpace;
+                g_colorSpaceDirty.store(true, std::memory_order_release);
+            }
+        }
     }
     return hr;
 }
@@ -1920,9 +1928,18 @@ bool SetSwapChainColorSpace(IDXGISwapChain* swapChain, bool pq)
                                                : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709);
 }
 
-bool SetAllSwapChainsColorSpace(bool pq)
+bool ColorSpaceDirty()
 {
-    struct Change {
+    return g_colorSpaceDirty.load(std::memory_order_acquire);
+}
+
+void ClearColorSpaceDirty()
+{
+    g_colorSpaceDirty.store(false, std::memory_order_release);
+}
+
+bool SetAllSwapChainsColorSpace(bool pq)
+{    struct Change {
         IDXGISwapChain* swapChain;
         DXGI_COLOR_SPACE_TYPE previous;
         DXGI_COLOR_SPACE_TYPE desired;
@@ -1988,6 +2005,7 @@ bool SetAllSwapChainsColorSpace(bool pq)
 
     if (ok && !chains.empty()) {
         g_outputColorSpaceOverrideActive.store(true, std::memory_order_release);
+        g_colorSpaceDirty.store(false, std::memory_order_release);
     } else if (!ok) {
         // Preserve a prior active override if the request was just a periodic
         // reassert; if rollback itself failed, keep trying to restore on disable.
