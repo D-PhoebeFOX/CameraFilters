@@ -129,6 +129,7 @@ void ApplyPreset(const Preset& p)
 
     g_settings.exposure = actual.exposure;
     g_settings.temperature = actual.temperature;
+    g_settings.colorTempK = 0;
     g_settings.tint = actual.tint;
     g_settings.brightness = actual.brightness;
     g_settings.contrast = actual.contrast;
@@ -144,6 +145,7 @@ void ApplyPreset(const Preset& p)
 
     settings::SetFloat("Exposure", actual.exposure);
     settings::SetFloat("Temperature", actual.temperature);
+    settings::SetInt("ColorTempK", 0);
     settings::SetFloat("Tint", actual.tint);
     settings::SetFloat("Brightness", actual.brightness);
     settings::SetFloat("Contrast", actual.contrast);
@@ -1956,6 +1958,7 @@ void ApplyPresetValues(const Preset& p, bool persist)
 {
     g_settings.exposure = p.exposure;
     g_settings.temperature = p.temperature;
+    g_settings.colorTempK = 0;
     g_settings.tint = p.tint;
     g_settings.brightness = p.brightness;
     g_settings.contrast = p.contrast;
@@ -1974,6 +1977,7 @@ void ApplyPresetValues(const Preset& p, bool persist)
         // preset was selected, which could cause a visible UI/disk hitch.
         settings::SetFloat("Exposure", p.exposure);
         settings::SetFloat("Temperature", p.temperature);
+        settings::SetInt("ColorTempK", 0);
         settings::SetFloat("Tint", p.tint);
         settings::SetFloat("Brightness", p.brightness);
         settings::SetFloat("Contrast", p.contrast);
