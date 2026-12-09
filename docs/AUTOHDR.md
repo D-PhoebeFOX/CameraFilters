@@ -30,9 +30,14 @@ present.
 - Black guard: an all-black local patch stays black.
 - Strength blends the gain from 1.0 to the computed value.
 - The tone-map shoulder moves slightly earlier at higher strength.
-- D3D11/D3D12 may fuse this estimate into the final pass only when preceding
-  grading/effects are neutral; otherwise both passes analyze the same graded
-  intermediate. Vulkan retains the two-pass implementation.
+- D3D11/D3D12 fuse this estimate into the final pass for grading, sharpen,
+  LUT and DoF combinations; the estimate uses the original source luminance,
+  which is the domain AutoHDR targets. Bloom, `HdrLocal` and a non-zero black
+  point still use the two-pass path because they need the graded intermediate.
+  Vulkan retains the two-pass implementation.
+- When AutoHDR is the only mask consumer (no grade, sharpen, clarity, bloom,
+  DoF, grain, vignette or LUT), `FLAG_HUD_EDGE_ONLY` skips the text taps and
+  keeps only the cheap screen-edge band.
 
 ## Backend output constraints
 
@@ -96,12 +101,12 @@ roughly 4–6 px around a glyph instead of cutting at its edge, and the band ram
 over its whole margin, so protected and graded pixels blend instead of showing a
 hard seam.
 
-For performance the thin mask is computed **once per frame in the grading pass**
-(13 taps). The composite pass only uses the cheap edge band, and grain was moved
-into the grading pass, so HUD protection costs roughly one 13-tap mask per frame
-instead of two 21-tap masks. Trade-off: the composite's sharpen/clarity/bloom use
-only the edge band, so text is no longer excluded from those three (CAS is
-contrast-adaptive and grain is still excluded).
+For performance the thin mask is computed **once per frame in the grading/final
+pass** (9 taps at the default half-rate, 13 at full rate). The two-pass
+composite only uses the cheap edge band, and grain was moved into the grading
+pass, so HUD protection costs roughly one mask per frame instead of two. In the
+merged single-pass path sharpen/clarity use the same full text mask as the
+grade.
 
 Protected pixels skip grading, gamut compression, LUT, sharpen/CAS, clarity,
 bloom, grain, vignette and DoF (and AutoHDR gain). Because there is no temporal

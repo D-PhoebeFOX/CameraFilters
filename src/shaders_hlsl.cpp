@@ -70,7 +70,7 @@ cbuffer CBFilters : register(b10)
     float lutStrength; float lutInterp; float lutSpace; float debugView;
     float renoDrtMidGray; float renoDrtDechroma; float renoDrtFlare; float renoDrtHueCorrection;
     float renoDrtScaling; float renoDrtWhiteClip; float renoDrtToneMap; float renoDrtHueMethod;
-    float renoPad0; float renoPad1; float renoPad2; float renoPad3;
+    float lutBrightness; float renoPad1; float renoPad2; float renoPad3;
     // D3D11 constant buffers must be a multiple of 16 bytes. The struct is
     // 352 bytes with these pads; the shader only reads the fields above.
     float hdrPad0; float hdrPad1; float hdrPad2;
@@ -104,6 +104,7 @@ cbuffer CBFilters : register(b10)
 #define FLAG_GRAIN_FILM 33554432
 #define FLAG_RENODRT 67108864
 #define FLAG_AUTOHDR_LUMA_ALPHA 134217728
+#define FLAG_HUD_EDGE_ONLY 268435456
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 float3 PQToLinear(float3 p)
@@ -517,7 +518,14 @@ float3 RenoDrtFull(float3 c, float peakRel, float midGray, float exposureGain,
         output = c * scale;
     }
 
-    if (dechroma > 0.001 || abs(saturation - 1.0) > 0.001 || hueCorrection > 0.001) {
+    // Neutral chroma controls: skip the OkLab/ICtCp round trip. The old
+    // condition treated hueCorrection == 1 as active, so every default
+    // RenoDRT pixel paid two colour-space transforms (plus six pow/cube ops)
+    // for a no-op.
+    const bool chromaActive = dechroma > 0.001f ||
+                              abs(saturation - 1.0f) > 0.001f ||
+                              abs(hueCorrection - 1.0f) > 0.001f;
+    if (chromaActive) {
         const bool useIctcp = hueMethod > 0.5;
         float3 lab = useIctcp ? RenoDrtIctcpFromBT709(output) : RenoDrtOkLabFromBT709(output);
         if (dechroma > 0.001) {
@@ -635,6 +643,10 @@ float3 ApplyLut(float3 c, float hudGrade)
     const bool scrgbContainer = (flags & FLAG_SCRGB) != 0 && lutSpace < 0.5;
     float3 shaped = scrgbContainer ? FromDisplayLinear(ToDisplayLinearSCRGB(c)) : c;
     float3 sampled = SampleLut(LutSpaceFromContainer(shaped));
+    // LUT brightness is applied in the LUT's working space before converting
+    // back to the container. The default space is display linear, so this is a
+    // true exposure scale; the container mode is a legacy approximation.
+    sampled *= max(lutBrightness, 0.0);
     sampled = LutSpaceToContainer(sampled);
     if (scrgbContainer)
         sampled = FromDisplayLinearSCRGB(ToDisplayLinear(sampled));
@@ -988,7 +1000,16 @@ float3 GradeWork(float3 raw, float hud)
     if (flags & FLAG_LEVELS)
         c = ApplyLevels(c);
 
-    c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
+    // Skip the whole grading chain when every control is neutral. This is the
+    // common case for a pure HDR/AutoHDR or sharpen preset, and the uniforms
+    // are coherent so the branch costs nothing at runtime.
+    const bool gradeActive = abs(vignetteColor.a - 1.0) > 1e-4 ||
+                             abs(tempGainR - 1.0) > 1e-4 || abs(tintGainG - 1.0) > 1e-4 ||
+                             abs(tempGainB - 1.0) > 1e-4 ||
+                             abs(brightness) > 1e-4 || abs(contrast - 1.0) > 1e-4 ||
+                             abs(saturation - 1.0) > 1e-4 || abs(gamma - 1.0) > 1e-4;
+    if (gradeActive)
+        c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
     if (flags & FLAG_GRADE_EXT)
     {
         if (linearSpace)
@@ -1025,14 +1046,20 @@ float3 GradeWork(float3 raw, float hud)
         // OkLab in RenoDX is defined for BT.709 primaries. HDR10/SDR-in-HDR
         // work in BT.2020, so convert around the RenoDRT stage.
         const bool bt2020 = (flags & FLAG_PQ) != 0;
-        if (bt2020)
-            c = BT2020ToBT709(c);
-        c = RenoDrtFull(c, peakRel, renoDrtMidGray, 1.0,
-                        1.0 + highlights, 1.0 + shadows, 1.0, 1.0,
-                        renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection,
-                        renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod);
-        if (bt2020)
-            c = BT709ToBT2020(c);
+        const float renoAmount = saturate(curveStrength);
+        if (renoAmount > 0.001f) {
+            const float3 beforeReno = c;
+            if (bt2020)
+                c = BT2020ToBT709(c);
+            c = RenoDrtFull(c, peakRel, renoDrtMidGray, 1.0,
+                            1.0 + highlights, 1.0 + shadows, 1.0, 1.0,
+                            renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection,
+                            renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod);
+            if (renoAmount < 0.999f)
+                c = lerp(beforeReno, c, renoAmount);
+            if (bt2020)
+                c = BT709ToBT2020(c);
+        }
         if (!linearSpace)
             c = LinearToSRGB(max(c, 0.0));
     }
@@ -1122,7 +1149,10 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     // With only AutoHDR active, its legacy composite uses the inexpensive
     // screen-edge guard rather than the 9-tap text mask. Preserve that behavior
     // and avoid computing a mask that cannot affect any other active effect.
-    const bool autoHdrEdgeOnly = (flags & FLAG_AUTOHDR) && (flags & FLAG_MERGED) &&
+    // FillCB only marks edge-only when AutoHDR is the sole mask consumer, so
+    // grading, sharpen, bloom, DoF or grain still get the full text mask.
+    const bool autoHdrEdgeOnly = (flags & (FLAG_AUTOHDR | FLAG_HUD_EDGE_ONLY)) ==
+                                 (FLAG_AUTOHDR | FLAG_HUD_EDGE_ONLY) &&
                                  !(flags & FLAG_HUD_DEBUG);
     float thin = autoHdrEdgeOnly ? 0.0 : HudThin(uv);
     float hudSpatial = HudSpatialLevel(thin, uv);
@@ -1537,20 +1567,20 @@ bool NeedsFilter(const Settings& s)
 
 bool CanMergeAutoHdr(const Settings& s)
 {
-    const auto closeTo = [](float a, float b) { return std::fabs(a - b) <= 1e-4f; };
-    // The fused shader estimates local luminance from the source image. The
-    // two-pass reference estimates it after GradeWork; fuse only when grading
-    // is neutral (the SDR->HDR boost is mirrored in DecodeAutoHdrInput).
-    return s.toneCurve == 0 && !s.advancedColor && !s.lutPath[0] &&
-           closeTo(s.exposure, 0.0f) && closeTo(s.temperature, 0.0f) && closeTo(s.tint, 0.0f) &&
-           closeTo(s.brightness, 0.0f) && closeTo(s.contrast, 1.0f) && closeTo(s.saturation, 1.0f) &&
-           closeTo(s.gamma, 1.0f) && closeTo(s.highlights, 0.0f) && closeTo(s.shadows, 0.0f) &&
-           closeTo(s.midtoneContrast, 1.0f) && closeTo(s.hueShift, 0.0f) &&
-           s.sharpenAmount <= 0.001f && s.clarity <= 0.001f && !s.debandEnabled &&
-           s.vignetteStrength <= 0.001f && s.grainAmount <= 0.001f &&
-           !(s.bloomEnabled && s.bloomIntensity > 0.001f) &&
-           !(s.dofEnabled && s.dofStrength > 0.001f) &&
-           s.debugView == 0 && !s.hudDebug;
+    (void)s;
+    // The fused final pass estimates AutoHDR's local luminance from the
+    // original source frame. That is the scene-luminance domain AutoHDR
+    // actually targets, and it lets the common "AutoHDR + grade/sharpen/LUT"
+    // configuration run as one full-resolution pass instead of
+    // grade -> FP16 intermediate -> composite.
+    //
+    // This used to require every other control to be neutral, which meant the
+    // default RenoDRT + sharpen configuration always paid the second full-res
+    // pass (plus a PQ decode/encode round trip). Bloom and HDR local tone
+    // mapping still need their graded source, so FillCB keeps those on the
+    // two-pass path; black point is also kept there until its merged variant
+    // exists.
+    return true;
 }
 
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
@@ -1621,16 +1651,22 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
                           s.brightness != 0.0f || s.contrast != 1.0f || s.saturation != 1.0f ||
                           s.gamma != 1.0f || s.advancedColor || lutSize > 0 || s.toneCurve != 0 ||
                           anyGradeExt;
-    const bool anySpatial = s.sharpenAmount > 0.001f || s.clarity > 0.001f ||
-                            s.grainAmount > 0.001f || s.vignetteStrength > 0.001f ||
-                            (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
-                            (s.dofEnabled && s.dofStrength > 0.001f) ||
-                            s.debandEnabled || hdrMode == 2;
+    const bool anySpatialExceptAutoHdr =
+        s.sharpenAmount > 0.001f || s.clarity > 0.001f ||
+        s.grainAmount > 0.001f || s.vignetteStrength > 0.001f ||
+        (s.bloomEnabled && s.bloomIntensity > 0.001f) ||
+        (s.dofEnabled && s.dofStrength > 0.001f) || s.debandEnabled;
+    const bool anySpatial = anySpatialExceptAutoHdr || hdrMode == 2;
     const bool debugActive = s.debugView > 0 || s.hudDebug;
     if ((s.hudProtectEnabled && s.hudProtect > 0.001f && (anyGrade || anySpatial)) || debugActive) {
         cb.flags |= FLAG_HUD_PROTECT;
         if (debugActive)
             cb.flags |= FLAG_HUD_DEBUG;
+        else if (!anyGrade && !anySpatialExceptAutoHdr)
+            // Only AutoHDR consumes the mask: its local gain is smooth, so the
+            // cheap screen-edge band is enough and the 9-tap text detector can
+            // be skipped entirely.
+            cb.flags |= FLAG_HUD_EDGE_ONLY;
         if (s.hudHalfRes)
             cb.flags |= FLAG_HUD_HALF;
         if (s.hudGradeEdges && s.hudMargin > 0.001f)
@@ -1735,7 +1771,7 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.renoDrtWhiteClip = s.renoDrtWhiteClip;
     cb.renoDrtToneMap = static_cast<float>(s.renoDrtToneMap);
     cb.renoDrtHueMethod = static_cast<float>(s.renoDrtHueMethod);
-    cb.renoPad0 = 0.0f;
+    cb.lutBrightness = s.lutBrightness;
     cb.renoPad1 = 0.0f;
     cb.renoPad2 = 0.0f;
     cb.renoPad3 = 0.0f;

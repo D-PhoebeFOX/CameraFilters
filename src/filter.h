@@ -188,6 +188,7 @@ struct Settings {
     // display-linear sampling. Both remain user-selectable.
     int lutInterp = 1;      // 0 = trilinear (original), 1 = tetrahedral
     float lutStrength = 1.0f;
+    float lutBrightness = 1.0f; // scales the sampled LUT result before re-encoding
     int lutSpace = 2;       // 0 = container, 1 = sRGB, 2 = display linear
 
 
@@ -241,6 +242,12 @@ bool LoadCustomPreset(Preset& out);
 // user-preset manager and the per-game auto-apply path.
 void CapturePreset(Preset& out);
 void ApplyPresetValues(const Preset& p, bool persist);
+
+// RenoDX-style global looks: 0 = Original (filter off), 1 = Enhanced,
+// 2 = HDR style. Applies a coherent set of HDR, tone-curve, bloom and grain
+// values and persists them.
+enum class StylePreset : int { Original = 0, Enhanced = 1, HdrStyle = 2 };
+void ApplyStylePreset(StylePreset style);
 
 // Hold F10 / the compare key to bypass the filter for a before/after look.
 bool CompareActive();

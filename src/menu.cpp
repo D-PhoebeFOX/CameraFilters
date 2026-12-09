@@ -383,6 +383,23 @@ void DrawMenu()
         }
 
         ImGui::Separator();
+        ImGui::TextDisabled("%s", i18n::Tr3("Style presets (RenoDX-style)", "风格预设（RenoDX 风格）",
+                                            "スタイルプリセット（RenoDX 風）"));
+        if (ImGui::Button(i18n::Tr3("Original", "原版", "オリジナル")))
+            filter::ApplyStylePreset(filter::StylePreset::Original);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Enhanced", "增强", "強化")))
+            filter::ApplyStylePreset(filter::StylePreset::Enhanced);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("HDR style", "HDR 风格", "HDR スタイル")))
+            filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
+            "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
+            "オリジナルはフィルターを迂回します。強化はゲームの HDR モードを維持します。"
+            "HDR スタイルは HDR10 PQ + オート HDR を強制します。"));
+
+        ImGui::Separator();
         ImGui::TextDisabled("%s", i18n::Tr3("Global user presets", "全局用户预设", "グローバルユーザープリセット"));
         preset_store::LoadAll();
         const int userCount = preset_store::Count();
@@ -856,6 +873,8 @@ void DrawMenu()
                 "表示リニアは RenoDX 風の既定値です。ペーパーホワイト超えの HDR 余裕が必要な LUT はコンテナを使ってください。"));
         Slider(i18n::Tr3("LUT strength", "LUT 强度", "LUT 強度"),
                &g_settings.lutStrength, 0.0f, 1.0f, "%.2f", "LutStrength");
+        Slider(i18n::Tr3("LUT brightness", "LUT 亮度", "LUT 明るさ"),
+               &g_settings.lutBrightness, 0.0f, 2.0f, "%.2f", "LutBrightness");
         ImGui::TextDisabled("%s", g_lutStatus);
     }
 
@@ -953,6 +972,11 @@ void DrawMenu()
             break;
         }
         ImGui::TextDisabled("%s: %s", i18n::Tr(Key::ApiLabel), apiName);
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "RenoDX engine shader replacements (Lumen/AO/GT-VBGI/material/RT shadows) need per-game hooks and are not part of this post-process.",
+            "RenoDX 的引擎着色器替换（Lumen/AO/GT-VBGI/材质/光追阴影）需要逐游戏 Hook，不属于此外处理滤镜。",
+            "RenoDX のエンジンシェーダー置換（Lumen/AO/GT-VBGI/マテリアル/RT シャドウ）はゲームごとの Hook が必要で、"
+            "このポストプロセスには含まれません。"));
         ImGui::TextDisabled("INI: %s", settings::IniPath());
 
         if (ImGui::Checkbox(i18n::Tr3("GPU timing (D3D11/D3D12)", "GPU 计时 (D3D11/D3D12)",
@@ -1384,6 +1408,7 @@ void LoadSettingsFromIni()
     GetString("LutPath", g_settings.lutPath, sizeof(g_settings.lutPath), "");
     g_settings.lutInterp = GetInt("LutInterp", 1);
     g_settings.lutStrength = GetFloat("LutStrength", 1.0f);
+    g_settings.lutBrightness = GetFloat("LutBrightness", 1.0f);
     g_settings.lutSpace = GetInt("LutSpace", 2);
     g_settings.language = GetInt("Language", 0);
     if (g_settings.language < 0 || g_settings.language > 4)
@@ -1476,6 +1501,7 @@ void LoadSettingsFromIni()
     if (g_settings.lutInterp < 0 || g_settings.lutInterp > 1)
         g_settings.lutInterp = 1;
     g_settings.lutStrength = clamp(g_settings.lutStrength, 0.0f, 1.0f);
+    g_settings.lutBrightness = clamp(g_settings.lutBrightness, 0.0f, 2.0f);
     if (g_settings.lutSpace < 0 || g_settings.lutSpace > 2)
         g_settings.lutSpace = 2;
 
@@ -1601,6 +1627,7 @@ void SaveSettingsToIni()
     SetString("LutPath", g_settings.lutPath);
     SetInt("LutInterp", g_settings.lutInterp);
     SetFloat("LutStrength", g_settings.lutStrength);
+    SetFloat("LutBrightness", g_settings.lutBrightness);
     SetInt("LutSpace", g_settings.lutSpace);
     SetInt("Language", g_settings.language);
     SetString("CjkFontPath", g_settings.cjkFontPath);
@@ -1625,6 +1652,73 @@ void ResetToDefaults()
     filter::ClearLut();
     g_settings.lutPath[0] = '\0';
     settings::SetString("LutPath", g_settings.lutPath);
+}
+
+void ApplyStylePreset(StylePreset style)
+{
+    cfx::opti_menu::CancelPresetTransition();
+    g_guardTripped = false;
+
+    // Keep UI preferences; replace only the image pipeline.
+    const int language = g_settings.language;
+    const bool autoApply = g_settings.autoApplyPreset;
+    char cjkFont[sizeof(g_settings.cjkFontPath)];
+    memcpy(cjkFont, g_settings.cjkFontPath, sizeof(cjkFont));
+    g_settings = Settings();
+    g_settings.language = language;
+    g_settings.autoApplyPreset = autoApply;
+    memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
+
+    if (style == StylePreset::Original) {
+        // True passthrough: the renderers restore the game colour space and
+        // perform no GPU passes.
+        g_settings.enabled = false;
+    } else if (style == StylePreset::Enhanced) {
+        g_settings.enabled = true;
+        g_settings.hdrMode = 0; // auto: native HDR stays HDR, SDR stays SDR
+        g_settings.toneCurve = 8; // RenoDRT Full
+        g_settings.curveStrength = 1.0f;
+        g_settings.gamutMap = 1.0f;
+        g_settings.hdrPaperWhite = 203.0f;
+        g_settings.hdrPeakNits = 0.0f; // display peak
+        g_settings.contrast = 1.15f;
+        g_settings.saturation = 1.10f;
+        g_settings.highlights = 0.05f;
+        g_settings.sharpenAmount = 0.20f;
+        g_settings.casEnabled = true;
+        g_settings.bloomEnabled = true;
+        g_settings.bloomThreshold = 1.0f;
+        g_settings.bloomIntensity = 0.25f;
+        g_settings.grainAmount = 0.012f;
+        g_settings.grainFilm = true;
+    } else {
+        g_settings.enabled = true;
+        g_settings.hdrMode = 2; // HDR10 PQ + AutoHDR expansion
+        g_settings.autoHdrStrength = 0.5f;
+        g_settings.autoHdrTarget = 0.18f;
+        g_settings.hdrBoost = 2.0f;
+        g_settings.hdrPaperWhite = 203.0f;
+        g_settings.hdrPeakNits = 0.0f; // display peak
+        g_settings.toneCurve = 8;
+        g_settings.curveStrength = 1.0f;
+        g_settings.gamutMap = 1.0f;
+        g_settings.contrast = 1.05f;
+        g_settings.saturation = 1.05f;
+        g_settings.highlights = 0.10f;
+        g_settings.sharpenAmount = 0.15f;
+        g_settings.casEnabled = true;
+        g_settings.bloomEnabled = true;
+        g_settings.bloomThreshold = 1.0f;
+        g_settings.bloomIntensity = 0.20f;
+        g_settings.grainAmount = 0.008f;
+        g_settings.grainFilm = true;
+    }
+
+    SaveSettingsToIni();
+    if (!g_settings.lutPath[0]) {
+        filter::ClearLut();
+        settings::SetString("LutPath", g_settings.lutPath);
+    }
 }
 
 bool GuardTripped()

@@ -47,6 +47,7 @@ enum {
     FLAG_GRAIN_FILM = 33554432, // RenoDX-style film grain
     FLAG_RENODRT = 67108864,    // RenoDRT already produced display-relative output
     FLAG_AUTOHDR_LUMA_ALPHA = 134217728, // FP16 intermediate stores post-grade luma in alpha
+    FLAG_HUD_EDGE_ONLY = 268435456, // AutoHDR is the only mask consumer: skip the text taps
 };
 
 // Matches the HLSL cbuffer CBFilters layout exactly (352 bytes).
@@ -109,7 +110,7 @@ struct CB {
     float lutStrength, lutInterp, lutSpace, debugView;
     float renoDrtMidGray, renoDrtDechroma, renoDrtFlare, renoDrtHueCorrection;
     float renoDrtScaling, renoDrtWhiteClip, renoDrtToneMap, renoDrtHueMethod;
-    float renoPad0, renoPad1, renoPad2, renoPad3;
+    float lutBrightness, renoPad1, renoPad2, renoPad3;
     // D3D11 constant buffers must be a multiple of 16 bytes.
     float hdrPad0, hdrPad1, hdrPad2;
 };
@@ -195,8 +196,11 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
 // True when at least one effect would change the image. When false the
 // renderers bypass the filter completely (zero extra GPU passes).
 bool NeedsFilter(const Settings& s);
-// True only when the AutoHDR local-luminance estimate is equivalent before
-// and after grading, allowing D3D11/D3D12 to fuse it into the final pass.
+// True when AutoHDR can be fused into the final pass. The fused estimate uses
+// the original source luminance (D3D11/D3D12), which lets grading, sharpen,
+// LUT, DoF and the other final-pass effects stay single-pass. Bloom and HDR
+// local tone mapping are still excluded by FillCB because they need the graded
+// source.
 bool CanMergeAutoHdr(const Settings& s);
 
 // Effective PQ output decision. SetColorSpace1 is not always observed, so a

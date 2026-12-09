@@ -1065,6 +1065,12 @@ void DrawLutSection()
                    "在调色结果和 LUT 结果之间混合。1 = 完全使用 LUT。",
                    "調色結果と LUT 結果のブレンド。1 = LUT を完全適用。"));
 
+    SliderRow(i18n::Tr3("LUT brightness", "LUT 亮度", "LUT 明るさ"),
+              &g_settings.lutBrightness, 0.0f, 2.0f, "%.2f", "LutBrightness", 1.0f,
+              Help("Scales the sampled LUT result before it is blended back. 1 = unchanged.",
+                   "在混合回图像前缩放 LUT 采样结果。1 = 不变。",
+                   "ブレンド前に LUT のサンプル結果をスケールします。1 = 変更なし。"));
+
     if (g_status[0])
         TextDisabled(g_status);
 }
@@ -1609,6 +1615,11 @@ void DrawOtherSection()
 
     snprintf(buf, sizeof(buf), "%s: %s", i18n::Tr3("Version", "版本", "バージョン"), CFX_VERSION);
     TextDisabled(buf);
+    TextDisabled(i18n::Tr3(
+        "RenoDX engine shader replacements (Lumen/AO/GT-VBGI/material/RT shadows) need per-game hooks and are not part of this post-process.",
+        "RenoDX 的引擎着色器替换（Lumen/AO/GT-VBGI/材质/光追阴影）需要逐游戏 Hook，不属于此外处理滤镜。",
+        "RenoDX のエンジンシェーダー置換（Lumen/AO/GT-VBGI/マテリアル/RT シャドウ）はゲームごとの Hook が必要で、"
+        "このポストプロセスには含まれません。"));
     snprintf(buf, sizeof(buf), "%s: %s", i18n::Tr3("INI", "INI", "INI"), settings::IniPath());
     TextDisabled(buf);
 }
@@ -1684,6 +1695,24 @@ void DrawTab(void*)
             snprintf(g_status, sizeof(g_status), "%s",
                      i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
         }
+
+        // RenoDX-style global styles --------------------------------------
+        TextDisabled(i18n::Tr3("Style presets", "风格预设", "スタイルプリセット"));
+        if (g_api->Button && g_api->Button(i18n::Tr3("Original##Style", "原版##Style", "オリジナル##Style")))
+            filter::ApplyStylePreset(filter::StylePreset::Original);
+        if (g_api->SameLine)
+            g_api->SameLine();
+        if (g_api->Button && g_api->Button(i18n::Tr3("Enhanced##Style", "增强##Style", "強化##Style")))
+            filter::ApplyStylePreset(filter::StylePreset::Enhanced);
+        if (g_api->SameLine)
+            g_api->SameLine();
+        if (g_api->Button && g_api->Button(i18n::Tr3("HDR style##Style", "HDR 风格##Style", "HDR スタイル##Style")))
+            filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
+        TextDisabled(i18n::Tr3(
+            "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
+            "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
+            "オリジナルはフィルターを迂回します。強化はゲームの HDR モードを維持します。"
+            "HDR スタイルは HDR10 PQ + オート HDR を強制します。"));
 
         // Global user presets (shared across games) -------------------------
         TextDisabled(i18n::Tr3("Global user presets", "全局用户预设", "グローバルユーザープリセット"));
