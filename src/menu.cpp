@@ -393,6 +393,12 @@ void DrawMenu()
         ImGui::SameLine();
         if (ImGui::Button(i18n::Tr3("HDR style", "HDR 风格", "HDR スタイル")))
             filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Cinematic", "电影感", "シネマティック")))
+            filter::ApplyStylePreset(filter::StylePreset::Cinematic);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Anime", "动漫", "アニメ")))
+            filter::ApplyStylePreset(filter::StylePreset::Anime);
         ImGui::TextDisabled("%s", i18n::Tr3(
             "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
             "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
@@ -1740,7 +1746,7 @@ void ApplyStylePreset(StylePreset style)
         g_settings.bloomIntensity = 0.25f;
         g_settings.grainAmount = 0.012f;
         g_settings.grainFilm = true;
-    } else {
+    } else if (style == StylePreset::HdrStyle) {
         g_settings.enabled = true;
         g_settings.hdrMode = 2; // HDR10 PQ + AutoHDR expansion
         g_settings.autoHdrStrength = 0.5f;
@@ -1761,6 +1767,50 @@ void ApplyStylePreset(StylePreset style)
         g_settings.bloomIntensity = 0.20f;
         g_settings.grainAmount = 0.008f;
         g_settings.grainFilm = true;
+    } else if (style == StylePreset::Cinematic) {
+        g_settings.enabled = true;
+        g_settings.hdrMode = 0;
+        g_settings.toneCurve = 8;
+        g_settings.curveStrength = 1.0f;
+        g_settings.gamutMap = 1.0f;
+        g_settings.gamutExpand = 0.15f;
+        g_settings.contrast = 1.20f;
+        g_settings.saturation = 0.90f;
+        g_settings.highlights = 0.10f;
+        g_settings.shadows = -0.05f;
+        g_settings.sharpenAmount = 0.15f;
+        g_settings.casEnabled = true;
+        g_settings.bloomEnabled = true;
+        g_settings.bloomThreshold = 0.90f;
+        g_settings.bloomIntensity = 0.35f;
+        g_settings.grainAmount = 0.025f;
+        g_settings.grainFilm = true;
+        g_settings.vignetteStrength = 0.25f;
+        g_settings.chromaAmount = 0.15f;
+        g_settings.lensDistortion = 0.12f;
+        g_settings.hdrSun = 0.15f;
+        g_settings.hdrSunRadius = 16.0f;
+        g_settings.hdrSunThreshold = 0.70f;
+        g_settings.anamorphic = 0.20f;
+        g_settings.halation = 0.15f;
+    } else if (style == StylePreset::Anime) {
+        g_settings.enabled = true;
+        g_settings.hdrMode = 0;
+        g_settings.toneCurve = 8;
+        g_settings.curveStrength = 1.0f;
+        g_settings.gamutMap = 1.0f;
+        g_settings.gamutExpand = 0.25f;
+        g_settings.contrast = 1.10f;
+        g_settings.saturation = 1.25f;
+        g_settings.highlights = 0.05f;
+        g_settings.sharpenAmount = 0.35f;
+        g_settings.sharpenRadius = 0.75f;
+        g_settings.casEnabled = true;
+        g_settings.clarity = 0.15f;
+        g_settings.bloomEnabled = true;
+        g_settings.bloomThreshold = 1.0f;
+        g_settings.bloomIntensity = 0.20f;
+        g_settings.chromaAmount = 0.05f;
     }
 
     SaveSettingsToIni();
