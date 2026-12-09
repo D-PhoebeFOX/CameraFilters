@@ -258,7 +258,7 @@ void ApplyPresetValues(const Preset& p, bool persist);
 // RenoDX-style global looks: 0 = Original (filter off), 1 = Enhanced,
 // 2 = HDR style. Applies a coherent set of HDR, tone-curve, bloom and grain
 // values and persists them.
-enum class StylePreset : int { Original = 0, Enhanced = 1, HdrStyle = 2, Cinematic = 3, Anime = 4 };
+enum class StylePreset : int { Original = 0, Enhanced = 1, HdrStyle = 2, Cinematic = 3, Anime = 4, Performance = 5 };
 void ApplyStylePreset(StylePreset style);
 
 // Hold F10 / the compare key to bypass the filter for a before/after look.

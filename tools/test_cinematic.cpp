@@ -1,0 +1,66 @@
+// Locks the CPU-side wiring for the cinematic effects. The pixel tests cover
+// the original grade/HDR paths; this catches a dropped flag or CB field when
+// the shader and renderer are edited independently.
+#include <cmath>
+#include <cstdio>
+
+#include "filter.h"
+#include "shaders_hlsl.h"
+
+int main()
+{
+    using namespace cfx;
+    using namespace cfx::shaders;
+
+    Settings s;
+    s.enabled = true;
+    s.toneCurve = 0;
+    s.hdrMode = 0;
+    s.chromaAmount = 0.5f;
+    s.lensDistortion = 0.2f;
+    s.hdrSun = 0.5f;
+    s.hdrSunRadius = 20.0f;
+    s.hdrSunThreshold = 0.6f;
+    s.anamorphic = 0.3f;
+    s.halation = 0.4f;
+    s.gamutExpand = 0.5f;
+
+    CBFormatFlags f;
+    f.isTenBit = true;
+    f.colorSpaceKnown = true;
+    f.isPq = false;
+    f.outputPq = true;
+    f.allowMerged = true;
+    f.allowAutoHdrMerged = true;
+
+    CB cb;
+    FillCB(cb, s, 0, 2560, 1440, 0, 1000.0f, f);
+
+    bool ok = true;
+    auto check = [&](const char* name, bool pass) {
+        std::printf("%s: %s\n", name, pass ? "PASS" : "FAIL");
+        ok = ok && pass;
+    };
+
+    check("needs-filter", NeedsFilter(s));
+    check("flag-chroma", (cb.flags & FLAG_CHROMA) != 0);
+    check("flag-sun", (cb.flags & FLAG_HDR_SUN) != 0);
+    check("cb-chroma", std::fabs(cb.chromaAmount - 0.5f) < 1e-6f);
+    check("cb-lens", std::fabs(cb.lensDistortion - 0.2f) < 1e-6f);
+    check("cb-sun", std::fabs(cb.hdrSun - 0.5f) < 1e-6f);
+    check("cb-sun-radius", std::fabs(cb.hdrSunRadius - 20.0f) < 1e-6f);
+    check("cb-sun-threshold", std::fabs(cb.hdrSunThreshold - 0.6f) < 1e-6f);
+    check("cb-anamorphic", std::fabs(cb.anamorphic - 0.3f) < 1e-6f);
+    check("cb-halation", std::fabs(cb.halation - 0.4f) < 1e-6f);
+    check("cb-gamut-expand", std::fabs(cb.gamutExpand - 0.5f) < 1e-6f);
+
+    // Neutral settings must stay off the hot path.
+    Settings neutral;
+    neutral.enabled = true;
+    neutral.toneCurve = 0;
+    neutral.hdrMode = 0;
+    check("neutral-bypass", !NeedsFilter(neutral));
+
+    std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+    return ok ? 0 : 1;
+}

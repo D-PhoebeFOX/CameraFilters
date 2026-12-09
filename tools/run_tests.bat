@@ -22,6 +22,8 @@ set "RUN=build_tmp\testrun"
 
 echo Building test hosts...
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_tuning.cpp -o "%RUN%\test_tuning.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp ^
+    -o "%RUN%\test_cinematic.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp ^
     -o "%RUN%\test_d3d11_shaders.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_presets.cpp src\preset_store.cpp ^
@@ -58,6 +60,7 @@ pushd "%RUN%"
 
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_tuning.exe "" "tuning"
+call :run test_cinematic.exe "" "cinematic_wiring"
 call :run test_d3d11_shaders.exe "" "d3d11_shaders"
 call :run test_presets.exe "" "presets"
 call :run test_settings_bom.exe "" "settings_bom"

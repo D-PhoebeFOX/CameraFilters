@@ -399,6 +399,9 @@ void DrawMenu()
         ImGui::SameLine();
         if (ImGui::Button(i18n::Tr3("Anime", "动漫", "アニメ")))
             filter::ApplyStylePreset(filter::StylePreset::Anime);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Performance", "性能", "パフォーマンス")))
+            filter::ApplyStylePreset(filter::StylePreset::Performance);
         ImGui::TextDisabled("%s", i18n::Tr3(
             "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
             "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
@@ -1811,6 +1814,23 @@ void ApplyStylePreset(StylePreset style)
         g_settings.bloomThreshold = 1.0f;
         g_settings.bloomIntensity = 0.20f;
         g_settings.chromaAmount = 0.05f;
+    } else if (style == StylePreset::Performance) {
+        // Cheapest useful look: no RenoDRT, no gamut work, no HUD mask, no
+        // bloom/grain, one merged pass with a light CAS sharpen.
+        g_settings.enabled = true;
+        g_settings.hdrMode = 0;
+        g_settings.toneCurve = 0;
+        g_settings.gamutMap = 0.0f;
+        g_settings.hudProtectEnabled = false;
+        g_settings.sharpenAmount = 0.20f;
+        g_settings.casEnabled = true;
+        g_settings.bloomEnabled = false;
+        g_settings.grainAmount = 0.0f;
+        g_settings.chromaAmount = 0.0f;
+        g_settings.lensDistortion = 0.0f;
+        g_settings.hdrSun = 0.0f;
+        g_settings.anamorphic = 0.0f;
+        g_settings.halation = 0.0f;
     }
 
     SaveSettingsToIni();

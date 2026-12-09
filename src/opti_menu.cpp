@@ -1760,6 +1760,10 @@ void DrawTab(void*)
             g_api->SameLine();
         if (g_api->Button && g_api->Button(i18n::Tr3("Anime##Style", "动漫##Style", "アニメ##Style")))
             filter::ApplyStylePreset(filter::StylePreset::Anime);
+        if (g_api->SameLine)
+            g_api->SameLine();
+        if (g_api->Button && g_api->Button(i18n::Tr3("Performance##Style", "性能##Style", "パフォーマンス##Style")))
+            filter::ApplyStylePreset(filter::StylePreset::Performance);
         TextDisabled(i18n::Tr3(
             "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
             "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
