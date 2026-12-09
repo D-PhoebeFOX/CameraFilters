@@ -603,6 +603,15 @@ void DrawColorSection()
                    "露出（EV）。0 = ニュートラル。負で暗く、正で明るくなります。"));
     SliderRow(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature", 0.0f,
               Help("Warm/cool balance. 0 = neutral.", "色温/冷暖平衡。0 = 中性。", "色温度の暖/寒バランス。0 = ニュートラル。"));
+    if (g_api->SliderInt &&
+        g_api->SliderInt(i18n::Tr3("White balance (K, 0 = off)", "白平衡 (K, 0 = 关闭)", "ホワイトバランス (K, 0 = オフ)"),
+                         &g_settings.colorTempK, 0, 15000, "%d K"))
+        settings::SetInt("ColorTempK", g_settings.colorTempK);
+    if (g_api->SameLine)
+        g_api->SameLine();
+    HelpMarker(i18n::Tr3("Kelvin white balance. 0 uses the Temperature slider; 6500 K is neutral.",
+                         "Kelvin 白平衡。0 使用 Temperature 滑块；6500 K 为中性。",
+                         "ケルビン白平衡。0 は Temperature スライダー、6500 K がニュートラル。"));
     SliderRow(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint", 0.0f,
               Help("Green/magenta balance. 0 = neutral.", "绿/品红平衡。0 = 中性。", "緑/マゼンタのバランス。0 = ニュートラル。"));
     SliderRow(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness", 0.0f,

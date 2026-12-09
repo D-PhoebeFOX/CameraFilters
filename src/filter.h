@@ -28,6 +28,7 @@ struct Settings {
     // Color
     float exposure = 0.0f;
     float temperature = 0.0f;
+    int colorTempK = 0; // 0 = use Temperature; >0 = Kelvin white balance
     float tint = 0.0f;
     float brightness = 0.0f;
     float contrast = 1.0f;

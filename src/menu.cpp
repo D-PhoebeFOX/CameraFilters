@@ -484,6 +484,14 @@ void DrawMenu()
     if (ImGui::CollapsingHeader(i18n::Tr(Key::ColorSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
         Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
+        if (ImGui::SliderInt(i18n::Tr3("White balance (K, 0 = off)", "白平衡 (K, 0 = 关闭)", "ホワイトバランス (K, 0 = オフ)"),
+                             &g_settings.colorTempK, 0, 15000))
+            settings::SetInt("ColorTempK", g_settings.colorTempK);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Kelvin white balance. 0 uses the Temperature slider; 6500 K is neutral.",
+                "Kelvin 白平衡。0 使用 Temperature 滑块；6500 K 为中性。",
+                "ケルビン白平衡。0 は Temperature スライダーを使用し、6500 K がニュートラルです。"));
         Slider(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint");
         Slider(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness");
         Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast");
@@ -1335,6 +1343,7 @@ void LoadSettingsFromIni()
 
     g_settings.exposure = GetFloat("Exposure", 0.0f);
     g_settings.temperature = GetFloat("Temperature", 0.0f);
+    g_settings.colorTempK = GetInt("ColorTempK", 0);
     g_settings.tint = GetFloat("Tint", 0.0f);
     g_settings.brightness = GetFloat("Brightness", 0.0f);
     g_settings.contrast = GetFloat("Contrast", 1.0f);
@@ -1478,6 +1487,7 @@ void LoadSettingsFromIni()
     };
     g_settings.exposure = clamp(g_settings.exposure, -3.0f, 3.0f);
     g_settings.temperature = clamp(g_settings.temperature, -1.0f, 1.0f);
+    g_settings.colorTempK = std::max(0, std::min(15000, g_settings.colorTempK));
     g_settings.tint = clamp(g_settings.tint, -1.0f, 1.0f);
     g_settings.brightness = clamp(g_settings.brightness, -1.0f, 1.0f);
     g_settings.contrast = clamp(g_settings.contrast, 0.0f, 2.0f);
@@ -1585,6 +1595,7 @@ void SaveSettingsToIni()
     SetBool("Enable", g_settings.enabled);
     SetFloat("Exposure", g_settings.exposure);
     SetFloat("Temperature", g_settings.temperature);
+    SetInt("ColorTempK", g_settings.colorTempK);
     SetFloat("Tint", g_settings.tint);
     SetFloat("Brightness", g_settings.brightness);
     SetFloat("Contrast", g_settings.contrast);

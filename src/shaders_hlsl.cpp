@@ -1839,7 +1839,10 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
     cb.exposure = TuneExposure(s.exposure);
-    cb.temperature = s.temperature;
+    const float whiteBalance =
+        s.colorTempK > 0 ? std::max(-1.0f, std::min(1.0f, (6500.0f - static_cast<float>(s.colorTempK)) / 6500.0f))
+                         : s.temperature;
+    cb.temperature = whiteBalance;
     cb.tint = s.tint;
     cb.brightness = TuneBrightness(s.brightness);
     cb.contrast = TuneContrast(s.contrast);
@@ -1854,9 +1857,9 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.vcB = s.vignetteColor[2];
     // White-balance/exposure gains: 4 exp2 calls saved per pixel.
     cb.exposureGain = exp2f(TuneExposure(s.exposure));
-    cb.tempGainR = exp2f(s.temperature * 0.15f);
+    cb.tempGainR = exp2f(whiteBalance * 0.15f);
     cb.tintGainG = exp2f(s.tint * 0.10f);
-    cb.tempGainB = exp2f(-s.temperature * 0.15f);
+    cb.tempGainB = exp2f(-whiteBalance * 0.15f);
     cb.grainAmount = s.grainAmount;
     cb.lutSize = static_cast<float>(lutSize > 0 ? lutSize : 1);
     cb.tsX = width > 0 ? 1.0f / static_cast<float>(width) : 0.0f;

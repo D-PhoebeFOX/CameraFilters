@@ -20,7 +20,9 @@ per-game UE shader replacement framework, so the port is split into
 | LUT strength | `LutStrength` |
 | Bloom | `BloomEnable` / `BloomThreshold` / `BloomIntensity` / `MultiScaleBloom` |
 | Film grain | `GrainAmount` / `GrainFilm` |
-| Style presets | New `Original` / `Enhanced` / `HDR style` buttons. Original disables the filter; Enhanced keeps the game HDR mode; HDR style forces HDR10 PQ + AutoHDR |
+| Cinematic lens | `ChromaAmount`, `LensDistortion`, `HdrSun`, `Anamorphic`, `Halation` (screen-space) |
+| HDR gamut expansion | `GamutExpand` (AP1 chroma expansion in linear output) |
+| Style presets | New `Original` / `Enhanced` / `HDR style` / `Cinematic` / `Anime` / `Performance` buttons |
 | Reset all | `ResetToDefaults` |
 | Language | Existing Auto/English/Simplified Chinese/Japanese/Traditional Chinese |
 
