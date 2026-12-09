@@ -1666,6 +1666,8 @@ bool NeedsFilter(const Settings& s)
         return false;
     if (s.forceFilter)
         return true;
+    if (s.autoExposure)
+        return true;
 
     // Color / grade
     if (std::fabs(s.exposure) > 1e-4f || std::fabs(s.temperature) > 1e-4f ||
@@ -1856,7 +1858,8 @@ void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t 
     cb.vcG = s.vignetteColor[1];
     cb.vcB = s.vignetteColor[2];
     // White-balance/exposure gains: 4 exp2 calls saved per pixel.
-    cb.exposureGain = exp2f(TuneExposure(s.exposure));
+    const float autoGain = s.autoExposure ? filter::AutoExposureGain() : 1.0f;
+    cb.exposureGain = exp2f(TuneExposure(s.exposure)) * autoGain;
     cb.tempGainR = exp2f(whiteBalance * 0.15f);
     cb.tintGainG = exp2f(s.tint * 0.10f);
     cb.tempGainB = exp2f(-whiteBalance * 0.15f);

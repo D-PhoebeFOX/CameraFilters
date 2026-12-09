@@ -21,6 +21,7 @@
 #include "backends/imgui_impl_dx11.h"
 
 #include "filter.h"
+#include "histogram.h"
 #include "hooks.h"
 #include "i18n.h"
 #include "settings.h"
@@ -820,9 +821,10 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
 
     const bool wantMenu = menu::IsOpen();
-    const bool histVisible = g_settings.hdrHistogram &&
-                             (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) &&
-                             (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
+    const bool histVisible = (g_settings.autoExposure ||
+                              (g_settings.hdrHistogram && (g_settings.hdrMode == 1 || g_settings.hdrMode == 2))) &&
+                             (g_settings.autoExposure || wantMenu || opti_menu::Visible() ||
+                              g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible);
@@ -871,6 +873,9 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                               ReadbackFormatFromDxgi(histDesc_.Format),
                                               shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
                                               ff.isSrgbUnorm, g_settings.hdrPaperWhite);
+            float avgLog2 = 0.0f;
+            if (histogram::AverageLog2(&avgLog2))
+                filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget);
             ctx->Unmap(histStaging_, 0);
         }
     }
@@ -967,6 +972,9 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                                           ReadbackFormatFromDxgi(bd.Format),
                                                           shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
                                                           ff.isSrgbUnorm, g_settings.hdrPaperWhite);
+                        float avgLog2 = 0.0f;
+                        if (histogram::AverageLog2(&avgLog2))
+                            filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget);
                         ctx->Unmap(histStaging_, 0);
                     }
                 }

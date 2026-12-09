@@ -65,6 +65,20 @@ int main()
     FillCB(cb, kelvin, 0, 2560, 1440, 0, 1000.0f, f);
     check("kelvin-neutral", std::fabs(cb.temperature) < 1e-4f);
 
+    // Auto exposure: a dark histogram must raise the gain, a target-level one
+    // must settle near 1.0.
+    filter::ResetAutoExposure();
+    filter::SubmitAutoExposure(std::log2(0.02f), 0.18f);
+    float gain = 1.0f;
+    for (int i = 0; i < 120; ++i)
+        gain = filter::AutoExposureGain();
+    check("auto-exposure-lift", gain > 1.5f);
+    filter::ResetAutoExposure();
+    filter::SubmitAutoExposure(std::log2(0.18f), 0.18f);
+    for (int i = 0; i < 120; ++i)
+        gain = filter::AutoExposureGain();
+    check("auto-exposure-neutral", std::fabs(gain - 1.0f) < 0.01f);
+
     // Neutral settings must stay off the hot path.
     Settings neutral;
     neutral.enabled = true;

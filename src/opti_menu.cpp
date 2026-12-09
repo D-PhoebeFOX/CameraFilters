@@ -601,6 +601,23 @@ void DrawColorSection()
               Help("Exposure in stops. 0 = neutral; negative darkens, positive brightens.",
                    "曝光，单位 EV。0 = 中性；负值变暗，正值变亮。",
                    "露出（EV）。0 = ニュートラル。負で暗く、正で明るくなります。"));
+    CheckboxRow(i18n::Tr3("Auto exposure (histogram)", "自动曝光（直方图）", "自動露出（ヒストグラム）"),
+                &g_settings.autoExposure, "AutoExposure", false,
+                Help("Uses the histogram readback every 60 frames and smooths over ~0.5 s. Manual Exposure adds on top.",
+                     "每 60 帧读取直方图，约 0.5 秒平滑。手动 Exposure 会叠加。",
+                     "60 フレームごとのヒストグラムを使い、約 0.5 秒で平滑化します。手動 Exposure は加算されます。"));
+    if (g_settings.autoExposure) {
+        SliderRow(i18n::Tr3("Auto exposure strength", "自动曝光强度", "自動露出の強さ"),
+                  &g_settings.autoExposureStrength, 0.0f, 1.0f, "%.2f", "AutoExposureStrength", 0.5f,
+                  Help("How much of the measured adaptation is applied. 0 = off, 1 = full.",
+                       "测量出的适应量应用多少。0 = 关闭，1 = 完全。",
+                       "測定された適応量の適用率。0 = オフ、1 = 最大。"));
+        SliderRow(i18n::Tr3("Auto exposure target", "自动曝光目标", "自動露出ターゲット"),
+                  &g_settings.autoExposureTarget, 0.05f, 0.50f, "%.2f", "AutoExposureTarget", 0.18f,
+                  Help("Paper-white-relative key the histogram is pulled toward. 0.18 is middle grey.",
+                       "直方图趋向的纸白相对目标。0.18 是中灰。",
+                       "ヒストグラムを寄せるペーパーホワイト相対ターゲット。0.18 はミドルグレー。"));
+    }
     SliderRow(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature", 0.0f,
               Help("Warm/cool balance. 0 = neutral.", "色温/冷暖平衡。0 = 中性。", "色温度の暖/寒バランス。0 = ニュートラル。"));
     if (g_api->SliderInt &&

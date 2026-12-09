@@ -22,16 +22,16 @@ set "RUN=build_tmp\testrun"
 
 echo Building test hosts...
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_tuning.cpp -o "%RUN%\test_tuning.exe" || exit /b 1
-g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp ^
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
     -o "%RUN%\test_cinematic.exe" || exit /b 1
-g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp ^
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
     -o "%RUN%\test_d3d11_shaders.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_presets.cpp src\preset_store.cpp ^
     -o "%RUN%\test_presets.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_settings_bom.cpp src\settings.cpp ^
     -o "%RUN%\test_settings_bom.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_shader_dump.cpp src\shader_tools.cpp ^
-    src\settings.cpp src\shaders_hlsl.cpp src\logg.cpp ^
+    src\settings.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\logg.cpp ^
     -o "%RUN%\test_shader_dump.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_dynimports.cpp ^

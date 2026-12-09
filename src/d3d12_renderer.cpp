@@ -26,6 +26,7 @@
 #include "backends/imgui_impl_dx12.h"
 
 #include "filter.h"
+#include "histogram.h"
 #include "hooks.h"
 #include "settings.h"
 #include "display_info.h"
@@ -1115,9 +1116,10 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
 
     const bool wantMenu = menu::IsOpen();
-    histVisible_ = g_settings.hdrHistogram &&
-                   (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) &&
-                   (wantMenu || opti_menu::Visible() || g_settings.forceFilter);
+    histVisible_ = (g_settings.autoExposure ||
+                    (g_settings.hdrHistogram && (g_settings.hdrMode == 1 || g_settings.hdrMode == 2))) &&
+                   (g_settings.autoExposure || wantMenu || opti_menu::Visible() ||
+                    g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
     const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
                             (shaders::NeedsFilter(g_settings) || histVisible_);
@@ -1368,6 +1370,9 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
             luminance_readback::SubmitTexture(mapped, histRowPitch_, histWidth_, histHeight_,
                                               ReadbackFormatFromDxgi(histFormat_), histPq_, histScRgb_,
                                               histSrgb_, g_settings.hdrPaperWhite);
+            float avgLog2 = 0.0f;
+            if (histogram::AverageLog2(&avgLog2))
+                filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget);
             D3D12_RANGE written = { 0, 0 };
             histReadback_->Unmap(0, &written);
         }

@@ -15,7 +15,7 @@ set "TEMP=%~dp0build_tmp"
 
 cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE /D_UNICODE ^
    /Iinclude /Isrc /I3rdparty /I3rdparty\directx ^
-   tools\embed_dxbc.cpp src\shaders_hlsl.cpp src\shader_cache.cpp src\logg.cpp ^
+   tools\embed_dxbc.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\shader_cache.cpp src\logg.cpp ^
    /Fe:build_tmp\embed_dxbc.exe /link d3dcompiler.lib
 if errorlevel 1 exit /b 1
 build_tmp\embed_dxbc.exe src\shaders_dxbc.h
@@ -25,7 +25,7 @@ cl /nologo /O2 /DNDEBUG /std:c++17 /EHsc /utf-8 /D_WIN32_WINNT=0x0A00 /DUNICODE 
    /DVK_USE_PLATFORM_WIN32_KHR /DCFX_HAVE_DX12_BACKEND /DCFX_HAVE_VULKAN_BACKEND ^
    /DIMGUI_IMPL_VULKAN_NO_PROTOTYPES ^
    /Iinclude /I3rdparty /I3rdparty\imgui /I3rdparty\directx /I3rdparty\minhook\include ^
-   src\main.cpp src\hooks.cpp src\shaders_hlsl.cpp src\d3d11_renderer.cpp src\d3d12_renderer.cpp ^
+   src\main.cpp src\hooks.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\d3d11_renderer.cpp src\d3d12_renderer.cpp ^
    src\vulkan_renderer.cpp src\render.cpp src\lut.cpp src\menu.cpp src\opti_menu.cpp src\preset_store.cpp src\display_info.cpp src\shader_tools.cpp src\shader_cache.cpp src\histogram.cpp src\luminance_readback.cpp src\dynimports.cpp ^
    src\i18n.cpp src\settings.cpp src\logg.cpp ^
    3rdparty\minhook\src\buffer.c 3rdparty\minhook\src\hook.c 3rdparty\minhook\src\trampoline.c ^

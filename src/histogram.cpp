@@ -51,6 +51,30 @@ bool Get(float* out, int count)
     return true;
 }
 
+bool AverageLog2(float* out)
+{
+    if (!out)
+        return false;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (!g_ready)
+        return false;
+    double sum = 0.0;
+    double count = 0.0;
+    const float range = kMaxLog2 - kMinLog2;
+    for (int i = 0; i < kBins; ++i) {
+        const double n = g_bins[i];
+        if (n <= 0.0)
+            continue;
+        const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBins);
+        sum += static_cast<double>(kMinLog2 + t * range) * n;
+        count += n;
+    }
+    if (count <= 0.0)
+        return false;
+    *out = static_cast<float>(sum / count);
+    return true;
+}
+
 void BuildAscii(char* out, int width, const float* bins, int count)
 {
     if (!out || width <= 1 || !bins || count <= 0)

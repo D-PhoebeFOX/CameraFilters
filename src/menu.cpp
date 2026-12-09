@@ -10,6 +10,7 @@
 #include <atomic>
 #include <algorithm>
 #include <cfloat>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -483,6 +484,19 @@ void DrawMenu()
     // Color ----------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::ColorSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
+        if (ImGui::Checkbox(i18n::Tr3("Auto exposure (histogram)", "自动曝光（直方图）", "自動露出（ヒストグラム）"),
+                            &g_settings.autoExposure))
+            settings::SetBool("AutoExposure", g_settings.autoExposure);
+        if (g_settings.autoExposure) {
+            Slider(i18n::Tr3("Auto exposure strength", "自动曝光强度", "自動露出の強さ"),
+                   &g_settings.autoExposureStrength, 0.0f, 1.0f, "%.2f", "AutoExposureStrength");
+            Slider(i18n::Tr3("Auto exposure target", "自动曝光目标", "自動露出ターゲット"),
+                   &g_settings.autoExposureTarget, 0.05f, 0.50f, "%.2f", "AutoExposureTarget");
+            ImGui::TextDisabled("%s", i18n::Tr3(
+                "Uses the histogram readback every 60 frames; smooths over ~0.5 s. Manual Exposure adds on top.",
+                "每 60 帧读取一次直方图，约 0.5 秒平滑。手动 Exposure 会叠加。",
+                "60 フレームごとのヒストグラムを使用し、約 0.5 秒で平滑化します。手動 Exposure は加算されます。"));
+        }
         Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
         if (ImGui::SliderInt(i18n::Tr3("White balance (K, 0 = off)", "白平衡 (K, 0 = 关闭)", "ホワイトバランス (K, 0 = オフ)"),
                              &g_settings.colorTempK, 0, 15000))
@@ -1342,6 +1356,9 @@ void LoadSettingsFromIni()
     }
 
     g_settings.exposure = GetFloat("Exposure", 0.0f);
+    g_settings.autoExposure = GetBool("AutoExposure", false);
+    g_settings.autoExposureStrength = GetFloat("AutoExposureStrength", 0.5f);
+    g_settings.autoExposureTarget = GetFloat("AutoExposureTarget", 0.18f);
     g_settings.temperature = GetFloat("Temperature", 0.0f);
     g_settings.colorTempK = GetInt("ColorTempK", 0);
     g_settings.tint = GetFloat("Tint", 0.0f);
@@ -1486,6 +1503,8 @@ void LoadSettingsFromIni()
         return v < lo ? lo : (v > hi ? hi : v);
     };
     g_settings.exposure = clamp(g_settings.exposure, -3.0f, 3.0f);
+    g_settings.autoExposureStrength = clamp(g_settings.autoExposureStrength, 0.0f, 1.0f);
+    g_settings.autoExposureTarget = clamp(g_settings.autoExposureTarget, 0.05f, 0.50f);
     g_settings.temperature = clamp(g_settings.temperature, -1.0f, 1.0f);
     g_settings.colorTempK = std::max(0, std::min(15000, g_settings.colorTempK));
     g_settings.tint = clamp(g_settings.tint, -1.0f, 1.0f);
@@ -1594,6 +1613,9 @@ void SaveSettingsToIni()
     using namespace cfx::settings;
     SetBool("Enable", g_settings.enabled);
     SetFloat("Exposure", g_settings.exposure);
+    SetBool("AutoExposure", g_settings.autoExposure);
+    SetFloat("AutoExposureStrength", g_settings.autoExposureStrength);
+    SetFloat("AutoExposureTarget", g_settings.autoExposureTarget);
     SetFloat("Temperature", g_settings.temperature);
     SetInt("ColorTempK", g_settings.colorTempK);
     SetFloat("Tint", g_settings.tint);
@@ -1907,6 +1929,7 @@ bool GpuTimingSupported()
 {
     return g_gpuTimingSupported.load(std::memory_order_relaxed);
 }
+
 
 void CapturePreset(Preset& out)
 {

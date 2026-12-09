@@ -8,6 +8,7 @@ set(CFX_SOURCES
     src/main.cpp
     src/hooks.cpp
     src/shaders_hlsl.cpp
+    src/auto_exposure.cpp
     src/d3d11_renderer.cpp
     src/d3d12_renderer.cpp
     src/vulkan_renderer.cpp

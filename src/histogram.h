@@ -13,6 +13,8 @@ void SubmitLuma(const float* luma, int count);
 
 // Copy the latest bins (raw counts). Returns false until the first frame.
 bool Get(float* out, int count);
+// Average log2 luminance from the current bins (paper-white-relative).
+bool AverageLog2(float* out);
 // Compact one-line sparkline for the OptiScaler tab.
 void BuildAscii(char* out, int width, const float* bins, int count);
 

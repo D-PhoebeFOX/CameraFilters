@@ -27,6 +27,11 @@ struct Settings {
 
     // Color
     float exposure = 0.0f;
+    // Optional eye adaptation driven by the luminance histogram. Off by default
+    // because it needs a periodic readback and can fight a manual exposure.
+    bool autoExposure = false;
+    float autoExposureStrength = 0.5f; // 0..1
+    float autoExposureTarget = 0.18f;  // paper-white-relative key
     float temperature = 0.0f;
     int colorTempK = 0; // 0 = use Temperature; >0 = Kelvin white balance
     float tint = 0.0f;
@@ -272,6 +277,12 @@ float GpuTimingMs();
 // False on backends without GPU timing support (currently Vulkan).
 void SetGpuTimingSupported(bool supported);
 bool GpuTimingSupported();
+
+// Auto exposure: the histogram readback submits an average log2 luminance;
+// the renderer multiplies the exposure gain by a smoothed adaptation value.
+void SubmitAutoExposure(float averageLog2, float target);
+float AutoExposureGain();
+void ResetAutoExposure();
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);
