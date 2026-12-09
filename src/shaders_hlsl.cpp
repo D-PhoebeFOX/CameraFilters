@@ -1,5 +1,6 @@
 // CameraFilters - shared HLSL sources (D3D11 and D3D12 use the same code,
 // compiled as vs_4_0/ps_4_0 for D3D11 and vs_5_0/ps_5_0 for D3D12).
+#include <algorithm>
 #include <cmath>
 #include <string>
 

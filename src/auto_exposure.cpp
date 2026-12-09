@@ -2,6 +2,7 @@
 //
 // Kept in its own translation unit so the shader/CB builder can call
 // AutoExposureGain() without pulling in the whole menu implementation.
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 
