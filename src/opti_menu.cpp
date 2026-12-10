@@ -26,6 +26,7 @@
 
 #include "curve_preview.h"
 #include "display_info.h"
+#include "depth_capture.h"
 #include "filter.h"
 #include "histogram.h"
 #include "hooks.h"
@@ -1060,6 +1061,36 @@ void DrawCinematicSection()
                            "D3D11/D3D12 のみ。スクリーンスペース近似です。"));
 }
 
+void DrawDepthSection()
+{
+    Section(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"));
+
+    SliderRow(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
+              &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog", 0.0f,
+              Help("Fades distant pixels toward a neutral fog colour. Requires depth capture.",
+                   "把远处像素淡入中性雾色。需要深度捕获。",
+                   "遠景をニュートラルなフォグ色へフェードします。深度キャプチャが必要です。"));
+    SliderRow(i18n::Tr3("Fog start", "雾起点", "フォグ開始"),
+              &g_settings.depthFogStart, 0.0f, 1.0f, "%.2f", "DepthFogStart", 0.60f,
+              Help("Normalized depth where the fog starts.", "雾开始的归一化深度。",
+                   "フォグが始まる正規化深度。"));
+    SliderRow(i18n::Tr3("Fog end", "雾终点", "フォグ終了"),
+              &g_settings.depthFogEnd, 0.0f, 1.0f, "%.2f", "DepthFogEnd", 1.0f,
+              Help("Normalized depth where the fog is full strength.", "雾达到全强度的归一化深度。",
+                   "フォグが最大になる正規化深度。"));
+    SliderRow(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
+              &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint", 0.0f,
+              Help("Tints far-plane/sky pixels a cool blue. Requires depth capture.",
+                   "把远平面/天空像素染成冷蓝色。需要深度捕获。",
+                   "遠平面/空のピクセルをクールな青に染めます。深度キャプチャが必要です。"));
+    CheckboxRow(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）", "深度は逆 Z（UE5）"),
+                &g_settings.depthReversed, "DepthReversed", true,
+                Help("UE5 uses reversed-Z; turn this off for games that use normal depth.",
+                     "UE5 使用反向 Z；使用普通深度的游戏请关闭。",
+                     "UE5 は逆 Z を使用します。通常深度のゲームではオフにしてください。"));
+    TextDisabled(cfx::depth::Status());
+}
+
 void DrawDofSection()
 {
     Section(i18n::Tr(Key::DofSection));
@@ -2055,6 +2086,7 @@ void DrawTab(void*)
         DrawDebandSection();
         DrawBloomSection();
         DrawCinematicSection();
+        DrawDepthSection();
         DrawDofSection();
         DrawVignetteSection();
         DrawGrainSection();

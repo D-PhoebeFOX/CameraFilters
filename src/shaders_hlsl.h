@@ -116,9 +116,11 @@ struct CB {
     float hdrSunRadius, hdrSunThreshold, gamutExpand;
     float anamorphic, halation, glowPad0, glowPad1;
     float ditherAmount, ditherPad0, ditherPad1, ditherPad2;
+    float depthFog, depthFogStart, depthFogEnd, depthSkyTint;
+    float depthReversed, depthAvailable, depthPad0, depthPad1;
 };
 // The D3D12 ring buffer still aligns every slice to 256 bytes.
-static_assert(sizeof(CB) == 384, "CB layout must match the HLSL cbuffer");
+static_assert(sizeof(CB) == 416, "CB layout must match the HLSL cbuffer");
 static_assert(sizeof(CB) <= 512, "D3D12 CB slice must hold the whole struct");
 
 // Perceptual smoothing applied on the CPU before values reach the shader.
@@ -190,6 +192,8 @@ struct CBFormatFlags {
     // The full-resolution intermediate can carry post-grade luma in alpha,
     // avoiding four RGB PQ decodes in the AutoHDR composite.
     bool autoHdrLumaAlpha = false;
+    // True when the renderer has a real depth SRV for this frame.
+    bool depthAvailable = false;
 };
 
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.

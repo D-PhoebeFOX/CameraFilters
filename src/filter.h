@@ -82,6 +82,14 @@ struct Settings {
     // 10-bit step and is useful on HDR gradients.
     float ditherAmount = 0.0f;
 
+    // Optional depth-based atmosphere (D3D11/D3D12 when depth capture works).
+    // Values are normalized depth after optional reverse-Z conversion.
+    float depthFog = 0.0f;
+    float depthFogStart = 0.60f;
+    float depthFogEnd = 1.0f;
+    float depthSkyTint = 0.0f;
+    bool depthReversed = true; // UE5 / reversed-Z default
+
     // Depth of field (screen-space approximation, no game depth needed)
     bool dofEnabled = false;
     float dofStrength = 0.0f;    // 0..1 blur amount

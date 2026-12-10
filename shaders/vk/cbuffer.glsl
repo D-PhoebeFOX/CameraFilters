@@ -1,5 +1,5 @@
 // Shared uniform block + samplers for the Vulkan filter shaders.
-// std140 layout mirrors shaders_hlsl.h CB exactly (24 rows = 384 bytes).
+// std140 layout mirrors shaders_hlsl.h CB exactly (26 rows = 416 bytes).
 layout(binding = 0, std140) uniform CBFilters
 {
     int   flags;
@@ -50,6 +50,8 @@ layout(binding = 0, std140) uniform CBFilters
     float hdrSunRadius; float hdrSunThreshold; float gamutExpand;
     float anamorphic; float halation; float glowPad0; float glowPad1;
     float ditherAmount; float ditherPad0; float ditherPad1; float ditherPad2;
+    float depthFog; float depthFogStart; float depthFogEnd; float depthSkyTint;
+    float depthReversed; float depthAvailable; float depthPad0; float depthPad1;
 } ubo;
 
 layout(binding = 1) uniform sampler2D tColor;

@@ -7,6 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CFX_SOURCES
     src/main.cpp
     src/hooks.cpp
+    src/depth_capture.cpp
     src/shaders_hlsl.cpp
     src/auto_exposure.cpp
     src/d3d11_renderer.cpp

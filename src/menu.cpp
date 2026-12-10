@@ -25,6 +25,7 @@
 
 #include "curve_preview.h"
 #include "display_info.h"
+#include "depth_capture.h"
 #include "filter.h"
 #include "histogram.h"
 #include "i18n.h"
@@ -805,6 +806,22 @@ void DrawMenu()
             "スクリーンスペース近似です。HDR サンはハイライトグローで、ゲームの太陽シェーダー置換ではありません。"));
     }
 
+    // Depth atmosphere ----------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"))) {
+        Slider(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
+               &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog");
+        Slider(i18n::Tr3("Fog start", "雾起点", "フォグ開始"),
+               &g_settings.depthFogStart, 0.0f, 1.0f, "%.2f", "DepthFogStart");
+        Slider(i18n::Tr3("Fog end", "雾终点", "フォグ終了"),
+               &g_settings.depthFogEnd, 0.0f, 1.0f, "%.2f", "DepthFogEnd");
+        Slider(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
+               &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint");
+        if (ImGui::Checkbox(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）",
+                                      "深度は逆 Z（UE5）"), &g_settings.depthReversed))
+            settings::SetBool("DepthReversed", g_settings.depthReversed);
+        ImGui::TextDisabled("%s", cfx::depth::Status());
+    }
+
     // Depth of field -------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::DofSection), ImGuiTreeNodeFlags_DefaultOpen)) {
         bool b = g_settings.dofEnabled;
@@ -1539,6 +1556,11 @@ void LoadSettingsFromIni()
     g_settings.anamorphic = GetFloat("Anamorphic", 0.0f);
     g_settings.halation = GetFloat("Halation", 0.0f);
     g_settings.ditherAmount = GetFloat("DitherAmount", 0.0f);
+    g_settings.depthFog = GetFloat("DepthFog", 0.0f);
+    g_settings.depthFogStart = GetFloat("DepthFogStart", 0.60f);
+    g_settings.depthFogEnd = GetFloat("DepthFogEnd", 1.0f);
+    g_settings.depthSkyTint = GetFloat("DepthSkyTint", 0.0f);
+    g_settings.depthReversed = GetBool("DepthReversed", true);
     g_settings.dofEnabled = GetBool("DofEnable", false);
     g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
     g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);
@@ -1683,6 +1705,10 @@ void LoadSettingsFromIni()
     g_settings.anamorphic = clamp(g_settings.anamorphic, 0.0f, 1.0f);
     g_settings.halation = clamp(g_settings.halation, 0.0f, 1.0f);
     g_settings.ditherAmount = clamp(g_settings.ditherAmount, 0.0f, 0.004f);
+    g_settings.depthFog = clamp(g_settings.depthFog, 0.0f, 1.0f);
+    g_settings.depthFogStart = clamp(g_settings.depthFogStart, 0.0f, 1.0f);
+    g_settings.depthFogEnd = clamp(g_settings.depthFogEnd, 0.0f, 1.0f);
+    g_settings.depthSkyTint = clamp(g_settings.depthSkyTint, 0.0f, 1.0f);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
     g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
     g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
@@ -1800,6 +1826,11 @@ void SaveSettingsToIni()
     SetFloat("Anamorphic", g_settings.anamorphic);
     SetFloat("Halation", g_settings.halation);
     SetFloat("DitherAmount", g_settings.ditherAmount);
+    SetFloat("DepthFog", g_settings.depthFog);
+    SetFloat("DepthFogStart", g_settings.depthFogStart);
+    SetFloat("DepthFogEnd", g_settings.depthFogEnd);
+    SetFloat("DepthSkyTint", g_settings.depthSkyTint);
+    SetBool("DepthReversed", g_settings.depthReversed);
     SetBool("DofEnable", g_settings.dofEnabled);
     SetFloat("DofStrength", g_settings.dofStrength);
     SetFloat("DofFocusX", g_settings.dofFocusX);

@@ -35,19 +35,32 @@ HWND CreateHiddenWindow()
                            kH, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
-void WriteTestIni()
+void WriteTestIni(bool depthFog)
 {
     FILE* f = nullptr;
     if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
         return;
-    fprintf(f,
-            "[CameraFilters]\n"
-            "Enable=1\n"
-            "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
-            "Contrast=1\nSaturation=0\nGamma=1\n"
-            "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
-            "BloomEnable=0\nDofEnable=0\n"
-            "ToneCurve=0\nHdrMode=1\nHdrHistogram=1\nForceFilter=1\nLutPath=\n");
+    if (depthFog) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "ToneCurve=0\nHdrMode=0\nHdrContainer=0\nHdrHistogram=0\n"
+                "DepthFog=1\nDepthFogStart=0.5\nDepthFogEnd=1\nDepthSkyTint=0\nDepthReversed=1\n"
+                "ForceFilter=1\nLutPath=\n");
+    } else {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "ToneCurve=0\nHdrMode=1\nHdrHistogram=1\nForceFilter=1\nLutPath=\n");
+    }
     fclose(f);
 }
 
@@ -56,7 +69,8 @@ void WriteTestIni()
 int main(int argc, char** argv)
 {
     const bool histogram = argc > 1 && strcmp(argv[1], "histogram") == 0;
-    WriteTestIni();
+    const bool depthFog = argc > 1 && strcmp(argv[1], "depth-fog") == 0;
+    WriteTestIni(depthFog);
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     std::printf("LoadLibraryW -> %p\n", module);
@@ -101,9 +115,33 @@ int main(int argc, char** argv)
     if (FAILED(hr) || !rtv)
         return 5;
 
+    ID3D11Texture2D* depthTex = nullptr;
+    ID3D11DepthStencilView* dsv = nullptr;
+    if (depthFog) {
+        D3D11_TEXTURE2D_DESC dd = {};
+        dd.Width = kW;
+        dd.Height = kH;
+        dd.MipLevels = 1;
+        dd.ArraySize = 1;
+        dd.Format = DXGI_FORMAT_R32_TYPELESS;
+        dd.SampleDesc.Count = 1;
+        dd.Usage = D3D11_USAGE_DEFAULT;
+        dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+        if (FAILED(device->CreateTexture2D(&dd, nullptr, &depthTex)) || !depthTex)
+            return 5;
+        D3D11_DEPTH_STENCIL_VIEW_DESC dv = {};
+        dv.Format = DXGI_FORMAT_D32_FLOAT;
+        dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+        if (FAILED(device->CreateDepthStencilView(depthTex, &dv, &dsv)) || !dsv)
+            return 5;
+        // Reversed-Z far plane = 0, so the depth shader sees z = 1 and the fog
+        // is at full strength.
+        context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+    }
+
     const float orange[4] = { 0.8f, 0.2f, 0.1f, 1.0f };
     context->ClearRenderTargetView(rtv, orange);
-    context->OMSetRenderTargets(0, nullptr, nullptr);
+    context->OMSetRenderTargets(0, nullptr, dsv);
     rtv->Release();
 
     // The Present hook applies the filter, then calls the original Present.
@@ -159,9 +197,20 @@ int main(int argc, char** argv)
     context->Unmap(staging, 0);
     staging->Release();
     backbuffer->Release();
+    if (dsv)
+        dsv->Release();
+    if (depthTex)
+        depthTex->Release();
     swapChain->Release();
     context->Release();
     device->Release();
+
+    if (depthFog) {
+        std::printf("D3D11 depth-fog pixel = (%d,%d,%d), expected fogged (blue > red)\n", r, g, b);
+        const bool ok = b > 100 && b > r && r < 190;
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 55;
+    }
 
     std::printf("D3D11 centre pixel = (%d,%d,%d), expected ~82 grey\n", r, g, b);
     const int maxc = r > g ? (r > b ? r : b) : (g > b ? g : b);

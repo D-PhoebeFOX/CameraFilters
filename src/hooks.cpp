@@ -25,6 +25,7 @@
 
 #include "hooks.h"
 #include "render.h"
+#include "depth_capture.h"
 #include "filter.h"
 #include "logg.h"
 #include "opti_menu.h"
@@ -270,8 +271,9 @@ void PerfTick()
     if (elapsed < 2000)
         return;
     const double fps = frames * 1000.0 / static_cast<double>(elapsed);
-    logg::Write("perf: %.1f fps, gpu=%.2f ms, fg=%d (%u frames / %llu ms)", fps,
-                filter::GpuTimingMs(), FrameGenerationActive() ? 1 : 0, frames, elapsed);
+    logg::Write("perf: %.1f fps, gpu=%.2f ms, fg=%d, tier=%d, hdr=%d, ae=%d (%u frames / %llu ms)", fps,
+                filter::GpuTimingMs(), FrameGenerationActive() ? 1 : 0, g_settings.imageQuality,
+                g_settings.hdrMode, g_settings.autoExposure ? 1 : 0, frames, elapsed);
     frames = 0;
     last = now;
 }
@@ -618,6 +620,16 @@ HRESULT WINAPI MyD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     if (SUCCEEDED(hr)) {
         if (pSwapChainDesc && pSwapChainDesc->OutputWindow && !g_bootstrapping.load())
             menu::Init(pSwapChainDesc->OutputWindow);
+        if (ppImmediateContext && *ppImmediateContext)
+            depth::InstallD3D11(*ppImmediateContext);
+        else if (ppDevice && *ppDevice) {
+            ID3D11DeviceContext* ctx = nullptr;
+            (*ppDevice)->GetImmediateContext(&ctx);
+            if (ctx) {
+                depth::InstallD3D11(ctx);
+                ctx->Release();
+            }
+        }
         if (ppSwapChain && *ppSwapChain) {
             ResetSwapChainState(*ppSwapChain);
             HookSwapChainMethods(*ppSwapChain);
@@ -825,6 +837,8 @@ void EnsureD3D12QueueHooks()
         busy.store(false);
         return; // retried once the swapchain hands us the device
     }
+
+    depth::InstallD3D12(dev);
 
     void** vt = *reinterpret_cast<void***>(dev);
     void* createQueue = vt[8]; // ID3D12Device::CreateCommandQueue (class-wide code)

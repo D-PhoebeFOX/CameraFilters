@@ -21,6 +21,7 @@ void VSMain(uint id : SV_VertexID, out float4 pos : SV_Position, out float2 uv :
 // Shared cbuffer + helpers --------------------------------------------------
 const char* kPsHeader = R"HLSL(
 Texture2D tColor : register(t10);
+Texture2D tDepth : register(t13);
 Texture3D tLut   : register(t11);
 Texture2D tBloom : register(t12);
 SamplerState sLinear : register(s10);
@@ -75,6 +76,8 @@ cbuffer CBFilters : register(b10)
     float hdrSunRadius; float hdrSunThreshold; float gamutExpand;
     float anamorphic; float halation; float glowPad0; float glowPad1;
     float ditherAmount; float ditherPad0; float ditherPad1; float ditherPad2;
+    float depthFog; float depthFogStart; float depthFogEnd; float depthSkyTint;
+    float depthReversed; float depthAvailable; float depthPad0; float depthPad1;
 };
 
 #define FLAG_SHARPEN   1
@@ -221,6 +224,23 @@ float3 ApplyDither(float3 c, float2 p, float frameNo)
     float2 q = p + float2(5.588238, 5.588238) * fmod(frameNo, 64.0);
     float n = frac(52.9829189 * frac(dot(q, float2(0.06711056, 0.00583715))));
     return c + (n - 0.5) * ditherAmount;
+}
+
+float3 ApplyDepthWork(float2 uv, float3 c, float hudSpatial)
+{
+    if (depthAvailable < 0.5 || (depthFog <= 0.001 && depthSkyTint <= 0.001))
+        return c;
+    float raw = tDepth.SampleLevel(sLinear, uv, 0.0).r;
+    float z = depthReversed > 0.5 ? 1.0 - raw : raw;
+    float protect = 1.0 - saturate(hudSpatial);
+
+    float sky = smoothstep(0.992, 1.0, z) * saturate(depthSkyTint) * protect;
+    c = lerp(c, float3(0.35, 0.55, 0.95), sky);
+
+    float fog = smoothstep(min(depthFogStart, depthFogEnd), max(depthFogStart, depthFogEnd), z);
+    fog *= saturate(depthFog) * protect;
+    c = lerp(c, float3(0.55, 0.60, 0.68), fog);
+    return c;
 }
 
 // Luminance-preserving AP1 chroma expansion. This is a creative HDR gamut
@@ -1348,6 +1368,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     float3 work = (flags & FLAG_DOF) ? ApplyDoF(uv, raw, hudGrade, hudSpatial) : GradeWork(raw, hudGrade);
+    work = ApplyDepthWork(uv, work, hudSpatial);
 
     float3 c;
     if (flags & FLAG_MERGED)
@@ -1556,6 +1577,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     raw = lerp(raw, sharpened, 1.0 - hudSpatial);
 
     float3 c = DecodeToWorkLinear(raw);
+    c = ApplyDepthWork(uv, c, hudSpatial);
 
     if (pq || scrgb)
     {
@@ -1752,7 +1774,8 @@ bool NeedsFilter(const Settings& s)
         (s.dofEnabled && s.dofStrength > 0.001f) ||
         s.chromaAmount > 0.001f || std::fabs(s.lensDistortion) > 0.001f ||
         s.hdrSun > 0.001f || s.anamorphic > 0.001f || s.halation > 0.001f ||
-        s.gamutExpand > 0.001f || s.ditherAmount > 1e-6f)
+        s.gamutExpand > 0.001f || s.ditherAmount > 1e-6f ||
+        s.depthFog > 0.001f || s.depthSkyTint > 0.001f)
         return true;
 
     // LUT / debug
@@ -2005,6 +2028,14 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     cb.ditherPad0 = 0.0f;
     cb.ditherPad1 = 0.0f;
     cb.ditherPad2 = 0.0f;
+    cb.depthFog = s.depthFog;
+    cb.depthFogStart = s.depthFogStart;
+    cb.depthFogEnd = s.depthFogEnd;
+    cb.depthSkyTint = s.depthSkyTint;
+    cb.depthReversed = s.depthReversed ? 1.0f : 0.0f;
+    cb.depthAvailable = fmtFlags.depthAvailable ? 1.0f : 0.0f;
+    cb.depthPad0 = 0.0f;
+    cb.depthPad1 = 0.0f;
 
 }
 

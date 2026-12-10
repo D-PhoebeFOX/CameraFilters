@@ -1,4 +1,4 @@
-﻿// CameraFilters - D3D12 renderer.
+// CameraFilters - D3D12 renderer.
 //
 // The filter passes are recorded into our own command list and submitted on
 // the game's command queue (captured by the ExecuteCommandLists hook) right
@@ -26,6 +26,7 @@
 #include "backends/imgui_impl_dx12.h"
 
 #include "filter.h"
+#include "depth_capture.h"
 #include "histogram.h"
 #include "hooks.h"
 #include "settings.h"
@@ -192,8 +193,9 @@ private:
     static constexpr UINT kSrvBloom0 = 17;
     static constexpr UINT kSrvBloom1 = 18;
     static constexpr UINT kSrvLut = 19;
-    static constexpr UINT kSrvImGuiFirst = 20;
-    static constexpr UINT kSrvHeapSize = 48;
+    static constexpr UINT kSrvDepth = 20;
+    static constexpr UINT kSrvImGuiFirst = 21;
+    static constexpr UINT kSrvHeapSize = 49;
     static constexpr UINT kRtvRt1 = 16;
     static constexpr UINT kRtvBloom0 = 17;
     static constexpr UINT kRtvBloom1 = 18;
@@ -277,6 +279,10 @@ private:
     ID3D12Resource* bloom0_ = nullptr;
     ID3D12Resource* bloom1_ = nullptr;
     ID3D12Resource* white3d_ = nullptr; // 1x1x1 3D dummy for tLut
+    ID3D12Resource* depthDummy_ = nullptr;
+    ID3D12Resource* depthRes_ = nullptr; // resource currently in kSrvDepth (AddRef)
+    cfx::depth::Info depthInfo_;
+    D3D12_RESOURCE_STATES depthState_ = D3D12_RESOURCE_STATE_DEPTH_WRITE;
     ID3D12Resource* lutTex_ = nullptr;
     ID3D12Resource* cbUpload_ = nullptr;
     uint8_t* cbMap_ = nullptr; // byte-addressed: slices are 512 B, CB is 288 B
@@ -387,6 +393,8 @@ void D3D12Renderer::DestroyAll()
     histHeight_ = 0;
     histFormat_ = DXGI_FORMAT_UNKNOWN;
     ReleaseIf(white3d_);
+    ReleaseIf(depthRes_);
+    ReleaseIf(depthDummy_);
     ReleaseIf(bloom1_);
     ReleaseIf(bloom0_);
     ReleaseIf(rt1_);
@@ -597,8 +605,8 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     if (!CompileShader(vsSrc.c_str(), "VSMain", "vs_5_0", &vsBlob))
         return fail("vertex shader compile", 0);
 
-    D3D12_DESCRIPTOR_RANGE srvRanges[3] = {};
-    for (int i = 0; i < 3; ++i) {
+    D3D12_DESCRIPTOR_RANGE srvRanges[4] = {};
+    for (int i = 0; i < 4; ++i) {
         srvRanges[i].RangeType = D3D12_DESCRIPTOR_RANGE_TYPE_SRV;
         srvRanges[i].NumDescriptors = 1;
         srvRanges[i].BaseShaderRegister = 10 + i;
@@ -606,12 +614,12 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
         srvRanges[i].OffsetInDescriptorsFromTableStart = D3D12_DESCRIPTOR_RANGE_OFFSET_APPEND;
     }
 
-    D3D12_ROOT_PARAMETER params[4] = {};
+    D3D12_ROOT_PARAMETER params[5] = {};
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
     params[0].ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[0].Descriptor.RegisterSpace = 0;
     params[0].Descriptor.ShaderRegister = 10;
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < 4; ++i) {
         params[1 + i].ParameterType = D3D12_ROOT_PARAMETER_TYPE_DESCRIPTOR_TABLE;
         params[1 + i].ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
         params[1 + i].DescriptorTable.NumDescriptorRanges = 1;
@@ -627,7 +635,7 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     sampler.ShaderVisibility = D3D12_SHADER_VISIBILITY_PIXEL;
 
     D3D12_ROOT_SIGNATURE_DESC rsDesc = {};
-    rsDesc.NumParameters = 4;
+    rsDesc.NumParameters = 5;
     rsDesc.pParameters = params;
     rsDesc.NumStaticSamplers = 1;
     rsDesc.pStaticSamplers = &sampler;
@@ -759,6 +767,17 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
     if (FAILED(wh))
         return fail("white 3D dummy", wh);
     dev->CreateShaderResourceView(white3d_, nullptr, SrvCpu(kSrvLut));
+
+    {
+        auto dd = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_FLOAT, 1, 1, 1, 1);
+        auto hpDefault = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+        if (SUCCEEDED(dev->CreateCommittedResource(&hpDefault, D3D12_HEAP_FLAG_NONE, &dd,
+                                                   D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                                   IID_PPV_ARGS(&depthDummy_))) &&
+            depthDummy_) {
+            dev->CreateShaderResourceView(depthDummy_, nullptr, SrvCpu(kSrvDepth));
+        }
+    }
 
     // Ring-buffered constant buffer (kSlots * 2 * kCbSliceBytes): avoids overwriting
     // CB data still read by in-flight frames AND gives half-res blur passes their
@@ -918,6 +937,41 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     }
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
+
+    ID3D12Resource* depthNow = nullptr;
+    cfx::depth::Info depthInfo = {};
+    D3D12_RESOURCE_STATES depthState = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+    bool depthOk = cfx::depth::GetD3D12(&depthNow, &depthInfo, &depthState);
+    if (depthOk && depthState != D3D12_RESOURCE_STATE_DEPTH_WRITE &&
+        depthState != D3D12_RESOURCE_STATE_DEPTH_READ &&
+        depthState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
+        depthOk = false;
+    if (depthOk) {
+        if (depthRes_ != depthNow) {
+            ReleaseIf(depthRes_);
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
+            sd.Format = depthInfo.srvFormat;
+            sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels = 1;
+            dev_->CreateShaderResourceView(depthNow, &sd, SrvCpu(kSrvDepth));
+            depthRes_ = depthNow; // transfer the AddRef to the cache
+            depthInfo_ = depthInfo;
+        } else {
+            depthNow->Release();
+        }
+        depthState_ = depthState;
+    } else {
+        if (depthNow)
+            depthNow->Release();
+        if (depthRes_) {
+            ReleaseIf(depthRes_);
+            if (depthDummy_)
+                dev_->CreateShaderResourceView(depthDummy_, nullptr, SrvCpu(kSrvDepth));
+        }
+    }
+    fmtFlags.depthAvailable = depthOk;
+
     shaders::FillCB(cbFull, g_settings, frame_++, w, h, lutSize_, effectivePeak, fmtFlags);
     static bool loggedHdrTuning = false;
     if (!loggedHdrTuning && (cbFull.hdrBlack > 0.001f || cbFull.hdrLocal > 0.001f ||
@@ -961,12 +1015,31 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     cl->ResourceBarrier(1, &b0);
     captureHistogram();
 
+    const D3D12_RESOURCE_STATES depthOriginal = depthState_;
+    auto beginDepth = [&]() {
+        if (depthOk && depthRes_ && depthState_ != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE) {
+            auto b = CD3DX12_RESOURCE_BARRIER::Transition(depthRes_, depthState_,
+                                                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            cl->ResourceBarrier(1, &b);
+            depthState_ = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+        }
+    };
+    auto endDepth = [&]() {
+        if (depthOk && depthRes_ && depthState_ != depthOriginal) {
+            auto b = CD3DX12_RESOURCE_BARRIER::Transition(depthRes_, depthState_, depthOriginal);
+            cl->ResourceBarrier(1, &b);
+            depthState_ = depthOriginal;
+        }
+    };
+    beginDepth();
+
     ID3D12DescriptorHeap* heaps[] = { srvHeap_ };
     cl->SetDescriptorHeaps(1, heaps);
     cl->SetGraphicsRootSignature(rootSig_);
     cl->SetGraphicsRootConstantBufferView(0, cbFullGpu);
     cl->SetGraphicsRootDescriptorTable(2, SrvGpu(kSrvLut));
     cl->SetGraphicsRootDescriptorTable(3, SrvGpu(kSrvBloom0));
+    cl->SetGraphicsRootDescriptorTable(4, SrvGpu(kSrvDepth));
     cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 
     // Pass 1: grade -> rt1 (reads the current back buffer)
@@ -1016,6 +1089,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
                                                            D3D12_RESOURCE_STATE_RENDER_TARGET);
             cl->ResourceBarrier(1, &m2);
         }
+        endDepth();
         return;
     }
 
@@ -1090,6 +1164,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         D3D12_RESOURCE_BARRIER barriers89[] = { b8, b9 };
         cl->ResourceBarrier(2, barriers89);
     }
+    endDepth();
 }
 
 void D3D12Renderer::OnPreResize(IDXGISwapChain*)

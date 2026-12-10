@@ -1,4 +1,4 @@
-﻿// CameraFilters - D3D11 renderer: multi-pass filters (grade, bloom, composite)
+// CameraFilters - D3D11 renderer: multi-pass filters (grade, bloom, composite)
 // + the ImGui menu, drawn right before the original Present.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -22,6 +22,7 @@
 
 #include "filter.h"
 #include "histogram.h"
+#include "depth_capture.h"
 #include "hooks.h"
 #include "i18n.h"
 #include "settings.h"
@@ -172,6 +173,7 @@ private:
     ID3D11Texture2D* bloomTex_[2] = {};
     ID3D11ShaderResourceView* bloomSrv_[2] = {};
     ID3D11RenderTargetView* bloomRtv_[2] = {};
+    ID3D11ShaderResourceView* depthDummy_ = nullptr;
     // In D3D11 (including flip-model swap chains), GetBuffer(0) is always the
     // current writable back buffer; buffers with index > 0 are read-only.
     ID3D11RenderTargetView* bbRtv_ = nullptr;
@@ -289,6 +291,7 @@ void D3D11Renderer::DestroyAll()
     lutGen_ = 0;
     ReleaseIf(whiteSrv_);
     ReleaseIf(whiteTex_);
+    ReleaseIf(depthDummy_);
     ReleaseIf(timestampEnd_);
     ReleaseIf(timestampStart_);
     ReleaseIf(timestampDisjoint_);
@@ -392,8 +395,31 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
     if (SUCCEEDED(dev->CreateTexture3D(&td, &init, &whiteTex_)))
         dev->CreateShaderResourceView(whiteTex_, nullptr, &whiteSrv_);
 
+    // 1x1 dummy depth SRV so t13 always has a valid binding even when the game
+    // has not exposed a depth resource (depthAvailable stays 0).
+    {
+        D3D11_TEXTURE2D_DESC dd = {};
+        dd.Width = 1;
+        dd.Height = 1;
+        dd.MipLevels = 1;
+        dd.ArraySize = 1;
+        dd.Format = DXGI_FORMAT_R32_FLOAT;
+        dd.SampleDesc.Count = 1;
+        dd.Usage = D3D11_USAGE_IMMUTABLE;
+        dd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        const float farValue = 1.0f;
+        D3D11_SUBRESOURCE_DATA data = {};
+        data.pSysMem = &farValue;
+        data.SysMemPitch = sizeof(farValue);
+        ID3D11Texture2D* depthDummyTex = nullptr;
+        if (SUCCEEDED(dev->CreateTexture2D(&dd, &data, &depthDummyTex)) && depthDummyTex) {
+            dev->CreateShaderResourceView(depthDummyTex, nullptr, &depthDummy_);
+            depthDummyTex->Release();
+        }
+    }
+
     return vs_ && psFinal_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ && sampler_ && rs_ && dss_ &&
-           bs_ && whiteSrv_;
+           bs_ && whiteSrv_ && depthDummy_;
 }
 
 void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
@@ -589,6 +615,15 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     const auto& dinfo = display_info::Refresh(swapChain);
     auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
     fmtFlags.autoHdrLumaAlpha = internalFp16_;
+    ID3D11ShaderResourceView* depthSrv = nullptr;
+    depth::Info depthInfo;
+    const bool depthOk = depth::GetD3D11(&depthSrv, &depthInfo);
+    if (!depthOk) {
+        depthSrv = depthDummy_;
+        if (depthSrv)
+            depthSrv->AddRef();
+    }
+    fmtFlags.depthAvailable = depthOk && depthSrv != nullptr;
     const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
     const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
                         (hdrMode == 1 || hdrMode == 2 ||
@@ -674,8 +709,8 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ID3D11Buffer* cb0[2] = {};
     ctx->VSGetConstantBuffers(10, 1, &cb0[0]);
     ctx->PSGetConstantBuffers(10, 1, &cb0[1]);
-    ID3D11ShaderResourceView* srv0[3] = {};
-    ctx->PSGetShaderResources(10, 3, srv0);
+    ID3D11ShaderResourceView* srv0[4] = {};
+    ctx->PSGetShaderResources(10, 4, srv0);
     ID3D11SamplerState* smp0 = nullptr;
     ctx->PSGetSamplers(10, 1, &smp0);
     ID3D11RasterizerState* rs0 = nullptr;
@@ -720,6 +755,8 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ctx->PSSetShader(psFinal_, nullptr, 0);
     ctx->PSSetShaderResources(10, 1, &srcSrv_);
     ctx->PSSetShaderResources(11, 1, &lutSrv);
+    if (depthSrv)
+        ctx->PSSetShaderResources(13, 1, &depthSrv);
     ctx->Draw(3, 0);
 
     if (!merged) {
@@ -757,6 +794,8 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     // tBloom is a Texture2D; bloom0 is always a valid 2D view (unused when
     // bloom is off). Never bind the 3D white dummy here.
     ctx->PSSetShaderResources(12, 1, &bloomSrv_[0]);
+    if (depthSrv)
+        ctx->PSSetShaderResources(13, 1, &depthSrv);
     ctx->Draw(3, 0);
     } // !merged
 
@@ -780,7 +819,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ctx->DSSetShader(ds0, dsI, dsN);
     ctx->VSSetConstantBuffers(10, 1, &cb0[0]);
     ctx->PSSetConstantBuffers(10, 1, &cb0[1]);
-    ctx->PSSetShaderResources(10, 3, srv0);
+    ctx->PSSetShaderResources(10, 4, srv0);
     ctx->PSSetSamplers(10, 1, &smp0);
     ctx->RSSetState(rs0);
     ctx->OMSetBlendState(bs0, bf, bm);
@@ -812,6 +851,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ReleaseIf(srv0[0]);
     ReleaseIf(srv0[1]);
     ReleaseIf(srv0[2]);
+    ReleaseIf(srv0[3]);
+    if (depthSrv)
+        depthSrv->Release();
     ReleaseIf(smp0);
     ReleaseIf(rs0);
     ReleaseIf(bs0);
