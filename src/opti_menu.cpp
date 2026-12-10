@@ -1817,6 +1817,16 @@ void DrawSimpleTab()
             "档位会在下方滑块的基础上叠加效果；滑块值是你的基础设置。",
             "ティアは下のスライダーに効果を追加します。スライダー値は基本設定です。"));
 
+    const char* presetNames[kPresetCount];
+    for (int i = 0; i < kPresetCount; ++i)
+        presetNames[i] = i18n::Tr(kPresets[i].name);
+    if (g_api->Combo &&
+        g_api->Combo(i18n::Tr3("Look preset##SimpleLook", "风格预设##SimpleLook", "ルックプリセット##SimpleLook"),
+                     &g_presetSelection, presetNames, kPresetCount, nullptr)) {
+        if (g_presetSelection >= 0 && g_presetSelection < kPresetCount)
+            ApplyPreset(kPresets[g_presetSelection]);
+    }
+
     if (g_api->Button && g_api->Button(i18n::Tr3("Original##SimpleStyle", "原版##SimpleStyle", "オリジナル##SimpleStyle")))
         filter::ApplyStylePreset(filter::StylePreset::Original);
     if (g_api->SameLine)
@@ -1885,6 +1895,11 @@ void DrawSimpleTab()
         SliderRow(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity", 0.5f,
                   Help("Bloom brightness.", "泛光亮度。", "ブルームの明るさ。"));
 
+    CheckboxRow(i18n::Tr3("CAS sharpening", "CAS 锐化", "CAS シャープ"),
+                &g_settings.casEnabled, "CasEnable", true,
+                Help("Contrast-adaptive sharpening; off uses the classic unsharp mask.",
+                     "对比度自适应锐化；关闭则使用经典 USM。",
+                     "コントラスト適応シャープ。オフで従来の USM。"));
     if (g_api->Button && g_api->Button(i18n::Tr3("Reset all settings##SimpleReset", "全部重置##SimpleReset",
                                                  "すべてリセット##SimpleReset")))
         filter::ResetToDefaults();

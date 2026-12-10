@@ -24,6 +24,9 @@ struct Info {
 // Installs the depth-view/command-list hooks once. Safe to call repeatedly.
 void InstallD3D11(ID3D11DeviceContext* context);
 void InstallD3D12(ID3D12Device* device);
+// Tells the capture which output size is the real scene. Depth views from
+// shadow atlases or editor thumbnails are ignored when they do not match.
+void SetTargetSize(unsigned width, unsigned height);
 
 // Returns an AddRef'd SRV/resource and its description. The caller releases it.
 bool GetD3D11(ID3D11ShaderResourceView** srv, Info* info);

@@ -100,10 +100,9 @@ int main()
     check("quality-2-grain", (cb.flags & FLAG_GRAIN) != 0);
     quality.imageQuality = 3;
     FillCB(cb, quality, 0, 2560, 1440, 0, 1000.0f, f);
-    check("quality-3-halation", cb.halation > 0.001f);
-    check("quality-3-anamorphic", cb.anamorphic > 0.001f);
-    check("quality-3-sun", cb.hdrSun > 0.001f);
     check("quality-3-bloom", (cb.flags & FLAG_BLOOM) != 0);
+    check("quality-3-clarity", cb.clarityStrength > 0.001f);
+    check("quality-3-no-glow", cb.hdrSun <= 0.001f && cb.halation <= 0.001f && cb.anamorphic <= 0.001f);
 
     Settings dither;
     dither.enabled = true;

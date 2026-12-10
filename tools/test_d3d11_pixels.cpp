@@ -141,8 +141,7 @@ int main(int argc, char** argv)
 
     const float orange[4] = { 0.8f, 0.2f, 0.1f, 1.0f };
     context->ClearRenderTargetView(rtv, orange);
-    context->OMSetRenderTargets(0, nullptr, dsv);
-    rtv->Release();
+    context->OMSetRenderTargets(1, &rtv, dsv);
 
     // The Present hook applies the filter, then calls the original Present.
     const int frames = histogram ? 66 : 4;
@@ -150,6 +149,7 @@ int main(int argc, char** argv)
         swapChain->Present(1, 0);
         Sleep(16);
     }
+    rtv->Release();
 
     if (histogram) {
         auto getHistogram = reinterpret_cast<int (*)(float*, int)>(

@@ -368,6 +368,17 @@ void DrawSimpleBody()
             "档位会在下方滑块的基础上叠加效果；滑块值是你的基础设置。",
             "ティアは下のスライダーに効果を追加します。スライダー値は基本設定です。"));
 
+    // Built-in looks (Natural, Warm, Realistic, Vivid, Vintage, B&W...).
+    const char* presetNames[kPresetCount];
+    for (int i = 0; i < kPresetCount; ++i)
+        presetNames[i] = i18n::Tr(kPresets[i].name);
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::Combo(i18n::Tr3("Look preset##SimpleLook", "风格预设##SimpleLook", "ルックプリセット##SimpleLook"),
+                     &g_presetSel, presetNames, kPresetCount)) {
+        if (g_presetSel >= 0 && g_presetSel < kPresetCount)
+            ApplyPreset(kPresets[g_presetSel]);
+    }
+
     // Styles.
     ImGui::Separator();
     if (ImGui::Button(i18n::Tr3("Original", "原版", "オリジナル")))
@@ -424,6 +435,8 @@ void DrawSimpleBody()
     // Sharpen / bloom.
     ImGui::Separator();
     Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
+    if (ImGui::Checkbox(i18n::Tr3("CAS sharpening", "CAS 锐化", "CAS シャープ"), &g_settings.casEnabled))
+        settings::SetBool("CasEnable", g_settings.casEnabled);
     if (ImGui::Checkbox(i18n::Tr(Key::BloomEnable), &g_settings.bloomEnabled))
         settings::SetBool("BloomEnable", g_settings.bloomEnabled);
     if (g_settings.bloomEnabled)

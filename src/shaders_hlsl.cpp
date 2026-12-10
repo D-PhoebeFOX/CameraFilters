@@ -236,6 +236,7 @@ float3 ApplyDepthDoF(float2 uv, float3 raw, float hudSpatial)
     const float r0 = max(depthRange, 0.01);
     const float r1 = max(r0 * 2.0, r0 + 0.01);
     float coc = smoothstep(r0, r1, abs(z - depthFocus)) * saturate(depthBlur);
+    coc = min(coc, 0.35f);
     if (coc <= 0.001)
         return raw;
 
@@ -1758,15 +1759,10 @@ void ApplyImageQuality(Settings& s, int tier)
     if (tier >= 3) {
         s.clarity = std::max(s.clarity, 0.18f);
         s.multiScaleBloom = true;
-        s.bloomIntensity = std::max(s.bloomIntensity, 0.22f);
-        s.bloomThreshold = std::min(s.bloomThreshold, 0.90f);
-        s.grainAmount = std::max(s.grainAmount, 0.012f);
-        s.vignetteStrength = std::max(s.vignetteStrength, 0.08f);
-        s.hdrSun = std::max(s.hdrSun, 0.05f);
-        s.hdrSunRadius = std::max(s.hdrSunRadius, 12.0f);
-        s.hdrSunThreshold = std::min(s.hdrSunThreshold, 0.75f);
-        s.halation = std::max(s.halation, 0.04f);
-        s.anamorphic = std::max(s.anamorphic, 0.05f);
+        s.bloomIntensity = std::max(s.bloomIntensity, 0.12f);
+        s.bloomThreshold = std::min(s.bloomThreshold, 1.0f);
+        s.grainAmount = std::max(s.grainAmount, 0.008f);
+        s.vignetteStrength = std::max(s.vignetteStrength, 0.05f);
         s.gamutExpand = std::max(s.gamutExpand, 0.08f);
     }
 }

@@ -18,6 +18,8 @@ namespace {
 
 std::mutex g_mutex;
 std::string g_status = "depth: inactive";
+std::atomic<unsigned> g_targetW{ 0 };
+std::atomic<unsigned> g_targetH{ 0 };
 
 DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT f)
 {
@@ -66,7 +68,7 @@ ID3D11ShaderResourceView* g_d3d11Srv = nullptr;
 ID3D11Texture2D* g_d3d11Tex = nullptr;
 Info g_d3d11Info;
 
-void CaptureD3D11(ID3D11DepthStencilView* dsv)
+void CaptureD3D11(ID3D11DepthStencilView* dsv, bool hasColor)
 {
     if (!dsv)
         return;
@@ -87,6 +89,13 @@ void CaptureD3D11(ID3D11DepthStencilView* dsv)
     }
     D3D11_TEXTURE2D_DESC td = {};
     tex->GetDesc(&td);
+    const unsigned tw = g_targetW.load(std::memory_order_relaxed);
+    const unsigned th = g_targetH.load(std::memory_order_relaxed);
+    if ((!hasColor && tw && th) || (tw && th && (td.Width != tw || td.Height != th))) {
+        tex->Release();
+        res->Release();
+        return;
+    }
     const DXGI_FORMAT srvFmt = DepthSrvFormat(td.Format);
     if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || srvFmt == DXGI_FORMAT_UNKNOWN) {
         logg::Write("depth: D3D11 skip fmt=%u samples=%u array=%u srv=%u", (unsigned)td.Format,
@@ -157,7 +166,7 @@ void STDMETHODCALLTYPE OMSetRenderTargetsHook(ID3D11DeviceContext* ctx, UINT num
             g_origOMS(ctx, numViews, rtvs, dsv);
         return;
     }
-    CaptureD3D11(dsv);
+    CaptureD3D11(dsv, numViews > 0);
     if (g_origOMS)
         g_origOMS(ctx, numViews, rtvs, dsv);
 }
@@ -173,7 +182,7 @@ void STDMETHODCALLTYPE OMSetRenderTargetsAndUAVHook(ID3D11DeviceContext* ctx, UI
             g_origOMSUAV(ctx, numViews, rtvs, dsv, uavStart, numUavs, uavs, initialCounts);
         return;
     }
-    CaptureD3D11(dsv);
+    CaptureD3D11(dsv, numViews > 0);
     if (g_origOMSUAV)
         g_origOMSUAV(ctx, numViews, rtvs, dsv, uavStart, numUavs, uavs, initialCounts);
 }
@@ -249,17 +258,26 @@ void STDMETHODCALLTYPE OMSetRenderTargets12Hook(ID3D12GraphicsCommandList* list,
         std::lock_guard<std::mutex> lk(g_mutex);
         auto it = g_entries.find(static_cast<size_t>(dsv->ptr));
         if (it != g_entries.end() && it->second.resource) {
-            if (g_d3d12Current)
-                g_d3d12Current->Release();
-            it->second.resource->AddRef();
-            g_d3d12Current = it->second.resource;
-            g_d3d12Info = it->second.info;
-            g_d3d12State.store(static_cast<unsigned>(D3D12_RESOURCE_STATE_DEPTH_WRITE),
-                               std::memory_order_relaxed);
-            char buf[128];
-            std::snprintf(buf, sizeof(buf), "depth: D3D12 captured %ux%u fmt=%u", g_d3d12Info.width,
-                          g_d3d12Info.height, static_cast<unsigned>(g_d3d12Info.srvFormat));
-            g_status = buf;
+            const unsigned tw = g_targetW.load(std::memory_order_relaxed);
+            const unsigned th = g_targetH.load(std::memory_order_relaxed);
+            bool usable = true;
+            if (tw && th && (it->second.info.width != tw || it->second.info.height != th))
+                usable = false;
+            if (numRtvs == 0 && tw && th)
+                usable = false;
+            if (usable) {
+                if (g_d3d12Current)
+                    g_d3d12Current->Release();
+                it->second.resource->AddRef();
+                g_d3d12Current = it->second.resource;
+                g_d3d12Info = it->second.info;
+                g_d3d12State.store(static_cast<unsigned>(D3D12_RESOURCE_STATE_DEPTH_WRITE),
+                                   std::memory_order_relaxed);
+                char buf[128];
+                std::snprintf(buf, sizeof(buf), "depth: D3D12 captured %ux%u fmt=%u", g_d3d12Info.width,
+                              g_d3d12Info.height, static_cast<unsigned>(g_d3d12Info.srvFormat));
+                g_status = buf;
+            }
         }
     }
     if (g_origOMS12)
@@ -396,6 +414,12 @@ const char* Status()
 {
     std::lock_guard<std::mutex> lk(g_mutex);
     return g_status.c_str();
+}
+
+void SetTargetSize(unsigned width, unsigned height)
+{
+    g_targetW.store(width, std::memory_order_relaxed);
+    g_targetH.store(height, std::memory_order_relaxed);
 }
 
 } // namespace depth

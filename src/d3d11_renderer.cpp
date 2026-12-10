@@ -615,6 +615,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     const auto& dinfo = display_info::Refresh(swapChain);
     auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
     fmtFlags.autoHdrLumaAlpha = internalFp16_;
+    depth::SetTargetSize(bd.Width, bd.Height);
     ID3D11ShaderResourceView* depthSrv = nullptr;
     depth::Info depthInfo;
     const bool depthOk = depth::GetD3D11(&depthSrv, &depthInfo);
