@@ -1798,6 +1798,17 @@ void DrawSimpleTab()
     HelpMarker(i18n::Tr3("Auto follows the game. HDR10 / AutoHDR convert an SDR game; SDR keeps SDR.",
                          "自动跟随游戏。HDR10 / 自动 HDR 转换 SDR 游戏；SDR 保持 SDR。",
                          "自動はゲームに追従。HDR10 / オート HDR は SDR を変換し、SDR は SDR を維持します。"));
+    if (hdrMode == 1 || hdrMode == 2) {
+        SliderRow(i18n::Tr3("Game brightness (paper white, nits)", "游戏亮度（纸白，尼特）",
+                           "ゲームの明るさ（ペーパーホワイト、nit）"),
+                  &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite", 203.0f,
+                  Help("HDR reference white. 203 nits is neutral.", "HDR 参考白。203 尼特为中性。",
+                       "HDR 基準白。203 nit がニュートラル。"));
+        SliderRow(i18n::Tr3("Peak brightness (0 = auto)", "峰值亮度（0 = 自动）", "ピークの明るさ（0 = 自動）"),
+                  &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits", 0.0f,
+                  Help("Tone-map peak. 0 uses the display peak.", "色调映射峰值。0 使用显示器峰值。",
+                       "トーンマップのピーク。0 は表示ピークを使用。"));
+    }
 
     SliderRow(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount", 0.0f,
               Help("Sharpening strength. 0 = off.", "锐化强度。0 = 关闭。", "シャープ強度。0 = オフ。"));

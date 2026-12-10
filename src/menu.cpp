@@ -407,6 +407,13 @@ void DrawSimpleBody()
         "Auto follows the game. HDR10 / AutoHDR convert an SDR game to HDR; SDR keeps SDR.",
         "自动跟随游戏。HDR10 / 自动 HDR 会把 SDR 游戏转成 HDR；SDR 保持 SDR。",
         "自動はゲームに追従。HDR10 / オート HDR は SDR ゲームを HDR に変換し、SDR は SDR を維持します。"));
+    if (hdrMode == 1 || hdrMode == 2) {
+        Slider(i18n::Tr3("Game brightness (paper white, nits)", "游戏亮度（纸白，尼特）",
+                         "ゲームの明るさ（ペーパーホワイト、nit）"),
+               &g_settings.hdrPaperWhite, 100.0f, 500.0f, "%.0f", "HdrPaperWhite");
+        Slider(i18n::Tr3("Peak brightness (0 = auto)", "峰值亮度（0 = 自动）", "ピークの明るさ（0 = 自動）"),
+               &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits");
+    }
 
     // Sharpen / bloom.
     ImGui::Separator();
