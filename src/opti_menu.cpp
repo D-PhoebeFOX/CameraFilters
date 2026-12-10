@@ -1750,6 +1750,11 @@ void DrawSimpleTab()
         "Performance: CAS + deband. Balanced: adds light bloom/grain/vignette. Quality: adds wider glow and gamut expansion.",
         "性能：CAS + 去色带。平衡：增加轻量泛光/颗粒/暗角。质量：增加更宽光晕和色域扩展。",
         "パフォーマンス：CAS + デバンド。バランス：軽いブルーム/グレイン/ビネット。品質：広いグローと色域拡張。"));
+    if (g_settings.imageQuality > 0)
+        TextDisabled(i18n::Tr3(
+            "The tier adds effects on top of the sliders below; slider values are your base settings.",
+            "档位会在下方滑块的基础上叠加效果；滑块值是你的基础设置。",
+            "ティアは下のスライダーに効果を追加します。スライダー値は基本設定です。"));
 
     if (g_api->Button && g_api->Button(i18n::Tr3("Original##SimpleStyle", "原版##SimpleStyle", "オリジナル##SimpleStyle")))
         filter::ApplyStylePreset(filter::StylePreset::Original);
