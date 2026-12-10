@@ -1112,6 +1112,14 @@ void DrawMenu()
             g_presetSel = 0;
             snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(Key::ResetDone));
         }
+        if (ImGui::Checkbox(i18n::Tr3("Adaptive quality (GPU timing)", "自适应画质（GPU 计时）",
+                                      "適応画質（GPU タイミング）"), &g_settings.adaptiveQuality))
+            settings::SetBool("AdaptiveQuality", g_settings.adaptiveQuality);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Lowers the selected image-quality tier when the filter's own GPU time is over ~4 ms. Requires GPU timing; off by default.",
+                "当滤镜自身 GPU 时间超过约 4 ms 时自动降低画面质感档位。需要 GPU 计时；默认关闭。",
+                "フィルター自身の GPU 時間が約 4ms を超えると画質ティアを下げます。GPU タイミングが必要で、既定はオフです。"));
         if (ImGui::Checkbox(i18n::Tr3("Force filter when neutral", "中性时也强制滤镜", "ニュートラルでもフィルター"),
                             &g_settings.forceFilter))
             settings::SetBool("ForceFilter", g_settings.forceFilter);
@@ -1500,8 +1508,6 @@ bool g_guardTripped = false;
 std::atomic<unsigned long long> g_lastFilteredTick{ 0 };
 std::atomic<bool> g_pipelineFailed{ false };
 std::atomic<bool> g_compareActive{ false };
-std::atomic<float> g_gpuTimingMs{ 0.0f };
-std::atomic<bool> g_gpuTimingSupported{ false };
 }
 
 void LoadSettingsFromIni()
@@ -1510,6 +1516,7 @@ void LoadSettingsFromIni()
     g_settings.enabled = GetBool("Enable", true);
     g_settings.imageQuality = GetInt("ImageQuality", 0);
     g_settings.advancedMode = GetBool("AdvancedMode", false);
+    g_settings.adaptiveQuality = GetBool("AdaptiveQuality", false);
 
     // Crash-loop guard. The renderer arms FilterGuard=1 just before its first
     // filtered frame and clears it after a few successful frames. If a previous
@@ -1794,6 +1801,7 @@ void SaveSettingsToIni()
     SetBool("Enable", g_settings.enabled);
     SetInt("ImageQuality", g_settings.imageQuality);
     SetBool("AdvancedMode", g_settings.advancedMode);
+    SetBool("AdaptiveQuality", g_settings.adaptiveQuality);
     SetFloat("Exposure", g_settings.exposure);
     SetBool("AutoExposure", g_settings.autoExposure);
     SetFloat("AutoExposureStrength", g_settings.autoExposureStrength);
@@ -1922,11 +1930,13 @@ void ResetToDefaults()
     // silently switch the overlay back to Auto/English.
     const int language = g_settings.language;
     const bool advancedMode = g_settings.advancedMode;
+    const bool adaptiveQuality = g_settings.adaptiveQuality;
     char cjkFont[sizeof(g_settings.cjkFontPath)];
     memcpy(cjkFont, g_settings.cjkFontPath, sizeof(cjkFont));
     g_settings = Settings();
     g_settings.language = language;
     g_settings.advancedMode = advancedMode;
+    g_settings.adaptiveQuality = adaptiveQuality;
     memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
     i18n::SetLanguage(static_cast<i18n::Lang>(g_settings.language));
     SaveSettingsToIni();
@@ -1945,12 +1955,14 @@ void ApplyStylePreset(StylePreset style)
     const int language = g_settings.language;
     const bool autoApply = g_settings.autoApplyPreset;
     const bool advancedMode = g_settings.advancedMode;
+    const bool adaptiveQuality = g_settings.adaptiveQuality;
     char cjkFont[sizeof(g_settings.cjkFontPath)];
     memcpy(cjkFont, g_settings.cjkFontPath, sizeof(cjkFont));
     g_settings = Settings();
     g_settings.language = language;
     g_settings.autoApplyPreset = autoApply;
     g_settings.advancedMode = advancedMode;
+    g_settings.adaptiveQuality = adaptiveQuality;
     memcpy(g_settings.cjkFontPath, cjkFont, sizeof(g_settings.cjkFontPath));
 
     if (style == StylePreset::Original) {
@@ -2102,26 +2114,6 @@ bool CompareActive()
 void SetCompareActive(bool active)
 {
     g_compareActive.store(active, std::memory_order_relaxed);
-}
-
-void SetGpuTimingMs(float ms)
-{
-    g_gpuTimingMs.store(ms, std::memory_order_relaxed);
-}
-
-float GpuTimingMs()
-{
-    return g_gpuTimingMs.load(std::memory_order_relaxed);
-}
-
-void SetGpuTimingSupported(bool supported)
-{
-    g_gpuTimingSupported.store(supported, std::memory_order_relaxed);
-}
-
-bool GpuTimingSupported()
-{
-    return g_gpuTimingSupported.load(std::memory_order_relaxed);
 }
 
 

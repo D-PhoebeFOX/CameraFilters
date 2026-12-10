@@ -1817,7 +1817,7 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
             int lutSize, float peakNits, const CBFormatFlags& fmtFlags)
 {
     Settings tuned = raw;
-    ApplyImageQuality(tuned, raw.imageQuality);
+    ApplyImageQuality(tuned, filter::AdaptiveQualityTier(raw.imageQuality, raw.adaptiveQuality));
     const Settings& s = tuned;
 
     cb = {};

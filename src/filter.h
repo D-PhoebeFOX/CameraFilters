@@ -33,6 +33,10 @@ struct Settings {
     // Menu UI preference: false = beginner layout, true = full controls.
     bool advancedMode = false;
 
+    // Optional adaptive quality: only lowers the image-quality tier when GPU
+    // timing is available and the filter itself is above budget. Off by default.
+    bool adaptiveQuality = false;
+
     // Color
     float exposure = 0.0f;
     // Optional eye adaptation driven by the luminance histogram. Off by default
@@ -303,6 +307,9 @@ bool GpuTimingSupported();
 void SubmitAutoExposure(float averageLog2, float target, float strength);
 float AutoExposureGain();
 void ResetAutoExposure();
+// Optional adaptive quality: may lower `requested` when filter GPU time is
+// consistently over budget. Returns `requested` when timing is unavailable.
+int AdaptiveQualityTier(int requested, bool enabled);
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);

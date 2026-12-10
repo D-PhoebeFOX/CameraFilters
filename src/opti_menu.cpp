@@ -1671,6 +1671,12 @@ void DrawOtherSection()
                 i18n::Tr3("Off by default. With FG, only the real frames are filtered; generated frames inherit the look. Enable only if your FG output bypasses the primary filter.",
                           "默认关闭。开启帧生成时只过滤真实帧，生成帧继承画面。仅在帧生成输出绕过主滤镜时开启。",
                           "既定ではオフ。FG 有効時は実フレームのみフィルタし、生成フレームは見た目を継承します。FG 出力がメインフィルタを迂回する場合のみオンにしてください。"));
+    CheckboxRow(i18n::Tr3("Adaptive quality (GPU timing)", "自适应画质（GPU 计时）",
+                          "適応画質（GPU タイミング）"),
+                &g_settings.adaptiveQuality, "AdaptiveQuality", false,
+                Help("Lowers the selected image-quality tier when the filter's own GPU time is over ~4 ms. Requires GPU timing; off by default.",
+                     "当滤镜自身 GPU 时间超过约 4 ms 时自动降低画面质感档位。需要 GPU 计时；默认关闭。",
+                     "フィルター自身の GPU 時間が約 4ms を超えると画質ティアを下げます。GPU タイミングが必要で、既定はオフです。"));
     CheckboxRow(i18n::Tr3("Force filter when neutral", "中性时也强制滤镜", "ニュートラルでもフィルター"),
                 &g_settings.forceFilter, "ForceFilter", false,
                 i18n::Tr3("Debug/testing only. Normally every-neutral settings bypass the filter with zero extra GPU passes.",

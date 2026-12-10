@@ -89,6 +89,17 @@ void WriteTestIni(const char* mode)
                 "HdrSun=1\nHdrSunRadius=16\nHdrSunThreshold=0.5\n"
                 "ChromaAmount=0\nLensDistortion=0\nAnamorphic=0\nHalation=0\n"
                 "ForceFilter=1\nLutPath=\n");
+    } else if (strcmp(mode, "depth-fog") == 0) {
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=1\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "ToneCurve=0\nHdrMode=0\nHdrContainer=0\nHdrHistogram=0\n"
+                "DepthFog=1\nDepthFogStart=0.5\nDepthFogEnd=1\nDepthSkyTint=0\nDepthReversed=1\n"
+                "ForceFilter=1\nLutPath=\n");
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
                strcmp(mode, "autohdr-radius") == 0 || strcmp(mode, "autohdr-strong") == 0 ||
@@ -404,6 +415,7 @@ int main(int argc, char** argv)
     const bool neutral = strcmp(mode, "neutral") == 0;
     const bool bloom = strcmp(mode, "bloom") == 0;
     const bool cinematicSun = strcmp(mode, "cinematic-sun") == 0;
+    const bool depthFog = strcmp(mode, "depth-fog") == 0;
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
     const bool autoHdr = strcmp(mode, "autohdr") == 0;
     const bool autoHdrDark = strcmp(mode, "autohdr-dark") == 0;
@@ -603,7 +615,9 @@ int main(int argc, char** argv)
     auto toRt = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
                                                     D3D12_RESOURCE_STATE_RENDER_TARGET);
     list->ResourceBarrier(1, &toRt);
-    if (cinematicSun) {
+    if (depthFog) {
+        list->ClearRenderTargetView(rtv, kClear, 0, nullptr);
+    } else if (cinematicSun) {
         list->ClearRenderTargetView(rtv, kBlack, 0, nullptr);
         D3D12_RECT leftHalf = { 0, 0, static_cast<LONG>(kW / 2), static_cast<LONG>(kH) };
         list->ClearRenderTargetView(rtv, kWhite, 1, &leftHalf);
@@ -648,6 +662,83 @@ int main(int argc, char** argv)
     printf("Present -> 0x%X (bbIndex=%u)\n", (unsigned)hr, bbIndex);
     if (FAILED(hr))
         return 12;
+
+    if (depthFog) {
+        // The filter hooks are installed by the first Present. Create a depth
+        // target now, then present a second frame so the D3D12 depth path can
+        // be exercised end to end.
+        IDXGISwapChain3* sc3 = nullptr;
+        swapchain->QueryInterface(__uuidof(IDXGISwapChain3), reinterpret_cast<void**>(&sc3));
+        UINT bb2Index = sc3 ? sc3->GetCurrentBackBufferIndex() : bbIndex;
+        ID3D12Resource* bb2 = nullptr;
+        if (FAILED(swapchain->GetBuffer(bb2Index, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&bb2))) ||
+            !bb2)
+            return 15;
+        device->CreateRenderTargetView(bb2, nullptr, rtv);
+
+        ID3D12DescriptorHeap* dsvHeap = nullptr;
+        D3D12_DESCRIPTOR_HEAP_DESC dhd = {};
+        dhd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV;
+        dhd.NumDescriptors = 1;
+        if (FAILED(device->CreateDescriptorHeap(&dhd, IID_PPV_ARGS(&dsvHeap))) || !dsvHeap)
+            return 16;
+        D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = {};
+        dsvHeap->GetCPUDescriptorHandleForHeapStart(&dsvHandle);
+
+        auto dd = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_TYPELESS, kW, kH, 1, 1, 1, 0,
+                                               D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
+        D3D12_CLEAR_VALUE cv = {};
+        cv.Format = DXGI_FORMAT_D32_FLOAT;
+        cv.DepthStencil.Depth = 0.0f;
+        auto hpD = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
+        ID3D12Resource* depthRes = nullptr;
+        if (FAILED(device->CreateCommittedResource(&hpD, D3D12_HEAP_FLAG_NONE, &dd,
+                                                   D3D12_RESOURCE_STATE_DEPTH_WRITE, &cv,
+                                                   IID_PPV_ARGS(&depthRes))) ||
+            !depthRes)
+            return 17;
+        D3D12_DEPTH_STENCIL_VIEW_DESC dvd = {};
+        dvd.Format = DXGI_FORMAT_D32_FLOAT;
+        dvd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+        device->CreateDepthStencilView(depthRes, &dvd, dsvHandle);
+
+        ID3D12CommandAllocator* alloc2 = nullptr;
+        ID3D12GraphicsCommandList* list2 = nullptr;
+        if (FAILED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&alloc2))) ||
+            FAILED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc2, nullptr,
+                                              IID_PPV_ARGS(&list2))))
+            return 18;
+        list2->Reset(alloc2, nullptr);
+        auto t2rt = CD3DX12_RESOURCE_BARRIER::Transition(bb2, D3D12_RESOURCE_STATE_PRESENT,
+                                                         D3D12_RESOURCE_STATE_RENDER_TARGET);
+        list2->ResourceBarrier(1, &t2rt);
+        list2->ClearRenderTargetView(rtv, kClear, 0, nullptr);
+        list2->ClearDepthStencilView(dsvHandle, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
+        list2->OMSetRenderTargets(1, &rtv, FALSE, &dsvHandle);
+        auto t2p = CD3DX12_RESOURCE_BARRIER::Transition(bb2, D3D12_RESOURCE_STATE_RENDER_TARGET,
+                                                        D3D12_RESOURCE_STATE_PRESENT);
+        list2->ResourceBarrier(1, &t2p);
+        list2->Close();
+        ID3D12CommandList* listsDepth[] = { list2 };
+        queue->ExecuteCommandLists(1, listsDepth);
+        hr = swapchain->Present(1, 0);
+        printf("depth Present -> 0x%X\n", static_cast<unsigned>(hr));
+        if (FAILED(hr))
+            return 19;
+        queue->Signal(fence, 2);
+        if (fence->GetCompletedValue() < 2) {
+            fence->SetEventOnCompletion(2, fenceEvent);
+            WaitForSingleObject(fenceEvent, 5000);
+        }
+        list2->Release();
+        alloc2->Release();
+        depthRes->Release();
+        dsvHeap->Release();
+        if (sc3)
+            sc3->Release();
+        backbuffer->Release();
+        backbuffer = bb2; // just-presented resource, used by readback below
+    }
 
     if (histogram || histogramHdr) {
         for (int i = 0; i < 65; ++i) {
@@ -700,9 +791,9 @@ int main(int argc, char** argv)
     list->Close();
     ID3D12CommandList* lists2[] = { list };
     queue->ExecuteCommandLists(1, lists2);
-    queue->Signal(fence, 1);
-    if (fence->GetCompletedValue() < 1) {
-        fence->SetEventOnCompletion(1, fenceEvent);
+    queue->Signal(fence, 3);
+    if (fence->GetCompletedValue() < 3) {
+        fence->SetEventOnCompletion(3, fenceEvent);
         WaitForSingleObject(fenceEvent, 5000);
     }
 
@@ -715,6 +806,16 @@ int main(int argc, char** argv)
         const BYTE* p = data + (static_cast<size_t>(y) * rowPitch) + static_cast<size_t>(x) * 4;
         return p;
     };
+
+    if (depthFog) {
+        const BYTE* p = at(kW / 2, kH / 2);
+        const int r = p[0], g = p[1], b = p[2];
+        readback->Unmap(0, nullptr);
+        printf("D3D12 depth-fog pixel = (%d,%d,%d), expected fogged (blue > red)\n", r, g, b);
+        const bool ok = b > 100 && b > r && r < 190;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 56;
+    }
 
     if (neutral) {
         const BYTE* p = at(kW / 2, kH / 2);

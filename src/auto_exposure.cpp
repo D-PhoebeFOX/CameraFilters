@@ -14,6 +14,8 @@ namespace {
 
 std::atomic<float> g_targetLog{ 0.0f };
 std::atomic<float> g_currentLog{ 0.0f };
+std::atomic<float> g_gpuTimingMs{ 0.0f };
+std::atomic<bool> g_gpuTimingSupported{ false };
 
 } // namespace
 
@@ -45,6 +47,58 @@ void ResetAutoExposure()
 {
     g_targetLog.store(0.0f, std::memory_order_relaxed);
     g_currentLog.store(0.0f, std::memory_order_relaxed);
+}
+
+void SetGpuTimingMs(float ms)
+{
+    g_gpuTimingMs.store(ms, std::memory_order_relaxed);
+}
+
+float GpuTimingMs()
+{
+    return g_gpuTimingMs.load(std::memory_order_relaxed);
+}
+
+void SetGpuTimingSupported(bool supported)
+{
+    g_gpuTimingSupported.store(supported, std::memory_order_relaxed);
+}
+
+bool GpuTimingSupported()
+{
+    return g_gpuTimingSupported.load(std::memory_order_relaxed);
+}
+
+int AdaptiveQualityTier(int requested, bool enabled)
+{
+    static std::atomic<int> g_tier{ 0 };
+    static std::atomic<int> g_lastRequested{ 0 };
+    static std::atomic<unsigned> g_cooldown{ 0 };
+    const int want = std::max(0, std::min(3, requested));
+    if (!enabled || want <= 1) {
+        g_tier.store(want, std::memory_order_relaxed);
+        g_lastRequested.store(want, std::memory_order_relaxed);
+        return want;
+    }
+    int current = g_tier.load(std::memory_order_relaxed);
+    if (g_lastRequested.exchange(want, std::memory_order_relaxed) != want || current == 0)
+        current = want;
+    unsigned cooldown = g_cooldown.load(std::memory_order_relaxed);
+    if (cooldown > 0) {
+        g_cooldown.store(cooldown - 1, std::memory_order_relaxed);
+        return current;
+    }
+
+    const float ms = GpuTimingMs();
+    if (ms > 0.0f) {
+        if (ms > 4.0f && current > 1)
+            --current;
+        else if (ms < 1.5f && current < want)
+            ++current;
+    }
+    g_tier.store(current, std::memory_order_relaxed);
+    g_cooldown.store(120, std::memory_order_relaxed); // ~2 s at 60 fps
+    return current;
 }
 
 } // namespace filter

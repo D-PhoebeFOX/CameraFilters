@@ -487,12 +487,17 @@ void CaptureD3D12SwapChain(IUnknown* pDevice, IDXGISwapChain* sc, const char* ta
             fromQueue = true;
         }
     }
+    if (!d12) {
+        logg::Write("CaptureD3D12SwapChain: no device");
+        return;
+    }
+    depth::InstallD3D12(d12);
+
     if (fromQueue && q12 && sc) {
         // Remember which queue this swap chain presents on. FG's secondary swap
         // chain gets its own queue; the renderer must submit there, not on the
         // game's primary queue.
-        D3D12_COMMAND_QUEUE_DESC qd = {};
-        q12->GetDesc(&qd);
+        D3D12_COMMAND_QUEUE_DESC qd = {};        q12->GetDesc(&qd);
         if (qd.Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
             ID3D12CommandQueue* oldQ = nullptr;
             {
