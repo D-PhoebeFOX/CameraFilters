@@ -1819,6 +1819,9 @@ void DrawSimpleTab()
         SliderRow(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity", 0.5f,
                   Help("Bloom brightness.", "泛光亮度。", "ブルームの明るさ。"));
 
+    if (g_api->Button && g_api->Button(i18n::Tr3("Reset all settings##SimpleReset", "全部重置##SimpleReset",
+                                                 "すべてリセット##SimpleReset")))
+        filter::ResetToDefaults();
     TextDisabled(i18n::Tr3(
         "Turn on Advanced settings for LUT, HDR tuning, HUD, cinematic details, debug and shader tools.",
         "打开 Advanced settings 可调 LUT、HDR 细调、HUD、电影感细节、调试和着色器工具。",

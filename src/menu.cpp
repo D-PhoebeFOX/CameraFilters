@@ -424,6 +424,8 @@ void DrawSimpleBody()
         Slider(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity");
 
     ImGui::Separator();
+    if (ImGui::Button(i18n::Tr3("Reset all settings", "全部重置", "すべてリセット")))
+        filter::ResetToDefaults();
     ImGui::TextDisabled("%s", i18n::Tr3(
         "Advanced settings (LUT, HDR tuning, HUD, cinematic details, debug and shader tools) are one click away.",
         "高级选项（LUT、HDR 细调、HUD、电影感细节、调试和着色器工具）在上面的 Advanced settings 里。",
