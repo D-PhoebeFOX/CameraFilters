@@ -161,6 +161,8 @@ private:
 
     ID3D11Device* dev_ = nullptr;
     ID3D11DeviceContext* ctx_ = nullptr;
+    ID3D11Device* presentDev_ = nullptr;
+    ID3D11DeviceContext* presentCtx_ = nullptr;
 
     ID3D11Texture2D* srcTex_ = nullptr; // copy of the back buffer
     ID3D11ShaderResourceView* srcSrv_ = nullptr;
@@ -300,6 +302,8 @@ void D3D11Renderer::DestroyAll()
     imguiInited_ = false;
     ReleaseIf(ctx_);
     ReleaseIf(dev_);
+    ReleaseIf(presentCtx_);
+    ReleaseIf(presentDev_);
 }
 
 bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
@@ -853,11 +857,20 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
 
     shader_tools::Poll();
 
-    ID3D11Device* dev = nullptr;
-    if (FAILED(swapChain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&dev))))
-        return; // not a D3D11 swapchain
-    ID3D11DeviceContext* ctx = nullptr;
-    dev->GetImmediateContext(&ctx);
+    if (!presentDev_) {
+        if (FAILED(swapChain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&presentDev_))) ||
+            !presentDev_)
+            return; // not a D3D11 swapchain
+        presentDev_->GetImmediateContext(&presentCtx_);
+        if (!presentCtx_) {
+            ReleaseIf(presentDev_);
+            return;
+        }
+    }
+    ID3D11Device* dev = presentDev_;
+    dev->AddRef();
+    ID3D11DeviceContext* ctx = presentCtx_;
+    ctx->AddRef();
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
     // Read the previous histogram copy only after its GPU event has completed.

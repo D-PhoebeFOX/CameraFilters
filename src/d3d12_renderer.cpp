@@ -200,6 +200,7 @@ private:
     static constexpr UINT kRtvHeapSize = 20;
 
     ID3D12Device* dev_ = nullptr;
+    ID3D12Device* presentDev_ = nullptr;
     ID3D12CommandQueue* queue_ = nullptr;
     // Several frames in flight: kSlots lets the CPU run ahead and only waits
     // when a slot is reused. Each slot owns its own allocator, command list,
@@ -416,6 +417,7 @@ void D3D12Renderer::DestroyAll()
         fenceEvent_ = nullptr;
     }
     ReleaseIf(dev_);
+    ReleaseIf(presentDev_);
     for (int i = 0; i < kMaxBuffers; ++i)
         ReleaseIf(bbRes_[i]);
     ReleaseIf(sc3_);
@@ -1160,15 +1162,19 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
     }
 
-    ID3D12Device* dev = nullptr;
-    if (FAILED(swapChain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&dev))) || !dev) {
-        static bool logged = false;
-        if (!logged) {
-            logged = true;
-            logg::Write("D3D12 renderer: could not get the swap chain's device, skipping");
+    if (!presentDev_) {
+        if (FAILED(swapChain->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&presentDev_))) ||
+            !presentDev_) {
+            static bool logged = false;
+            if (!logged) {
+                logged = true;
+                logg::Write("D3D12 renderer: could not get the swap chain's device, skipping");
+            }
+            return;
         }
-        return;
     }
+    ID3D12Device* dev = presentDev_;
+    dev->AddRef();
     ID3D12Device* qdev = nullptr;
     const bool sameDevice =
         SUCCEEDED(queue->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&qdev))) && qdev == dev;
