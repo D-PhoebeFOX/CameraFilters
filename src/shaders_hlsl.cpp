@@ -77,7 +77,7 @@ cbuffer CBFilters : register(b10)
     float anamorphic; float halation; float glowPad0; float glowPad1;
     float ditherAmount; float ditherPad0; float ditherPad1; float ditherPad2;
     float depthFog; float depthFogStart; float depthFogEnd; float depthSkyTint;
-    float depthReversed; float depthAvailable; float depthPad0; float depthPad1;
+    float depthReversed; float depthAvailable; float depthNear; float depthFar;
     float depthFocus; float depthRange; float depthBlur; float depthDof;
 };
 
@@ -227,49 +227,137 @@ float3 ApplyDither(float3 c, float2 p, float frameNo)
     return c + (n - 0.5) * ditherAmount;
 }
 
+// View-space distance in metres for a raw depth sample. Reversed-Z with an
+// infinite far plane (the UE5 default) is z = near / d; a finite far plane
+// uses the standard perspective inverse. Returns 0 for the sky or an
+// unusable value, so callers can skip the pixel.
+float LinearDepthMeters(float d)
+{
+    if (depthAvailable < 0.5)
+        return 0.0;
+    d = saturate(d);
+    const float n = max(depthNear, 0.001);
+    const float f = depthFar;
+    if (depthReversed > 0.5) {
+        if (d <= 1e-7)
+            return 0.0; // sky
+        if (f > n)
+            return (n * f) / max(n + d * (f - n), 1e-6);
+        return n / d; // infinite far plane
+    }
+    if (d >= 0.999999)
+        return 0.0; // sky
+    const float finiteFar = f > n ? f : 1000.0;
+    if (f > n)
+        return (n * f) / max(f - d * (f - n), 1e-6);
+    // Non-reversed depth without a far plane: assume a 1 km far plane rather
+    // than inventing a hyperbolic curve.
+    return (n * finiteFar) / max(finiteFar - d * (finiteFar - n), 1e-6);
+}
+
+float RawDepthAt(float2 uv)
+{
+    return tDepth.SampleLevel(sLinear, uv, 0.0).r;
+}
+
+float SkyMask(float d)
+{
+    return depthReversed > 0.5 ? step(d, 1e-6) : step(0.999999, d);
+}
+
+// Depth-of-field from the captured scene depth. This is a conservative
+// far-field blur: pixels in front of the focus plane are left sharp, because
+// a single-pass gather cannot composite a defocused foreground over a sharp
+// background without smearing silhouettes. Taps that sit in front of the
+// centre pixel are rejected for the same reason, which is what keeps the
+// image stable instead of tearing textures apart.
 float3 ApplyDepthDoF(float2 uv, float3 raw, float hudSpatial)
 {
-    if (depthDof < 0.5 || depthAvailable < 0.5)
-        return raw;
-    float d = tDepth.SampleLevel(sLinear, uv, 0.0).r;
-    float z = depthReversed > 0.5 ? 1.0 - d : d;
-    const float r0 = max(depthRange, 0.01);
-    const float r1 = max(r0 * 2.0, r0 + 0.01);
-    float coc = smoothstep(r0, r1, abs(z - depthFocus)) * saturate(depthBlur);
-    coc = min(coc, 0.35f);
-    if (coc <= 0.001)
+    if (depthDof < 0.5 || depthAvailable < 0.5 || depthBlur < 0.05)
         return raw;
 
-    const float2 taps[8] = {
-        float2( 1.0,  0.0), float2( 0.7071,  0.7071),
-        float2( 0.0,  1.0), float2(-0.7071,  0.7071),
-        float2(-1.0,  0.0), float2(-0.7071, -0.7071),
-        float2( 0.0, -1.0), float2( 0.7071, -0.7071),
-    };
-    float2 o = texelSize * (1.0 + 7.0 * coc);
+    const float dCenter = RawDepthAt(uv);
+    const float zCenter = LinearDepthMeters(dCenter);
+    const float focus = max(depthFocus, 0.05);
+    if (zCenter <= 0.0 || zCenter < focus)
+        return raw; // sky, invalid, or in front of the focus plane: keep sharp
+
+    const float range = max(depthRange, 0.02);
+    const float inFocus = saturate(range / focus);
+    float defocus = abs(zCenter - focus) / max(zCenter, 0.05);
+    float t = saturate((defocus - inFocus) / max(1.0 - inFocus, 0.02));
+    t *= t;
+    const float radiusPx = min(depthBlur * t, 16.0);
+    if (radiusPx < 0.35)
+        return raw;
+
+    // 16-tap golden-angle spiral. The rotation is hashed from the pixel
+    // position, not the frame number, so the pattern is fixed and cannot
+    // shimmer from frame to frame.
+    const int kTaps = 16;
+    const float kGolden = 2.39996323;
+    const uint2 ip = uint2(uv / texelSize + 0.5);
+    const float jitter = frac(float(ip.x * 7u + ip.y * 13u) * 0.61803398) * kGolden;
+
     float3 acc = raw;
+    float wsum = 1.0;
     [unroll]
-    for (int i = 0; i < 8; ++i)
-        acc += tColor.SampleLevel(sLinear, uv + taps[i] * o, 0.0).rgb;
-    acc /= 9.0;
-    return lerp(raw, acc, coc * (1.0 - saturate(hudSpatial)));
+    for (int i = 0; i < kTaps; ++i) {
+        float fi = (float(i) + 0.5) / float(kTaps);
+        float r = sqrt(fi) * radiusPx;
+        float a = float(i) * kGolden + jitter;
+        float2 suv = uv + float2(cos(a), sin(a)) * r * texelSize.xy;
+        float zTap = LinearDepthMeters(RawDepthAt(suv));
+        if (zTap <= 0.0)
+            continue; // sky tap: nothing useful to mix in
+        // Never pull a nearer (sharp) object into a blurred far pixel.
+        if (zTap < zCenter * 0.85)
+            continue;
+        float defTap = abs(zTap - focus) / max(zTap, 0.05);
+        float tTap = saturate((defTap - inFocus) / max(1.0 - inFocus, 0.02));
+        tTap *= tTap;
+        // Taps that are themselves sharp get a small weight; strongly
+        // defocused taps dominate. This avoids a halo of sharp detail.
+        float w = 0.35 + 0.65 * tTap;
+        acc += tColor.SampleLevel(sLinear, suv, 0.0).rgb * w;
+        wsum += w;
+    }
+    float3 blurred = acc / wsum;
+    return lerp(raw, blurred, saturate(t * 1.25) * (1.0 - saturate(hudSpatial)));
 }
 
 float3 ApplyDepthWork(float2 uv, float3 c, float hudSpatial)
 {
     if (depthAvailable < 0.5 || (depthFog <= 0.001 && depthSkyTint <= 0.001))
         return c;
-    float raw = tDepth.SampleLevel(sLinear, uv, 0.0).r;
-    float z = depthReversed > 0.5 ? 1.0 - raw : raw;
-    float protect = 1.0 - saturate(hudSpatial);
+    const float d = RawDepthAt(uv);
+    const float z = LinearDepthMeters(d);
+    const float protect = 1.0 - saturate(hudSpatial);
 
-    float sky = smoothstep(0.992, 1.0, z) * saturate(depthSkyTint) * protect;
-    c = lerp(c, float3(0.35, 0.55, 0.95), sky);
+    c = lerp(c, float3(0.32, 0.50, 0.90), SkyMask(d) * saturate(depthSkyTint) * protect);
 
-    float fog = smoothstep(min(depthFogStart, depthFogEnd), max(depthFogStart, depthFogEnd), z);
-    fog *= saturate(depthFog) * protect;
-    c = lerp(c, float3(0.55, 0.60, 0.68), fog);
+    if (z > 0.0) {
+        float a = max(depthFogStart, 0.0);
+        float b = max(depthFogEnd, a + 0.001);
+        float fog = smoothstep(a, b, z) * saturate(depthFog) * protect;
+        c = lerp(c, float3(0.55, 0.60, 0.68), fog);
+    }
     return c;
+}
+
+// Debug: linear scene depth, white = camera, black = 100 m and beyond,
+// blue = sky. Grey means the depth capture itself is flat or missing.
+float3 DepthDebugColor(float2 uv)
+{
+    if (depthAvailable < 0.5)
+        return float3(0.45, 0.0, 0.45);
+    const float d = RawDepthAt(uv);
+    if (SkyMask(d) > 0.5)
+        return float3(0.05, 0.15, 0.45);
+    const float z = LinearDepthMeters(d);
+    if (z <= 0.0)
+        return float3(0.45, 0.0, 0.45);
+    return saturate(1.0 - pow(saturate(z / 100.0), 0.35)).xxx;
 }
 
 // Luminance-preserving AP1 chroma expansion. This is a creative HDR gamut
@@ -1359,6 +1447,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     // Debug views. HUD mask: red = text/icon, green = spatial, blue = edge.
     if (flags & FLAG_HUD_DEBUG)
     {
+        if (debugView > 2.5)
+            return float4(FinishOutput(EncodeWork(DepthDebugColor(uv))), 1.0);
         if (debugView > 1.5)
         {
             // False colour: log luminance over roughly -8..+4 stops.
@@ -2061,8 +2151,8 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     cb.depthSkyTint = s.depthSkyTint;
     cb.depthReversed = s.depthReversed ? 1.0f : 0.0f;
     cb.depthAvailable = fmtFlags.depthAvailable ? 1.0f : 0.0f;
-    cb.depthPad0 = 0.0f;
-    cb.depthPad1 = 0.0f;
+    cb.depthNear = std::max(0.001f, s.depthNear);
+    cb.depthFar = s.depthFar > cb.depthNear ? s.depthFar : 0.0f; // 0 = infinite
     cb.depthFocus = s.depthFocus;
     cb.depthRange = s.depthRange;
     cb.depthBlur = s.depthBlur;

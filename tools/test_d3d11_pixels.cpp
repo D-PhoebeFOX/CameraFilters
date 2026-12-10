@@ -35,12 +35,12 @@ HWND CreateHiddenWindow()
                            kH, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
-void WriteTestIni(bool depthFog)
+void WriteTestIni(bool depthMode)
 {
     FILE* f = nullptr;
     if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
         return;
-    if (depthFog) {
+    if (depthMode) {
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -49,7 +49,8 @@ void WriteTestIni(bool depthFog)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "ToneCurve=0\nHdrMode=0\nHdrContainer=0\nHdrHistogram=0\n"
-                "DepthFog=1\nDepthFogStart=0.5\nDepthFogEnd=1\nDepthSkyTint=0\nDepthReversed=1\n"
+                "DepthFog=1\nDepthFogStart=25\nDepthFogEnd=120\nDepthSkyTint=0\n"
+                "DepthNear=0.1\nDepthFar=0\nDepthReversed=1\n"
                 "ForceFilter=1\nLutPath=\n");
     } else {
         fprintf(f,
@@ -70,7 +71,9 @@ int main(int argc, char** argv)
 {
     const bool histogram = argc > 1 && strcmp(argv[1], "histogram") == 0;
     const bool depthFog = argc > 1 && strcmp(argv[1], "depth-fog") == 0;
-    WriteTestIni(depthFog);
+    const bool depthNear = argc > 1 && strcmp(argv[1], "depth-fog-near") == 0;
+    const bool depthMode = depthFog || depthNear;
+    WriteTestIni(depthMode);
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     std::printf("LoadLibraryW -> %p\n", module);
@@ -117,7 +120,7 @@ int main(int argc, char** argv)
 
     ID3D11Texture2D* depthTex = nullptr;
     ID3D11DepthStencilView* dsv = nullptr;
-    if (depthFog) {
+    if (depthMode) {
         D3D11_TEXTURE2D_DESC dd = {};
         dd.Width = kW;
         dd.Height = kH;
@@ -134,9 +137,11 @@ int main(int argc, char** argv)
         dv.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
         if (FAILED(device->CreateDepthStencilView(depthTex, &dv, &dsv)) || !dsv)
             return 5;
-        // Reversed-Z far plane = 0, so the depth shader sees z = 1 and the fog
-        // is at full strength.
-        context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, 0.0f, 0);
+        // Reversed-Z, near = 0.1 m, infinite far plane, so view distance is
+        // near / depth. 0.00125 is 80 m: inside the 25..120 m fog ramp.
+        // The near variant clears to the near plane (0.1 m): no fog at all.
+        const float clearDepth = depthNear ? 1.0f : 0.00125f;
+        context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, clearDepth, 0);
     }
 
     const float orange[4] = { 0.8f, 0.2f, 0.1f, 1.0f };
@@ -146,6 +151,12 @@ int main(int argc, char** argv)
     // The Present hook applies the filter, then calls the original Present.
     const int frames = histogram ? 66 : 4;
     for (int i = 0; i < frames; ++i) {
+        if (depthMode) {
+            // The capture picks the most-bound colour+depth target of the
+            // frame, exactly like a real scene, so bind it several times.
+            for (int k = 0; k < 8; ++k)
+                context->OMSetRenderTargets(1, &rtv, dsv);
+        }
         swapChain->Present(1, 0);
         Sleep(16);
     }
@@ -210,6 +221,12 @@ int main(int argc, char** argv)
         const bool ok = b > 100 && b > r && r < 190;
         std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 55;
+    }
+    if (depthNear) {
+        std::printf("D3D11 near-plane pixel = (%d,%d,%d), expected unfogged orange\n", r, g, b);
+        const bool ok = r > 170 && g > 30 && g < 90 && b < 70;
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 56;
     }
 
     std::printf("D3D11 centre pixel = (%d,%d,%d), expected ~82 grey\n", r, g, b);

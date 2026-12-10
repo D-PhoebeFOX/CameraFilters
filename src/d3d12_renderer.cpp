@@ -948,7 +948,9 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         depthState != D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE)
         depthOk = false;
     if (depthOk) {
-        if (depthRes_ != depthNow) {
+        const bool sameDepth = depthRes_ == depthNow && depthInfo_.srvFormat == depthInfo.srvFormat &&
+                               depthInfo_.width == depthInfo.width && depthInfo_.height == depthInfo.height;
+        if (!sameDepth) {
             ReleaseIf(depthRes_);
             D3D12_SHADER_RESOURCE_VIEW_DESC sd = {};
             sd.Format = depthInfo.srvFormat;

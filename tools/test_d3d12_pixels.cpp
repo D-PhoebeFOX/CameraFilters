@@ -89,7 +89,7 @@ void WriteTestIni(const char* mode)
                 "HdrSun=1\nHdrSunRadius=16\nHdrSunThreshold=0.5\n"
                 "ChromaAmount=0\nLensDistortion=0\nAnamorphic=0\nHalation=0\n"
                 "ForceFilter=1\nLutPath=\n");
-    } else if (strcmp(mode, "depth-fog") == 0) {
+    } else if (strcmp(mode, "depth-fog") == 0 || strcmp(mode, "depth-fog-near") == 0) {
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -98,7 +98,8 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "ToneCurve=0\nHdrMode=0\nHdrContainer=0\nHdrHistogram=0\n"
-                "DepthFog=1\nDepthFogStart=0.5\nDepthFogEnd=1\nDepthSkyTint=0\nDepthReversed=1\n"
+                "DepthFog=1\nDepthFogStart=25\nDepthFogEnd=120\nDepthSkyTint=0\n"
+                "DepthNear=0.1\nDepthFar=0\nDepthReversed=1\n"
                 "ForceFilter=1\nLutPath=\n");
     } else if (strcmp(mode, "hdr") == 0 || strcmp(mode, "hdr-exp") == 0 ||
                strcmp(mode, "autohdr") == 0 || strcmp(mode, "autohdr-dark") == 0 ||
@@ -416,6 +417,8 @@ int main(int argc, char** argv)
     const bool bloom = strcmp(mode, "bloom") == 0;
     const bool cinematicSun = strcmp(mode, "cinematic-sun") == 0;
     const bool depthFog = strcmp(mode, "depth-fog") == 0;
+    const bool depthNear = strcmp(mode, "depth-fog-near") == 0;
+    const bool depthMode = depthFog || depthNear;
     const bool hdrExp = strcmp(mode, "hdr-exp") == 0;
     const bool autoHdr = strcmp(mode, "autohdr") == 0;
     const bool autoHdrDark = strcmp(mode, "autohdr-dark") == 0;
@@ -663,7 +666,7 @@ int main(int argc, char** argv)
     if (FAILED(hr))
         return 12;
 
-    if (depthFog) {
+    if (depthMode) {
         // The filter hooks are installed by the first Present. Create a depth
         // target now, then present a second frame so the D3D12 depth path can
         // be exercised end to end.
@@ -713,8 +716,15 @@ int main(int argc, char** argv)
                                                          D3D12_RESOURCE_STATE_RENDER_TARGET);
         list2->ResourceBarrier(1, &t2rt);
         list2->ClearRenderTargetView(rtv, kClear, 0, nullptr);
-        list2->ClearDepthStencilView(dsvHandle, D3D12_CLEAR_FLAG_DEPTH, 0.0f, 0, 0, nullptr);
-        list2->OMSetRenderTargets(1, &rtv, FALSE, &dsvHandle);
+        // Reversed-Z, near 0.1 m, infinite far: view distance = near / depth.
+        // 0.00125 is 80 m (inside the 25..120 m fog ramp); the near variant
+        // clears to the near plane so nothing should be fogged.
+        const float clearDepth = depthNear ? 1.0f : 0.00125f;
+        list2->ClearDepthStencilView(dsvHandle, D3D12_CLEAR_FLAG_DEPTH, clearDepth, 0, 0, nullptr);
+        // Bind it several times: the capture picks the most-bound colour+depth
+        // target of the frame, as it does in a real scene.
+        for (int k = 0; k < 8; ++k)
+            list2->OMSetRenderTargets(1, &rtv, FALSE, &dsvHandle);
         auto t2p = CD3DX12_RESOURCE_BARRIER::Transition(bb2, D3D12_RESOURCE_STATE_RENDER_TARGET,
                                                         D3D12_RESOURCE_STATE_PRESENT);
         list2->ResourceBarrier(1, &t2p);
@@ -807,6 +817,15 @@ int main(int argc, char** argv)
         return p;
     };
 
+    if (depthNear) {
+        const BYTE* p = at(kW / 2, kH / 2);
+        const int r = p[0], g = p[1], b = p[2];
+        readback->Unmap(0, nullptr);
+        printf("D3D12 near-plane pixel = (%d,%d,%d), expected unfogged orange\n", r, g, b);
+        const bool ok = r > 170 && g > 30 && g < 90 && b < 70;
+        printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 57;
+    }
     if (depthFog) {
         const BYTE* p = at(kW / 2, kH / 2);
         const int r = p[0], g = p[1], b = p[2];

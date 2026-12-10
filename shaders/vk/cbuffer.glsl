@@ -51,7 +51,7 @@ layout(binding = 0, std140) uniform CBFilters
     float anamorphic; float halation; float glowPad0; float glowPad1;
     float ditherAmount; float ditherPad0; float ditherPad1; float ditherPad2;
     float depthFog; float depthFogStart; float depthFogEnd; float depthSkyTint;
-    float depthReversed; float depthAvailable; float depthPad0; float depthPad1;
+    float depthReversed; float depthAvailable; float depthNear; float depthFar;
     float depthFocus; float depthRange; float depthBlur; float depthDof;
 } ubo;
 

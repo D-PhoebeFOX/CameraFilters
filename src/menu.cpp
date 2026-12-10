@@ -821,30 +821,45 @@ void DrawMenu()
 
     // Depth atmosphere ----------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"))) {
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Requires a captured scene depth. Check the status line at the bottom; "
+            "\"binds\" should be in the hundreds. Distances are in metres.",
+            "需要先捕获到场景深度。看下面的状态行；binds 应该是几百以上。距离单位为米。",
+            "シーン深度の取得が必要です。下の状態行を確認してください。距離の単位はメートルです。"));
+        Slider(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
+               &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear");
+        Slider(i18n::Tr3("Far plane (0 = infinite)", "远裁剪面（0 = 无限远）", "ファープレーン（0 = 無限）"),
+               &g_settings.depthFar, 0.0f, 5000.0f, "%.0f", "DepthFar");
+        if (ImGui::Checkbox(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）",
+                                      "深度は逆 Z（UE5）"), &g_settings.depthReversed))
+            settings::SetBool("DepthReversed", g_settings.depthReversed);
+
         Slider(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
                &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog");
-        Slider(i18n::Tr3("Fog start", "雾起点", "フォグ開始"),
-               &g_settings.depthFogStart, 0.0f, 1.0f, "%.2f", "DepthFogStart");
-        Slider(i18n::Tr3("Fog end", "雾终点", "フォグ終了"),
-               &g_settings.depthFogEnd, 0.0f, 1.0f, "%.2f", "DepthFogEnd");
+        Slider(i18n::Tr3("Fog start (m)", "雾起点（米）", "フォグ開始（m）"),
+               &g_settings.depthFogStart, 0.0f, 500.0f, "%.0f", "DepthFogStart");
+        Slider(i18n::Tr3("Fog end (m)", "雾终点（米）", "フォグ終了（m）"),
+               &g_settings.depthFogEnd, 1.0f, 2000.0f, "%.0f", "DepthFogEnd");
         Slider(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
                &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint");
         if (ImGui::Checkbox(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
                             &g_settings.depthDofEnabled))
             settings::SetBool("DepthDof", g_settings.depthDofEnabled);
         if (g_settings.depthDofEnabled) {
-            Slider(i18n::Tr3("Focus depth", "对焦深度", "フォーカス深度"),
-                   &g_settings.depthFocus, 0.0f, 1.0f, "%.2f", "DepthFocus");
-            Slider(i18n::Tr3("Focus range", "景深范围", "フォーカス範囲"),
-                   &g_settings.depthRange, 0.01f, 0.5f, "%.2f", "DepthRange");
-            Slider(i18n::Tr3("Blur strength", "模糊强度", "ぼかし強度"),
-                   &g_settings.depthBlur, 0.0f, 1.0f, "%.2f", "DepthBlur");
+            Slider(i18n::Tr3("Focus distance (m)", "对焦距离（米）", "フォーカス距離（m）"),
+                   &g_settings.depthFocus, 0.5f, 200.0f, "%.1f", "DepthFocus");
+            Slider(i18n::Tr3("In-focus range (m)", "清晰范围（米）", "合焦範囲（m）"),
+                   &g_settings.depthRange, 0.1f, 50.0f, "%.1f", "DepthRange");
+            Slider(i18n::Tr3("Max blur (pixels)", "最大模糊（像素）", "最大ぼかし（px）"),
+                   &g_settings.depthBlur, 0.0f, 16.0f, "%.1f", "DepthBlur");
+            ImGui::TextDisabled("%s", i18n::Tr3(
+                "Background-only blur: anything in front of the focus distance stays sharp.",
+                "只模糊背景：比对焦距离更近的东西保持清晰。",
+                "背景のみぼかします。フォーカス距離より手前はシャープなままです。"));
         }
-        if (ImGui::Checkbox(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）",
-                                      "深度は逆 Z（UE5）"), &g_settings.depthReversed))
-            settings::SetBool("DepthReversed", g_settings.depthReversed);
         ImGui::TextDisabled("%s", cfx::depth::Status());
     }
+
 
     // Depth of field -------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::DofSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1057,12 +1072,13 @@ void DrawMenu()
         i18n::Tr3("Off", "关闭", "オフ"),
         i18n::Tr3("HUD mask", "HUD 遮罩", "HUD マスク"),
         i18n::Tr3("False colour", "伪色曝光", "フォールスカラー"),
+        i18n::Tr3("Depth", "深度", "深度"),
     };
     int debugView = g_settings.debugView;
-    if (debugView < 0 || debugView > 2)
+    if (debugView < 0 || debugView > 3)
         debugView = 0;
     if (ImGui::Combo(i18n::Tr3("Debug view", "调试视图", "デバッグ表示"),
-                     &debugView, debugViews, 3)) {
+                     &debugView, debugViews, 4)) {
         g_settings.debugView = debugView;
         g_settings.hudDebug = debugView == 1; // legacy mirror
         settings::SetInt("DebugView", debugView);
@@ -1070,9 +1086,9 @@ void DrawMenu()
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("%s", i18n::Tr3(
-            "HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance.",
-            "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。",
-            "HUD マスク：赤 = 文字/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度を表示します。"));
+            "HUD mask: red = text/icon, green = spatial, blue = edge. False colour maps log luminance. Depth shows linear scene depth (white = near, black = 100 m, blue = sky, magenta = no depth).",
+            "HUD 遮罩：红 = 文字/图标，绿 = 空间，蓝 = 边缘带。伪色显示对数亮度。深度显示线性场景深度（白 = 近，黑 = 100 米，蓝 = 天空，洋红 = 无深度）。",
+            "HUD マスク：赤 = テキスト/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度。深度は線形深度（白 = 近、黒 = 100m、青 = 空、マゼンタ = 深度なし）。"));
 
     // LUT -------------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1588,14 +1604,45 @@ void LoadSettingsFromIni()
     g_settings.halation = GetFloat("Halation", 0.0f);
     g_settings.ditherAmount = GetFloat("DitherAmount", 0.0f);
     g_settings.depthFog = GetFloat("DepthFog", 0.0f);
-    g_settings.depthFogStart = GetFloat("DepthFogStart", 0.60f);
-    g_settings.depthFogEnd = GetFloat("DepthFogEnd", 1.0f);
+    g_settings.depthFogStart = GetFloat("DepthFogStart", 25.0f);
+    g_settings.depthFogEnd = GetFloat("DepthFogEnd", 120.0f);
     g_settings.depthSkyTint = GetFloat("DepthSkyTint", 0.0f);
     g_settings.depthReversed = GetBool("DepthReversed", true);
+    g_settings.depthNear = GetFloat("DepthNear", 0.10f);
+    g_settings.depthFar = GetFloat("DepthFar", 0.0f);
     g_settings.depthDofEnabled = GetBool("DepthDof", false);
-    g_settings.depthFocus = GetFloat("DepthFocus", 0.50f);
-    g_settings.depthRange = GetFloat("DepthRange", 0.15f);
-    g_settings.depthBlur = GetFloat("DepthBlur", 0.55f);
+    g_settings.depthFocus = GetFloat("DepthFocus", 8.0f);
+    g_settings.depthRange = GetFloat("DepthRange", 3.0f);
+    g_settings.depthBlur = GetFloat("DepthBlur", 6.0f);
+    // 3.1.2 moved the depth values from normalized 0..1 to metres/pixels.
+    // A config written by an older build has no marker and stores 0..1 values,
+    // which would fog the near field if read as metres. Reset the depth block
+    // once so an existing setup keeps looking sane.
+    {
+        const bool looksNormalized = g_settings.depthFogStart <= 1.001f &&
+                                     g_settings.depthFogEnd <= 1.001f &&
+                                     g_settings.depthFocus <= 1.001f &&
+                                     g_settings.depthRange <= 1.001f &&
+                                     g_settings.depthBlur <= 1.001f;
+        if (!GetBool("DepthUnitsMetric", false) && looksNormalized) {
+            g_settings.depthFogStart = 25.0f;
+            g_settings.depthFogEnd = 120.0f;
+            g_settings.depthFocus = 8.0f;
+            g_settings.depthRange = 3.0f;
+            g_settings.depthBlur = 6.0f;
+            g_settings.depthNear = 0.10f;
+            g_settings.depthFar = 0.0f;
+            SetFloat("DepthFogStart", g_settings.depthFogStart);
+            SetFloat("DepthFogEnd", g_settings.depthFogEnd);
+            SetFloat("DepthFocus", g_settings.depthFocus);
+            SetFloat("DepthRange", g_settings.depthRange);
+            SetFloat("DepthBlur", g_settings.depthBlur);
+            SetFloat("DepthNear", g_settings.depthNear);
+            SetFloat("DepthFar", g_settings.depthFar);
+        }
+        if (!GetBool("DepthUnitsMetric", false))
+            SetBool("DepthUnitsMetric", true);
+    }
     g_settings.dofEnabled = GetBool("DofEnable", false);
     g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
     g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);

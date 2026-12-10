@@ -1,11 +1,14 @@
 #include "depth_capture.h"
 
+#include <algorithm>
 #include <atomic>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 
 #include <MinHook.h>
 
@@ -16,10 +19,21 @@ namespace cfx {
 namespace depth {
 namespace {
 
+// A scene depth buffer is bound for almost every opaque draw. A post-process,
+// thumbnail or shadow depth is bound once or twice. Picking the most-bound
+// colour+depth target of the frame is how ReShade's depth detection works, and
+// it is what stops us from sampling a recycled render target that only happens
+// to match the output size.
+constexpr unsigned kMinBinds = 6;
+constexpr unsigned kRecheckFrames = 120;
+constexpr unsigned kStaleFrames = 240;
+constexpr size_t kMaxEntries = 256;
+
 std::mutex g_mutex;
 std::string g_status = "depth: inactive";
 std::atomic<unsigned> g_targetW{ 0 };
 std::atomic<unsigned> g_targetH{ 0 };
+unsigned g_frame = 0;
 
 DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT f)
 {
@@ -38,16 +52,103 @@ DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT f)
     }
 }
 
-void SetStatus(const char* text)
-{
-    std::lock_guard<std::mutex> lk(g_mutex);
-    g_status = text ? text : "";
-}
-
 bool DepthEffectsEnabled()
 {
     return cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f ||
            cfx::g_settings.depthDofEnabled;
+}
+
+// The scene depth is often rendered below the swap-chain resolution (TSR,
+// DLSS, dynamic resolution), so an exact size match rejects the real scene.
+// Accept anything with the same aspect ratio and a sane area instead; shadow
+// atlases are square/oblong and are already excluded because they are bound
+// without a colour render target.
+bool SizeAcceptable(unsigned w, unsigned h)
+{
+    const unsigned tw = g_targetW.load(std::memory_order_relaxed);
+    const unsigned th = g_targetH.load(std::memory_order_relaxed);
+    if (!tw || !th || !w || !h)
+        return false;
+    const double aspect = static_cast<double>(tw) / static_cast<double>(th);
+    const double a = static_cast<double>(w) / static_cast<double>(h);
+    if (std::fabs(a - aspect) > 0.02 * aspect)
+        return false;
+    const double area = static_cast<double>(w) * static_cast<double>(h);
+    const double out = static_cast<double>(tw) * static_cast<double>(th);
+    return area * 4.0 >= out && area <= out * 4.0;
+}
+
+struct Entry {
+    Info info;
+    unsigned count = 0;
+    unsigned lastFrame = 0;
+    unsigned resolvedFrame = 0;
+    unsigned resolvedW = 0;
+    unsigned resolvedH = 0;
+    ID3D11Texture2D* tex = nullptr;              // D3D11 (held)
+    ID3D11ShaderResourceView* srv = nullptr;     // D3D11 (held)
+    ID3D12Resource* res = nullptr;               // D3D12 (held)
+};
+
+void ReleaseEntry(Entry& e)
+{
+    if (e.srv) {
+        e.srv->Release();
+        e.srv = nullptr;
+    }
+    if (e.tex) {
+        e.tex->Release();
+        e.tex = nullptr;
+    }
+    if (e.res) {
+        e.res->Release();
+        e.res = nullptr;
+    }
+}
+
+template <typename Map>
+void PruneLocked(Map& map)
+{
+    for (auto it = map.begin(); it != map.end();) {
+        if (it->second.lastFrame + kStaleFrames < g_frame) {
+            ReleaseEntry(it->second);
+            it = map.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    while (map.size() > kMaxEntries) {
+        auto oldest = map.begin();
+        for (auto it = map.begin(); it != map.end(); ++it) {
+            if (it->second.lastFrame < oldest->second.lastFrame)
+                oldest = it;
+        }
+        ReleaseEntry(oldest->second);
+        map.erase(oldest);
+    }
+}
+
+Entry* PickBestLocked(std::unordered_map<size_t, Entry>& map, unsigned* countOut)
+{
+    Entry* best = nullptr;
+    unsigned bestCount = 0;
+    for (auto& kv : map) {
+        if (!kv.second.info.valid || !kv.second.info.width)
+            continue;
+        if (kv.second.count > bestCount) {
+            bestCount = kv.second.count;
+            best = &kv.second;
+        }
+    }
+    if (countOut)
+        *countOut = bestCount;
+    return best;
+}
+
+void ResetCountsLocked(std::unordered_map<size_t, Entry>& map)
+{
+    for (auto& kv : map)
+        kv.second.count = 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -64,109 +165,107 @@ OMSetRenderTargetsFn g_origOMS = nullptr;
 OMSetRenderTargetsAndUAVFn g_origOMSUAV = nullptr;
 std::atomic<bool> g_d3d11Installed{ false };
 
-ID3D11ShaderResourceView* g_d3d11Srv = nullptr;
-ID3D11Texture2D* g_d3d11Tex = nullptr;
-Info g_d3d11Info;
+std::unordered_map<size_t, Entry> g_e11;
+ID3D11ShaderResourceView* g_active11 = nullptr;
+Info g_activeInfo11;
+unsigned g_miss11 = 0;
+
+bool CaptureD3D11Locked(ID3D11DepthStencilView* dsv, bool hasColor)
+{
+    const size_t key = reinterpret_cast<size_t>(dsv);
+    auto it = g_e11.find(key);
+    const unsigned tw = g_targetW.load(std::memory_order_relaxed);
+    const unsigned th = g_targetH.load(std::memory_order_relaxed);
+    // Resolve on first use, when the output size changes (the first frames
+    // have no size yet), and occasionally afterwards in case the game
+    // recycled the descriptor for another texture.
+    const bool wantResolve = it == g_e11.end() || it->second.resolvedW != tw ||
+                             it->second.resolvedH != th ||
+                             g_frame - it->second.resolvedFrame > kRecheckFrames;
+    if (!wantResolve) {
+        Entry& e = it->second;
+        e.lastFrame = g_frame;
+        if (e.info.valid && hasColor)
+            e.count++;
+        return e.info.valid;
+    }
+
+    ID3D11Resource* res = nullptr;
+    dsv->GetResource(&res);
+    if (!res)
+        return false;
+    ID3D11Texture2D* tex = nullptr;
+    const bool qi = SUCCEEDED(res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex))) && tex;
+    res->Release();
+    if (!qi)
+        return false;
+
+    D3D11_TEXTURE2D_DESC td = {};
+    tex->GetDesc(&td);
+    const DXGI_FORMAT srvFmt = DepthSrvFormat(td.Format);
+
+    bool usable = td.SampleDesc.Count == 1 && td.ArraySize == 1 && SizeAcceptable(td.Width, td.Height) &&
+                  srvFmt != DXGI_FORMAT_UNKNOWN;
+
+    Entry e;
+    e.lastFrame = g_frame;
+    e.resolvedFrame = g_frame;
+    e.resolvedW = tw;
+    e.resolvedH = th;
+    if (usable) {
+        ID3D11Device* dev = nullptr;
+        dsv->GetDevice(&dev);
+        ID3D11ShaderResourceView* srv = nullptr;
+        if (dev) {
+            D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
+            sd.Format = srvFmt;
+            sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+            sd.Texture2D.MipLevels = 1;
+            if (FAILED(dev->CreateShaderResourceView(tex, &sd, &srv)))
+                srv = nullptr;
+            dev->Release();
+        }
+        if (srv) {
+            e.info.width = td.Width;
+            e.info.height = td.Height;
+            e.info.srvFormat = srvFmt;
+            e.info.valid = true;
+            e.srv = srv;
+            e.tex = tex; // transfer the reference
+            e.count = hasColor ? 1 : 0;
+            if (it != g_e11.end()) {
+                ReleaseEntry(it->second);
+                it->second = e;
+            } else {
+                g_e11[key] = e;
+            }
+            return true;
+        }
+    }
+    tex->Release();
+    if (it != g_e11.end()) {
+        ReleaseEntry(it->second);
+        it->second = e;
+    } else {
+        g_e11[key] = e;
+    }
+    return false;
+}
 
 void CaptureD3D11(ID3D11DepthStencilView* dsv, bool hasColor)
 {
     if (!dsv)
         return;
-    static bool loggedOnce = false;
-    if (!loggedOnce) {
-        loggedOnce = true;
-        logg::Write("depth: D3D11 OMSet hit dsv=%p", dsv);
-    }
-    ID3D11Resource* res = nullptr;
-    dsv->GetResource(&res);
-    if (!res)
-        return;
-    ID3D11Texture2D* tex = nullptr;
-    if (FAILED(res->QueryInterface(__uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&tex))) || !tex) {
-        logg::Write("depth: D3D11 QI texture failed");
-        res->Release();
-        return;
-    }
-    D3D11_TEXTURE2D_DESC td = {};
-    tex->GetDesc(&td);
-    const unsigned tw = g_targetW.load(std::memory_order_relaxed);
-    const unsigned th = g_targetH.load(std::memory_order_relaxed);
-    if ((!hasColor && tw && th) || (tw && th && (td.Width != tw || td.Height != th))) {
-        tex->Release();
-        res->Release();
-        return;
-    }
-    const DXGI_FORMAT srvFmt = DepthSrvFormat(td.Format);
-    if (td.SampleDesc.Count != 1 || td.ArraySize != 1 || srvFmt == DXGI_FORMAT_UNKNOWN) {
-        logg::Write("depth: D3D11 skip fmt=%u samples=%u array=%u srv=%u", (unsigned)td.Format,
-                    td.SampleDesc.Count, td.ArraySize, (unsigned)srvFmt);
-        tex->Release();
-        res->Release();
-        return;
-    }
-
-    {
-        std::lock_guard<std::mutex> lk(g_mutex);
-        if (g_d3d11Tex == tex && g_d3d11Srv && g_d3d11Info.width == td.Width &&
-            g_d3d11Info.height == td.Height && g_d3d11Info.srvFormat == srvFmt) {
-            tex->Release();
-            res->Release();
-            return;
-        }
-    }
-
-    ID3D11Device* dev = nullptr;
-    dsv->GetDevice(&dev);
-    if (!dev) {
-        tex->Release();
-        res->Release();
-        return;
-    }
-    D3D11_SHADER_RESOURCE_VIEW_DESC sd = {};
-    sd.Format = srvFmt;
-    sd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
-    sd.Texture2D.MipLevels = 1;
-    ID3D11ShaderResourceView* srv = nullptr;
-    if (FAILED(dev->CreateShaderResourceView(tex, &sd, &srv))) {
-        logg::Write("depth: D3D11 CreateSRV failed srvFmt=%u texFmt=%u", (unsigned)srvFmt,
-                    (unsigned)td.Format);
-        dev->Release();
-        tex->Release();
-        res->Release();
-        return;
-    }
-
-    {
-        std::lock_guard<std::mutex> lk(g_mutex);
-        if (g_d3d11Srv)
-            g_d3d11Srv->Release();
-        if (g_d3d11Tex)
-            g_d3d11Tex->Release();
-        g_d3d11Srv = srv;
-        g_d3d11Tex = tex; // transfer the QI reference to the cache
-        g_d3d11Info.width = td.Width;
-        g_d3d11Info.height = td.Height;
-        g_d3d11Info.srvFormat = srvFmt;
-        g_d3d11Info.valid = true;
-        char buf[128];
-        std::snprintf(buf, sizeof(buf), "depth: D3D11 captured %ux%u fmt=%u", td.Width, td.Height,
-                      static_cast<unsigned>(srvFmt));
-        g_status = buf;
-    }
-    dev->Release();
-    res->Release();
+    std::lock_guard<std::mutex> lk(g_mutex);
+    CaptureD3D11Locked(dsv, hasColor);
 }
 
 void STDMETHODCALLTYPE OMSetRenderTargetsHook(ID3D11DeviceContext* ctx, UINT numViews,
                                               ID3D11RenderTargetView* const* rtvs,
                                               ID3D11DepthStencilView* dsv)
 {
-    if (!DepthEffectsEnabled()) {
-        if (g_origOMS)
-            g_origOMS(ctx, numViews, rtvs, dsv);
-        return;
-    }
-    CaptureD3D11(dsv, numViews > 0);
+    if (DepthEffectsEnabled())
+        CaptureD3D11(dsv, numViews > 0);
     if (g_origOMS)
         g_origOMS(ctx, numViews, rtvs, dsv);
 }
@@ -177,12 +276,8 @@ void STDMETHODCALLTYPE OMSetRenderTargetsAndUAVHook(ID3D11DeviceContext* ctx, UI
                                                     ID3D11UnorderedAccessView* const* uavs,
                                                     const UINT* initialCounts)
 {
-    if (!DepthEffectsEnabled()) {
-        if (g_origOMSUAV)
-            g_origOMSUAV(ctx, numViews, rtvs, dsv, uavStart, numUavs, uavs, initialCounts);
-        return;
-    }
-    CaptureD3D11(dsv, numViews > 0);
+    if (DepthEffectsEnabled())
+        CaptureD3D11(dsv, numViews > 0);
     if (g_origOMSUAV)
         g_origOMSUAV(ctx, numViews, rtvs, dsv, uavStart, numUavs, uavs, initialCounts);
 }
@@ -204,15 +299,16 @@ OMSetRenderTargets12Fn g_origOMS12 = nullptr;
 ResourceBarrier12Fn g_origBarrier12 = nullptr;
 std::atomic<bool> g_d3d12Installed{ false };
 
-struct Entry {
-    ID3D12Resource* resource = nullptr;
-    Info info;
-};
-
-std::unordered_map<size_t, Entry> g_entries;
-ID3D12Resource* g_d3d12Current = nullptr;
-Info g_d3d12Info;
-std::atomic<unsigned> g_d3d12State{ 0 };
+std::unordered_map<size_t, Entry> g_e12;                 // key: DSV descriptor pointer
+std::unordered_map<size_t, unsigned> g_state12;          // key: resource pointer
+std::unordered_set<size_t> g_held12;                     // resources we hold an AddRef on
+ID3D12Resource* g_active12 = nullptr;
+Info g_activeInfo12;
+D3D12_RESOURCE_STATES g_activeState12 = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+unsigned g_miss12 = 0;
+unsigned g_warnFrame = 0;
+std::atomic<unsigned> g_createCalls{ 0 };
+std::atomic<unsigned> g_omsCalls{ 0 };
 
 void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resource,
                                      const D3D12_DEPTH_STENCIL_VIEW_DESC* desc,
@@ -220,6 +316,7 @@ void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resou
 {
     if (g_origCreateDSV)
         g_origCreateDSV(device, resource, desc, dest);
+    g_createCalls.fetch_add(1, std::memory_order_relaxed);
     if (!resource || !dest.ptr)
         return;
     D3D12_RESOURCE_DESC rd = {};
@@ -231,52 +328,39 @@ void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resou
     const DXGI_FORMAT srvFmt = DepthSrvFormat(dsvFmt);
     if (srvFmt == DXGI_FORMAT_UNKNOWN)
         return;
-    Entry e;
-    e.resource = resource;
+
+    std::lock_guard<std::mutex> lk(g_mutex);
+    const size_t key = static_cast<size_t>(dest.ptr);
+    auto it = g_e12.find(key);
+    if (it != g_e12.end()) {
+        ReleaseEntry(it->second);
+        it->second = Entry{};
+    }
+    Entry& e = g_e12[key];
+    e.res = resource;
     resource->AddRef();
+    g_held12.insert(reinterpret_cast<size_t>(resource));
     e.info.width = static_cast<unsigned>(rd.Width);
     e.info.height = rd.Height;
     e.info.srvFormat = srvFmt;
     e.info.valid = true;
-    std::lock_guard<std::mutex> lk(g_mutex);
-    auto it = g_entries.find(static_cast<size_t>(dest.ptr));
-    if (it != g_entries.end() && it->second.resource)
-        it->second.resource->Release();
-    g_entries[static_cast<size_t>(dest.ptr)] = e;
+    e.resolvedFrame = g_frame;
+    e.lastFrame = g_frame;
 }
 
 void STDMETHODCALLTYPE OMSetRenderTargets12Hook(ID3D12GraphicsCommandList* list, UINT numRtvs,
                                                 const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs, BOOL singleHandle,
                                                 const D3D12_CPU_DESCRIPTOR_HANDLE* dsv)
 {
-    if (!DepthEffectsEnabled()) {
-        if (g_origOMS12)
-            g_origOMS12(list, numRtvs, rtvs, singleHandle, dsv);
-        return;
-    }
-    if (dsv && dsv->ptr) {
+    g_omsCalls.fetch_add(1, std::memory_order_relaxed);
+    if (DepthEffectsEnabled() && dsv && dsv->ptr && numRtvs > 0) {
         std::lock_guard<std::mutex> lk(g_mutex);
-        auto it = g_entries.find(static_cast<size_t>(dsv->ptr));
-        if (it != g_entries.end() && it->second.resource) {
-            const unsigned tw = g_targetW.load(std::memory_order_relaxed);
-            const unsigned th = g_targetH.load(std::memory_order_relaxed);
-            bool usable = true;
-            if (tw && th && (it->second.info.width != tw || it->second.info.height != th))
-                usable = false;
-            if (numRtvs == 0 && tw && th)
-                usable = false;
-            if (usable) {
-                if (g_d3d12Current)
-                    g_d3d12Current->Release();
-                it->second.resource->AddRef();
-                g_d3d12Current = it->second.resource;
-                g_d3d12Info = it->second.info;
-                g_d3d12State.store(static_cast<unsigned>(D3D12_RESOURCE_STATE_DEPTH_WRITE),
-                                   std::memory_order_relaxed);
-                char buf[128];
-                std::snprintf(buf, sizeof(buf), "depth: D3D12 captured %ux%u fmt=%u", g_d3d12Info.width,
-                              g_d3d12Info.height, static_cast<unsigned>(g_d3d12Info.srvFormat));
-                g_status = buf;
+        auto it = g_e12.find(static_cast<size_t>(dsv->ptr));
+        if (it != g_e12.end() && it->second.info.valid) {
+            Entry& e = it->second;
+            if (SizeAcceptable(e.info.width, e.info.height)) {
+                e.count++;
+                e.lastFrame = g_frame;
             }
         }
     }
@@ -291,21 +375,15 @@ void STDMETHODCALLTYPE ResourceBarrier12Hook(ID3D12GraphicsCommandList* list, UI
         g_origBarrier12(list, count, barriers);
     if (!DepthEffectsEnabled() || !barriers || !count)
         return;
-    ID3D12Resource* current = nullptr;
-    {
-        std::lock_guard<std::mutex> lk(g_mutex);
-        current = g_d3d12Current;
-        if (current)
-            current->AddRef();
-    }
-    if (!current)
-        return;
+    std::lock_guard<std::mutex> lk(g_mutex);
     for (UINT i = 0; i < count; ++i) {
         const auto& b = barriers[i];
-        if (b.Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && b.Transition.pResource == current)
-            g_d3d12State.store(static_cast<unsigned>(b.Transition.StateAfter), std::memory_order_relaxed);
+        if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || !b.Transition.pResource)
+            continue;
+        const size_t key = reinterpret_cast<size_t>(b.Transition.pResource);
+        if (g_held12.find(key) != g_held12.end())
+            g_state12[key] = static_cast<unsigned>(b.Transition.StateAfter);
     }
-    current->Release();
 }
 
 } // namespace
@@ -383,14 +461,48 @@ bool GetD3D11(ID3D11ShaderResourceView** srv, Info* info)
     if (!srv)
         return false;
     *srv = nullptr;
-    std::lock_guard<std::mutex> lk(g_mutex);
-    if (!g_d3d11Srv || !g_d3d11Info.valid)
-        return false;
-    g_d3d11Srv->AddRef();
-    *srv = g_d3d11Srv;
-    if (info)
-        *info = g_d3d11Info;
-    return true;
+    std::string toLog;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        unsigned bestCount = 0;
+        Entry* best = PickBestLocked(g_e11, &bestCount);
+        if (best && bestCount >= kMinBinds && best->srv) {
+            g_miss11 = 0;
+            if (g_active11 != best->srv) {
+                if (g_active11)
+                    g_active11->Release();
+                g_active11 = best->srv;
+                g_active11->AddRef();
+                g_activeInfo11 = best->info;
+                char buf[160];
+                std::snprintf(buf, sizeof(buf), "depth: D3D11 %ux%u fmt=%u binds=%u",
+                              g_activeInfo11.width, g_activeInfo11.height, g_activeInfo11.srvFormat,
+                              bestCount);
+                g_status = buf;
+                toLog = buf;
+            }
+        } else if (g_active11 && ++g_miss11 > 2) {
+            g_active11->Release();
+            g_active11 = nullptr;
+            g_activeInfo11 = Info{};
+            g_status = "depth: D3D11 inactive";
+            toLog = g_status;
+        }
+        if (g_active11) {
+            g_active11->AddRef();
+            *srv = g_active11;
+            if (info)
+                *info = g_activeInfo11;
+            ok = true;
+        }
+        ResetCountsLocked(g_e11);
+        ++g_frame;
+        PruneLocked(g_e11);
+    }
+    if (!toLog.empty())
+        logg::Write("%s", toLog.c_str());
+    return ok;
 }
 
 bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* state)
@@ -398,16 +510,80 @@ bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* stat
     if (!resource)
         return false;
     *resource = nullptr;
-    std::lock_guard<std::mutex> lk(g_mutex);
-    if (!g_d3d12Current || !g_d3d12Info.valid)
-        return false;
-    g_d3d12Current->AddRef();
-    *resource = g_d3d12Current;
-    if (info)
-        *info = g_d3d12Info;
-    if (state)
-        *state = static_cast<D3D12_RESOURCE_STATES>(g_d3d12State.load(std::memory_order_relaxed));
-    return true;
+    std::string toLog;
+    bool ok = false;
+    {
+        std::lock_guard<std::mutex> lk(g_mutex);
+        unsigned bestCount = 0;
+        Entry* best = PickBestLocked(g_e12, &bestCount);
+        if (!best && g_frame - g_warnFrame >= 300) {
+            g_warnFrame = g_frame;
+            char buf[192];
+            std::snprintf(buf, sizeof(buf),
+                          "depth: no scene depth view yet (%u candidates, max binds %u, output %ux%u, "
+                          "dsvCalls=%u omsCalls=%u)",
+                          static_cast<unsigned>(g_e12.size()), bestCount,
+                          g_targetW.load(std::memory_order_relaxed),
+                          g_targetH.load(std::memory_order_relaxed),
+                          g_createCalls.load(std::memory_order_relaxed),
+                          g_omsCalls.load(std::memory_order_relaxed));
+            toLog = buf;
+        }
+        if (best && bestCount >= kMinBinds && best->res) {
+            g_miss12 = 0;
+            if (g_active12 != best->res) {
+                if (g_active12)
+                    g_active12->Release();
+                g_active12 = best->res;
+                g_active12->AddRef();
+                g_activeInfo12 = best->info;
+                auto st = g_state12.find(reinterpret_cast<size_t>(g_active12));
+                g_activeState12 = st != g_state12.end()
+                                      ? static_cast<D3D12_RESOURCE_STATES>(st->second)
+                                      : D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                char buf[160];
+                std::snprintf(buf, sizeof(buf), "depth: D3D12 %ux%u fmt=%u binds=%u",
+                              g_activeInfo12.width, g_activeInfo12.height, g_activeInfo12.srvFormat,
+                              bestCount);
+                g_status = buf;
+                toLog = buf;
+            }
+        } else if (g_active12 && ++g_miss12 > 2) {
+            g_active12->Release();
+            g_active12 = nullptr;
+            g_activeInfo12 = Info{};
+            g_activeState12 = D3D12_RESOURCE_STATE_DEPTH_WRITE;
+            g_status = "depth: D3D12 inactive";
+            toLog = g_status;
+        }
+        if (g_active12) {
+            g_active12->AddRef();
+            *resource = g_active12;
+            if (info)
+                *info = g_activeInfo12;
+            if (state)
+                *state = g_activeState12;
+            ok = true;
+        }
+        ResetCountsLocked(g_e12);
+        ++g_frame;
+        PruneLocked(g_e12);
+        // Keep the state set in sync with the resources we still hold.
+        g_held12.clear();
+        for (const auto& kv : g_e12) {
+            if (kv.second.res)
+                g_held12.insert(reinterpret_cast<size_t>(kv.second.res));
+        }
+        for (auto it = g_state12.begin(); it != g_state12.end();) {
+            if (g_held12.find(it->first) == g_held12.end())
+                it = g_state12.erase(it);
+            else
+                ++it;
+        }
+    }
+    if (!toLog.empty())
+        logg::Write("%s", toLog.c_str());
+    return ok;
 }
 
 const char* Status()
@@ -424,3 +600,5 @@ void SetTargetSize(unsigned width, unsigned height)
 
 } // namespace depth
 } // namespace cfx
+
+

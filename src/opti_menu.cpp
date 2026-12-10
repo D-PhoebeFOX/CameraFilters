@@ -972,12 +972,13 @@ void DrawHudSection()
         i18n::Tr3("Off", "关闭", "オフ"),
         i18n::Tr3("HUD mask", "HUD 遮罩", "HUD マスク"),
         i18n::Tr3("False colour", "伪色曝光", "フォールスカラー"),
+        i18n::Tr3("Depth", "深度", "深度"),
     };
     int debugView = g_settings.debugView;
-    if (debugView < 0 || debugView > 2)
+    if (debugView < 0 || debugView > 3)
         debugView = 0;
     if (g_api->Combo && g_api->Combo(i18n::Tr3("Debug view", "调试视图", "デバッグ表示"),
-                                     &debugView, kDebugViews, 3, nullptr)) {
+                                     &debugView, kDebugViews, 4, nullptr)) {
         g_settings.debugView = debugView;
         g_settings.hudDebug = debugView == 1; // legacy mirror
         settings::SetInt("DebugView", debugView);
@@ -1065,19 +1066,29 @@ void DrawDepthSection()
 {
     Section(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"));
 
+    SliderRow(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
+              &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear", 0.10f,
+              Help("Camera near plane in metres. UE defaults to 0.10 m.",
+                   "相机近裁剪面，单位米。UE 默认 0.10 米。",
+                   "カメラのニアプレーン（メートル）。UE の既定は 0.10m。"));
+    SliderRow(i18n::Tr3("Far plane (0 = infinite)", "远裁剪面（0 = 无限远）", "ファープレーン（0 = 無限）"),
+              &g_settings.depthFar, 0.0f, 5000.0f, "%.0f", "DepthFar", 0.0f,
+              Help("Camera far plane in metres; 0 means an infinite far plane (UE5 default).",
+                   "相机远裁剪面，单位米；0 表示无限远（UE5 默认）。",
+                   "カメラのファープレーン（メートル）。0 は無限遠（UE5 既定）。"));
     SliderRow(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
               &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog", 0.0f,
               Help("Fades distant pixels toward a neutral fog colour. Requires depth capture.",
                    "把远处像素淡入中性雾色。需要深度捕获。",
                    "遠景をニュートラルなフォグ色へフェードします。深度キャプチャが必要です。"));
-    SliderRow(i18n::Tr3("Fog start", "雾起点", "フォグ開始"),
-              &g_settings.depthFogStart, 0.0f, 1.0f, "%.2f", "DepthFogStart", 0.60f,
-              Help("Normalized depth where the fog starts.", "雾开始的归一化深度。",
-                   "フォグが始まる正規化深度。"));
-    SliderRow(i18n::Tr3("Fog end", "雾终点", "フォグ終了"),
-              &g_settings.depthFogEnd, 0.0f, 1.0f, "%.2f", "DepthFogEnd", 1.0f,
-              Help("Normalized depth where the fog is full strength.", "雾达到全强度的归一化深度。",
-                   "フォグが最大になる正規化深度。"));
+    SliderRow(i18n::Tr3("Fog start (m)", "雾起点（米）", "フォグ開始（m）"),
+              &g_settings.depthFogStart, 0.0f, 500.0f, "%.0f", "DepthFogStart", 25.0f,
+              Help("Distance in metres where the fog starts.", "雾开始的距离（米）。",
+                   "フォグが始まる距離（m）。"));
+    SliderRow(i18n::Tr3("Fog end (m)", "雾终点（米）", "フォグ終了（m）"),
+              &g_settings.depthFogEnd, 1.0f, 2000.0f, "%.0f", "DepthFogEnd", 120.0f,
+              Help("Distance in metres where the fog is full strength.", "雾达到全强度的距离（米）。",
+                   "フォグが最大になる距離（m）。"));
     SliderRow(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
               &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint", 0.0f,
               Help("Tints far-plane/sky pixels a cool blue. Requires depth capture.",
@@ -1085,22 +1096,22 @@ void DrawDepthSection()
                    "遠平面/空のピクセルをクールな青に染めます。深度キャプチャが必要です。"));
     CheckboxRow(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
                 &g_settings.depthDofEnabled, "DepthDof", false,
-                Help("Uses the captured depth buffer for real focus blur. Requires depth capture.",
-                     "使用捕获的深度缓冲做真实景深模糊。需要深度捕获。",
-                     "キャプチャした深度バッファで実際の被写界深度ぼかしを行います。深度キャプチャが必要です。"));
+                Help("Real focus blur from the captured depth buffer. Background only: pixels in front of the focus distance stay sharp. Requires depth capture.",
+                     "用捕获的深度做真实景深。只模糊背景：比对焦距离更近的像素保持清晰。需要深度捕获。",
+                     "キャプチャした深度で実際のぼかし。背景のみで、フォーカス距離より手前はシャープなままです。深度キャプチャが必要です。"));
     if (g_settings.depthDofEnabled) {
-        SliderRow(i18n::Tr3("Focus depth", "对焦深度", "フォーカス深度"),
-                  &g_settings.depthFocus, 0.0f, 1.0f, "%.2f", "DepthFocus", 0.50f,
-                  Help("Normalized depth to keep sharp.", "保持清晰的归一化深度。",
-                       "シャープに保つ正規化深度。"));
-        SliderRow(i18n::Tr3("Focus range", "景深范围", "フォーカス範囲"),
-                  &g_settings.depthRange, 0.01f, 0.5f, "%.2f", "DepthRange", 0.15f,
-                  Help("Half-width of the in-focus band.", "合焦带的半宽。",
-                       "合焦帯の半幅。"));
-        SliderRow(i18n::Tr3("Blur strength", "模糊强度", "ぼかし強度"),
-                  &g_settings.depthBlur, 0.0f, 1.0f, "%.2f", "DepthBlur", 0.55f,
-                  Help("Maximum blur mix outside the focus band.", "对焦带外的最大模糊混合。",
-                       "フォーカス帯外の最大ぼかし量。"));
+        SliderRow(i18n::Tr3("Focus distance (m)", "对焦距离（米）", "フォーカス距離（m）"),
+                  &g_settings.depthFocus, 0.5f, 200.0f, "%.1f", "DepthFocus", 8.0f,
+                  Help("Distance in metres to keep sharp.", "保持清晰的距离（米）。",
+                       "シャープに保つ距離（m）。"));
+        SliderRow(i18n::Tr3("In-focus range (m)", "清晰范围（米）", "合焦範囲（m）"),
+                  &g_settings.depthRange, 0.1f, 50.0f, "%.1f", "DepthRange", 3.0f,
+                  Help("Half-width of the in-focus band, in metres.", "合焦带的半宽（米）。",
+                       "合焦帯の半幅（m）。"));
+        SliderRow(i18n::Tr3("Max blur (pixels)", "最大模糊（像素）", "最大ぼかし（px）"),
+                  &g_settings.depthBlur, 0.0f, 16.0f, "%.1f", "DepthBlur", 6.0f,
+                  Help("Largest blur radius in output pixels.", "最大模糊半径（输出像素）。",
+                       "最大ぼかし半径（出力ピクセル）。"));
     }
     CheckboxRow(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）", "深度は逆 Z（UE5）"),
                 &g_settings.depthReversed, "DepthReversed", true,

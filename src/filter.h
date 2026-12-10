@@ -87,18 +87,22 @@ struct Settings {
     float ditherAmount = 0.0f;
 
     // Optional depth-based atmosphere (D3D11/D3D12 when depth capture works).
-    // Values are normalized depth after optional reverse-Z conversion.
+    // Distance-based values, in metres. The shader linearizes the raw depth
+    // buffer with the near/far planes below; without that, raw NDC depth is
+    // unusable for fog or depth of field.
     float depthFog = 0.0f;
-    float depthFogStart = 0.60f;
-    float depthFogEnd = 1.0f;
+    float depthFogStart = 25.0f; // metres
+    float depthFogEnd = 120.0f;  // metres
     float depthSkyTint = 0.0f;
-    bool depthReversed = true; // UE5 / reversed-Z default
+    bool depthReversed = true;   // UE5 / reversed-Z default
+    float depthNear = 0.10f;     // camera near plane, metres (UE default 10 cm)
+    float depthFar = 0.0f;       // metres; 0 = infinite far plane (UE5 default)
     // Optional depth-based DoF (uses the captured depth buffer; no game depth
     // is read when depth capture is unavailable).
     bool depthDofEnabled = false;
-    float depthFocus = 0.50f; // normalized depth, after reverse-Z conversion
-    float depthRange = 0.15f; // half-width of the in-focus band
-    float depthBlur = 0.55f;  // 0..1
+    float depthFocus = 8.0f;  // focus distance, metres
+    float depthRange = 3.0f;  // in-focus half-width around the focus, metres
+    float depthBlur = 6.0f;   // maximum blur radius, output pixels (0..16)
 
     // Depth of field (screen-space approximation, no game depth needed)
     bool dofEnabled = false;

@@ -118,14 +118,23 @@ int main()
     depthSettings.depthFog = 0.5f;
     depthSettings.depthSkyTint = 0.2f;
     depthSettings.depthDofEnabled = true;
-    depthSettings.depthFocus = 0.4f;
-    depthSettings.depthRange = 0.1f;
-    depthSettings.depthBlur = 0.7f;
+    depthSettings.depthFocus = 8.0f;
+    depthSettings.depthRange = 3.0f;
+    depthSettings.depthBlur = 6.0f;
+    depthSettings.depthNear = 0.1f;
+    depthSettings.depthFar = 0.0f;
     FillCB(cb, depthSettings, 0, 2560, 1440, 0, 1000.0f, f);
     check("depth-fog-wiring", std::fabs(cb.depthFog - 0.5f) < 1e-6f);
     check("depth-sky-wiring", std::fabs(cb.depthSkyTint - 0.2f) < 1e-6f);
     check("depth-dof-wiring", cb.depthDof > 0.5f);
-    check("depth-focus-wiring", std::fabs(cb.depthFocus - 0.4f) < 1e-6f);
+    check("depth-focus-wiring", std::fabs(cb.depthFocus - 8.0f) < 1e-6f);
+    check("depth-blur-wiring", std::fabs(cb.depthBlur - 6.0f) < 1e-6f);
+    check("depth-near-wiring", std::fabs(cb.depthNear - 0.1f) < 1e-6f);
+    check("depth-far-infinite", cb.depthFar == 0.0f);
+    Settings finiteFar = depthSettings;
+    finiteFar.depthFar = 1000.0f;
+    FillCB(cb, finiteFar, 0, 2560, 1440, 0, 1000.0f, f);
+    check("depth-far-wiring", std::fabs(cb.depthFar - 1000.0f) < 1e-6f);
 
     // Neutral settings must stay off the hot path.
     Settings neutral;

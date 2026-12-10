@@ -117,7 +117,7 @@ struct CB {
     float anamorphic, halation, glowPad0, glowPad1;
     float ditherAmount, ditherPad0, ditherPad1, ditherPad2;
     float depthFog, depthFogStart, depthFogEnd, depthSkyTint;
-    float depthReversed, depthAvailable, depthPad0, depthPad1;
+    float depthReversed, depthAvailable, depthNear, depthFar;
     float depthFocus, depthRange, depthBlur, depthDof;
 };
 // The D3D12 ring buffer still aligns every slice to 256 bytes.

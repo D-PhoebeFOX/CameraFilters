@@ -97,7 +97,9 @@ del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_d3d11_pixels.exe "" "d3d11_pixels"
 call :run test_d3d11_pixels.exe "histogram" "d3d11_histogram"
 call :run test_d3d11_pixels.exe "depth-fog" "d3d11_depth_fog"
+call :run test_d3d11_pixels.exe "depth-fog-near" "d3d11_depth_fog_near"
 call :run test_d3d12_pixels.exe "depth-fog" "d3d12_depth_fog"
+call :run test_d3d12_pixels.exe "depth-fog-near" "d3d12_depth_fog_near"
 call :run test_d3d12_pixels.exe "histogram" "d3d12_histogram"
 call :run test_d3d12_pixels.exe "histogram-hdr" "d3d12_histogram_hdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
