@@ -15,6 +15,9 @@ void SubmitLuma(const float* luma, int count);
 bool Get(float* out, int count);
 // Average log2 luminance from the current bins (paper-white-relative).
 bool AverageLog2(float* out);
+// Percentile (0..1) of the log2 luminance distribution. A median is more
+// robust than the mean when a bright sky/HUD occupies part of the frame.
+bool PercentileLog2(float percentile, float* out);
 // Compact one-line sparkline for the OptiScaler tab.
 void BuildAscii(char* out, int width, const float* bins, int count);
 

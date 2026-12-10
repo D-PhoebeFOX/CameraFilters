@@ -105,6 +105,14 @@ int main()
     check("quality-3-sun", cb.hdrSun > 0.001f);
     check("quality-3-bloom", (cb.flags & FLAG_BLOOM) != 0);
 
+    Settings dither;
+    dither.enabled = true;
+    dither.toneCurve = 0;
+    dither.ditherAmount = 0.0005f;
+    FillCB(cb, dither, 0, 2560, 1440, 0, 1000.0f, f);
+    check("dither-wiring", std::fabs(cb.ditherAmount - 0.0005f) < 1e-6f);
+    check("dither-needs-filter", NeedsFilter(dither));
+
     // Neutral settings must stay off the hot path.
     Settings neutral;
     neutral.enabled = true;

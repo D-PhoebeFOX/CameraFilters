@@ -1050,6 +1050,11 @@ void DrawCinematicSection()
               &g_settings.halation, 0.0f, 1.0f, "%.2f", "Halation", 0.0f,
               Help("Red/orange glow around bright highlights, like film halation.", "亮部周围的红色/橙色光晕，类似胶片 halation。",
                    "明るいハイライト周囲の赤/オレンジのグロー。フィルムのハレーション風。"));
+    SliderRow(i18n::Tr3("Output dithering", "输出抖动", "出力ディザ"),
+              &g_settings.ditherAmount, 0.0f, 0.004f, "%.4f", "DitherAmount", 0.0f,
+              Help("Tiny code-value noise to break 10-bit banding. 0.0005 is about half a 10-bit step.",
+                   "用于打散 10-bit 色带的微小码值噪声。0.0005 约等于半个 10-bit 步进。",
+                   "10bit のバンディングを崩す微小なコード値ノイズ。0.0005 は約 10bit 半ステップ。"));
     TextDisabled(i18n::Tr3("D3D11/D3D12 only. Screen-space approximations.",
                            "仅 D3D11/D3D12。屏幕空间近似。",
                            "D3D11/D3D12 のみ。スクリーンスペース近似です。"));

@@ -1,4 +1,4 @@
-// CameraFilters - D3D11 renderer: multi-pass filters (grade, bloom, composite)
+﻿// CameraFilters - D3D11 renderer: multi-pass filters (grade, bloom, composite)
 // + the ImGui menu, drawn right before the original Present.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -887,7 +887,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                               shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
                                               ff.isSrgbUnorm, g_settings.hdrPaperWhite);
             float avgLog2 = 0.0f;
-            if (histogram::AverageLog2(&avgLog2))
+            if (histogram::PercentileLog2(0.50f, &avgLog2))
                 filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
                                            g_settings.autoExposureStrength);
             ctx->Unmap(histStaging_, 0);
@@ -990,7 +990,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                                           shaders::IsPqOutput(g_settings, ff), ff.isScRgb,
                                                           ff.isSrgbUnorm, g_settings.hdrPaperWhite);
                         float avgLog2 = 0.0f;
-                        if (histogram::AverageLog2(&avgLog2))
+                        if (histogram::PercentileLog2(0.50f, &avgLog2))
                             filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
                                                        g_settings.autoExposureStrength);
                         ctx->Unmap(histStaging_, 0);

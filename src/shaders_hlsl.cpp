@@ -74,6 +74,7 @@ cbuffer CBFilters : register(b10)
     float lutBrightness; float chromaAmount; float lensDistortion; float hdrSun;
     float hdrSunRadius; float hdrSunThreshold; float gamutExpand;
     float anamorphic; float halation; float glowPad0; float glowPad1;
+    float ditherAmount; float ditherPad0; float ditherPad1; float ditherPad2;
 };
 
 #define FLAG_SHARPEN   1
@@ -209,6 +210,17 @@ float3 ApplyHalation(float2 uv, float3 c, float hudSpatial)
     }
     glow /= max(wsum, 1.0);
     return c + glow * halation * (1.0 - saturate(hudSpatial)) * float3(1.0, 0.35, 0.20);
+}
+
+float3 ApplyDither(float3 c, float2 p, float frameNo)
+{
+    if (ditherAmount <= 1e-6)
+        return c;
+    // Cheap 8-bit hash; a tiny code-value noise breaks banding on 10-bit
+    // gradients without a texture or extra tap.
+    float2 q = p + float2(5.588238, 5.588238) * fmod(frameNo, 64.0);
+    float n = frac(52.9829189 * frac(dot(q, float2(0.06711056, 0.00583715))));
+    return c + (n - 0.5) * ditherAmount;
 }
 
 // Luminance-preserving AP1 chroma expansion. This is a creative HDR gamut
@@ -1422,6 +1434,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     float3 output = FinishOutput(c);
+    output = ApplyDither(output, pos.xy, frame);
     float alpha = 1.0;
     if (flags & FLAG_AUTOHDR_LUMA_ALPHA)
     {
@@ -1648,7 +1661,9 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     c = ApplyHdrSun(uv, c, hudSpatial);
     c = ApplyAnamorphic(uv, c, hudSpatial);
     c = ApplyHalation(uv, c, hudSpatial);
-    return float4(FinishOutput(c), 1.0);
+    float3 finalColor = FinishOutput(c);
+    finalColor = ApplyDither(finalColor, pos.xy, frame);
+    return float4(finalColor, 1.0);
 }
 )HLSL";
 const char* kPsComposite = s_psComposite.c_str();
@@ -1737,7 +1752,7 @@ bool NeedsFilter(const Settings& s)
         (s.dofEnabled && s.dofStrength > 0.001f) ||
         s.chromaAmount > 0.001f || std::fabs(s.lensDistortion) > 0.001f ||
         s.hdrSun > 0.001f || s.anamorphic > 0.001f || s.halation > 0.001f ||
-        s.gamutExpand > 0.001f)
+        s.gamutExpand > 0.001f || s.ditherAmount > 1e-6f)
         return true;
 
     // LUT / debug
@@ -1986,6 +2001,10 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     cb.halation = s.halation;
     cb.glowPad0 = 0.0f;
     cb.glowPad1 = 0.0f;
+    cb.ditherAmount = s.ditherAmount;
+    cb.ditherPad0 = 0.0f;
+    cb.ditherPad1 = 0.0f;
+    cb.ditherPad2 = 0.0f;
 
 }
 

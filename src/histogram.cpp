@@ -75,6 +75,33 @@ bool AverageLog2(float* out)
     return true;
 }
 
+bool PercentileLog2(float percentile, float* out)
+{
+    if (!out)
+        return false;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (!g_ready)
+        return false;
+    double total = 0.0;
+    for (int i = 0; i < kBins; ++i)
+        total += g_bins[i];
+    if (total <= 0.0)
+        return false;
+    const double target = std::max(0.0, std::min(1.0, static_cast<double>(percentile))) * total;
+    double acc = 0.0;
+    const float range = kMaxLog2 - kMinLog2;
+    for (int i = 0; i < kBins; ++i) {
+        acc += g_bins[i];
+        if (acc >= target) {
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBins);
+            *out = kMinLog2 + t * range;
+            return true;
+        }
+    }
+    *out = kMaxLog2;
+    return true;
+}
+
 void BuildAscii(char* out, int width, const float* bins, int count)
 {
     if (!out || width <= 1 || !bins || count <= 0)

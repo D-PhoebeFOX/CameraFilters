@@ -797,6 +797,8 @@ void DrawMenu()
                &g_settings.anamorphic, 0.0f, 1.0f, "%.2f", "Anamorphic");
         Slider(i18n::Tr3("Halation", "光晕扩散 (Halation)", "ハレーション"),
                &g_settings.halation, 0.0f, 1.0f, "%.2f", "Halation");
+        Slider(i18n::Tr3("Output dithering", "输出抖动", "出力ディザ"),
+               &g_settings.ditherAmount, 0.0f, 0.004f, "%.4f", "DitherAmount");
         ImGui::TextDisabled("%s", i18n::Tr3(
             "Screen-space approximations. HDR sun is a highlight glow, not a game sun-shader replacement.",
             "屏幕空间近似。HDR 太阳是亮部光晕，不是替换游戏太阳着色器。",
@@ -1536,6 +1538,7 @@ void LoadSettingsFromIni()
     g_settings.hdrSunThreshold = GetFloat("HdrSunThreshold", 0.75f);
     g_settings.anamorphic = GetFloat("Anamorphic", 0.0f);
     g_settings.halation = GetFloat("Halation", 0.0f);
+    g_settings.ditherAmount = GetFloat("DitherAmount", 0.0f);
     g_settings.dofEnabled = GetBool("DofEnable", false);
     g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
     g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);
@@ -1679,6 +1682,7 @@ void LoadSettingsFromIni()
     g_settings.hdrSunThreshold = clamp(g_settings.hdrSunThreshold, 0.05f, 1.0f);
     g_settings.anamorphic = clamp(g_settings.anamorphic, 0.0f, 1.0f);
     g_settings.halation = clamp(g_settings.halation, 0.0f, 1.0f);
+    g_settings.ditherAmount = clamp(g_settings.ditherAmount, 0.0f, 0.004f);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
     g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
     g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
@@ -1795,6 +1799,7 @@ void SaveSettingsToIni()
     SetFloat("HdrSunThreshold", g_settings.hdrSunThreshold);
     SetFloat("Anamorphic", g_settings.anamorphic);
     SetFloat("Halation", g_settings.halation);
+    SetFloat("DitherAmount", g_settings.ditherAmount);
     SetBool("DofEnable", g_settings.dofEnabled);
     SetFloat("DofStrength", g_settings.dofStrength);
     SetFloat("DofFocusX", g_settings.dofFocusX);

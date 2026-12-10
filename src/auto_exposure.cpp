@@ -30,9 +30,12 @@ float AutoExposureGain()
 {
     const float target = g_targetLog.load(std::memory_order_relaxed);
     float current = g_currentLog.load(std::memory_order_relaxed);
-    // ~0.5 s at 60 fps. The clamp keeps a bad histogram from flashing the
-    // screen; the user's manual exposure still adds on top.
-    current += (target - current) * 0.04f;
+    // ~0.5 s at 60 fps with a small deadband, so a noisy histogram does not
+    // make the image "breathe". The clamp keeps a bad frame from flashing.
+    float diff = target - current;
+    if (std::fabs(diff) < 0.03f)
+        diff = 0.0f;
+    current += diff * 0.035f;
     current = std::max(-2.5f, std::min(2.5f, current));
     g_currentLog.store(current, std::memory_order_relaxed);
     return std::exp2(current);

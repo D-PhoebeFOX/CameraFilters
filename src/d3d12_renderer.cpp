@@ -1,4 +1,4 @@
-// CameraFilters - D3D12 renderer.
+﻿// CameraFilters - D3D12 renderer.
 //
 // The filter passes are recorded into our own command list and submitted on
 // the game's command queue (captured by the ExecuteCommandLists hook) right
@@ -1376,7 +1376,7 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
                                               ReadbackFormatFromDxgi(histFormat_), histPq_, histScRgb_,
                                               histSrgb_, g_settings.hdrPaperWhite);
             float avgLog2 = 0.0f;
-            if (histogram::AverageLog2(&avgLog2))
+            if (histogram::PercentileLog2(0.50f, &avgLog2))
                 filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
                                            g_settings.autoExposureStrength);
             D3D12_RANGE written = { 0, 0 };

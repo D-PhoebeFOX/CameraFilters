@@ -78,6 +78,10 @@ struct Settings {
     float anamorphic = 0.0f;      // horizontal blue streak glow, 0..1
     float halation = 0.0f;        // red/orange highlight glow, 0..1
 
+    // Final-output dither in code-value units. 0 = off; 0.0005 is about half a
+    // 10-bit step and is useful on HDR gradients.
+    float ditherAmount = 0.0f;
+
     // Depth of field (screen-space approximation, no game depth needed)
     bool dofEnabled = false;
     float dofStrength = 0.0f;    // 0..1 blur amount
