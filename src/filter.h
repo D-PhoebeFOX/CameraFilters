@@ -288,7 +288,7 @@ bool GpuTimingSupported();
 
 // Auto exposure: the histogram readback submits an average log2 luminance;
 // the renderer multiplies the exposure gain by a smoothed adaptation value.
-void SubmitAutoExposure(float averageLog2, float target);
+void SubmitAutoExposure(float averageLog2, float target, float strength);
 float AutoExposureGain();
 void ResetAutoExposure();
 

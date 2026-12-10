@@ -17,11 +17,12 @@ std::atomic<float> g_currentLog{ 0.0f };
 
 } // namespace
 
-void SubmitAutoExposure(float averageLog2, float target)
+void SubmitAutoExposure(float averageLog2, float target, float strength)
 {
     const float safeTarget = target > 0.001f ? target : 0.18f;
     float delta = std::log2(safeTarget) - averageLog2;
     delta = std::max(-2.5f, std::min(2.5f, delta));
+    delta *= std::max(0.0f, std::min(1.0f, strength));
     g_targetLog.store(delta, std::memory_order_relaxed);
 }
 

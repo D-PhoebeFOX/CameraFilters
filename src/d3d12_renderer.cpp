@@ -1377,7 +1377,8 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
                                               histSrgb_, g_settings.hdrPaperWhite);
             float avgLog2 = 0.0f;
             if (histogram::AverageLog2(&avgLog2))
-                filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget);
+                filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
+                                           g_settings.autoExposureStrength);
             D3D12_RANGE written = { 0, 0 };
             histReadback_->Unmap(0, &written);
         }

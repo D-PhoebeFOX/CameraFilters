@@ -888,7 +888,8 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                               ff.isSrgbUnorm, g_settings.hdrPaperWhite);
             float avgLog2 = 0.0f;
             if (histogram::AverageLog2(&avgLog2))
-                filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget);
+                filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
+                                           g_settings.autoExposureStrength);
             ctx->Unmap(histStaging_, 0);
         }
     }
@@ -990,7 +991,8 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                                           ff.isSrgbUnorm, g_settings.hdrPaperWhite);
                         float avgLog2 = 0.0f;
                         if (histogram::AverageLog2(&avgLog2))
-                            filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget);
+                            filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
+                                                       g_settings.autoExposureStrength);
                         ctx->Unmap(histStaging_, 0);
                     }
                 }
