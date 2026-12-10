@@ -93,6 +93,12 @@ struct Settings {
     float depthFogEnd = 1.0f;
     float depthSkyTint = 0.0f;
     bool depthReversed = true; // UE5 / reversed-Z default
+    // Optional depth-based DoF (uses the captured depth buffer; no game depth
+    // is read when depth capture is unavailable).
+    bool depthDofEnabled = false;
+    float depthFocus = 0.50f; // normalized depth, after reverse-Z conversion
+    float depthRange = 0.15f; // half-width of the in-focus band
+    float depthBlur = 0.55f;  // 0..1
 
     // Depth of field (screen-space approximation, no game depth needed)
     bool dofEnabled = false;

@@ -118,9 +118,10 @@ struct CB {
     float ditherAmount, ditherPad0, ditherPad1, ditherPad2;
     float depthFog, depthFogStart, depthFogEnd, depthSkyTint;
     float depthReversed, depthAvailable, depthPad0, depthPad1;
+    float depthFocus, depthRange, depthBlur, depthDof;
 };
 // The D3D12 ring buffer still aligns every slice to 256 bytes.
-static_assert(sizeof(CB) == 416, "CB layout must match the HLSL cbuffer");
+static_assert(sizeof(CB) == 432, "CB layout must match the HLSL cbuffer");
 static_assert(sizeof(CB) <= 512, "D3D12 CB slice must hold the whole struct");
 
 // Perceptual smoothing applied on the CPU before values reach the shader.

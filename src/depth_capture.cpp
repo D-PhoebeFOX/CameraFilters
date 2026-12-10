@@ -44,7 +44,8 @@ void SetStatus(const char* text)
 
 bool DepthEffectsEnabled()
 {
-    return cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f;
+    return cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f ||
+           cfx::g_settings.depthDofEnabled;
 }
 
 // ---------------------------------------------------------------------------

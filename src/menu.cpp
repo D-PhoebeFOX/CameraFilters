@@ -816,6 +816,17 @@ void DrawMenu()
                &g_settings.depthFogEnd, 0.0f, 1.0f, "%.2f", "DepthFogEnd");
         Slider(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
                &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint");
+        if (ImGui::Checkbox(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
+                            &g_settings.depthDofEnabled))
+            settings::SetBool("DepthDof", g_settings.depthDofEnabled);
+        if (g_settings.depthDofEnabled) {
+            Slider(i18n::Tr3("Focus depth", "对焦深度", "フォーカス深度"),
+                   &g_settings.depthFocus, 0.0f, 1.0f, "%.2f", "DepthFocus");
+            Slider(i18n::Tr3("Focus range", "景深范围", "フォーカス範囲"),
+                   &g_settings.depthRange, 0.01f, 0.5f, "%.2f", "DepthRange");
+            Slider(i18n::Tr3("Blur strength", "模糊强度", "ぼかし強度"),
+                   &g_settings.depthBlur, 0.0f, 1.0f, "%.2f", "DepthBlur");
+        }
         if (ImGui::Checkbox(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）",
                                       "深度は逆 Z（UE5）"), &g_settings.depthReversed))
             settings::SetBool("DepthReversed", g_settings.depthReversed);
@@ -1568,6 +1579,10 @@ void LoadSettingsFromIni()
     g_settings.depthFogEnd = GetFloat("DepthFogEnd", 1.0f);
     g_settings.depthSkyTint = GetFloat("DepthSkyTint", 0.0f);
     g_settings.depthReversed = GetBool("DepthReversed", true);
+    g_settings.depthDofEnabled = GetBool("DepthDof", false);
+    g_settings.depthFocus = GetFloat("DepthFocus", 0.50f);
+    g_settings.depthRange = GetFloat("DepthRange", 0.15f);
+    g_settings.depthBlur = GetFloat("DepthBlur", 0.55f);
     g_settings.dofEnabled = GetBool("DofEnable", false);
     g_settings.dofStrength = GetFloat("DofStrength", 0.0f);
     g_settings.dofFocusX = GetFloat("DofFocusX", 0.5f);
@@ -1716,6 +1731,9 @@ void LoadSettingsFromIni()
     g_settings.depthFogStart = clamp(g_settings.depthFogStart, 0.0f, 1.0f);
     g_settings.depthFogEnd = clamp(g_settings.depthFogEnd, 0.0f, 1.0f);
     g_settings.depthSkyTint = clamp(g_settings.depthSkyTint, 0.0f, 1.0f);
+    g_settings.depthFocus = clamp(g_settings.depthFocus, 0.0f, 1.0f);
+    g_settings.depthRange = clamp(g_settings.depthRange, 0.01f, 0.5f);
+    g_settings.depthBlur = clamp(g_settings.depthBlur, 0.0f, 1.0f);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
     g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
     g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
@@ -1839,6 +1857,10 @@ void SaveSettingsToIni()
     SetFloat("DepthFogEnd", g_settings.depthFogEnd);
     SetFloat("DepthSkyTint", g_settings.depthSkyTint);
     SetBool("DepthReversed", g_settings.depthReversed);
+    SetBool("DepthDof", g_settings.depthDofEnabled);
+    SetFloat("DepthFocus", g_settings.depthFocus);
+    SetFloat("DepthRange", g_settings.depthRange);
+    SetFloat("DepthBlur", g_settings.depthBlur);
     SetBool("DofEnable", g_settings.dofEnabled);
     SetFloat("DofStrength", g_settings.dofStrength);
     SetFloat("DofFocusX", g_settings.dofFocusX);

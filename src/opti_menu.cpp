@@ -1083,6 +1083,25 @@ void DrawDepthSection()
               Help("Tints far-plane/sky pixels a cool blue. Requires depth capture.",
                    "把远平面/天空像素染成冷蓝色。需要深度捕获。",
                    "遠平面/空のピクセルをクールな青に染めます。深度キャプチャが必要です。"));
+    CheckboxRow(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
+                &g_settings.depthDofEnabled, "DepthDof", false,
+                Help("Uses the captured depth buffer for real focus blur. Requires depth capture.",
+                     "使用捕获的深度缓冲做真实景深模糊。需要深度捕获。",
+                     "キャプチャした深度バッファで実際の被写界深度ぼかしを行います。深度キャプチャが必要です。"));
+    if (g_settings.depthDofEnabled) {
+        SliderRow(i18n::Tr3("Focus depth", "对焦深度", "フォーカス深度"),
+                  &g_settings.depthFocus, 0.0f, 1.0f, "%.2f", "DepthFocus", 0.50f,
+                  Help("Normalized depth to keep sharp.", "保持清晰的归一化深度。",
+                       "シャープに保つ正規化深度。"));
+        SliderRow(i18n::Tr3("Focus range", "景深范围", "フォーカス範囲"),
+                  &g_settings.depthRange, 0.01f, 0.5f, "%.2f", "DepthRange", 0.15f,
+                  Help("Half-width of the in-focus band.", "合焦带的半宽。",
+                       "合焦帯の半幅。"));
+        SliderRow(i18n::Tr3("Blur strength", "模糊强度", "ぼかし強度"),
+                  &g_settings.depthBlur, 0.0f, 1.0f, "%.2f", "DepthBlur", 0.55f,
+                  Help("Maximum blur mix outside the focus band.", "对焦带外的最大模糊混合。",
+                       "フォーカス帯外の最大ぼかし量。"));
+    }
     CheckboxRow(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）", "深度は逆 Z（UE5）"),
                 &g_settings.depthReversed, "DepthReversed", true,
                 Help("UE5 uses reversed-Z; turn this off for games that use normal depth.",

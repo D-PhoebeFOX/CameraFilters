@@ -102,7 +102,7 @@ int main()
     check("bw-contrast", TuneContrast(bw.contrast), 1.14f);
     check("bw-saturation", TuneSaturation(bw.saturation), 0.0f);
 
-    static_assert(sizeof(CB) == 416, "CB layout changed; update the Vulkan UBO and D3D12 slice size");
+    static_assert(sizeof(CB) == 432, "CB layout changed; update the Vulkan UBO and D3D12 slice size");
     static_assert(sizeof(CB) <= 512, "D3D12 constant-buffer slices are 512 bytes");
 
     // Keep the enum/table order in sync with the menus.

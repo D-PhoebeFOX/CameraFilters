@@ -113,6 +113,21 @@ int main()
     check("dither-wiring", std::fabs(cb.ditherAmount - 0.0005f) < 1e-6f);
     check("dither-needs-filter", NeedsFilter(dither));
 
+    Settings depthSettings;
+    depthSettings.enabled = true;
+    depthSettings.toneCurve = 0;
+    depthSettings.depthFog = 0.5f;
+    depthSettings.depthSkyTint = 0.2f;
+    depthSettings.depthDofEnabled = true;
+    depthSettings.depthFocus = 0.4f;
+    depthSettings.depthRange = 0.1f;
+    depthSettings.depthBlur = 0.7f;
+    FillCB(cb, depthSettings, 0, 2560, 1440, 0, 1000.0f, f);
+    check("depth-fog-wiring", std::fabs(cb.depthFog - 0.5f) < 1e-6f);
+    check("depth-sky-wiring", std::fabs(cb.depthSkyTint - 0.2f) < 1e-6f);
+    check("depth-dof-wiring", cb.depthDof > 0.5f);
+    check("depth-focus-wiring", std::fabs(cb.depthFocus - 0.4f) < 1e-6f);
+
     // Neutral settings must stay off the hot path.
     Settings neutral;
     neutral.enabled = true;
