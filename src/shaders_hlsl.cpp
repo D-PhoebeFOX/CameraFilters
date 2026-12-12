@@ -1962,8 +1962,9 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     const bool hdrOutput = outputPq || inputScRgb;
     if (outputPq) {
         if (inputPq) {
-            // Native HDR10 input. HdrMode 3 keeps the old "treat this frame as
-            // SDR" behaviour for a PQ container (SDR-in-HDR).
+            // Native HDR10 input. HdrMode 3 keeps the "SDR content in a PQ
+            // container" decode for games that write SDR values into a PQ
+            // swap chain.
             cb.flags |= FLAG_HDR | FLAG_PQ;
             if (hdrMode == 3)
                 cb.flags |= FLAG_SDR_IN_HDR;

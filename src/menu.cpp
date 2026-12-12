@@ -822,10 +822,10 @@ void DrawMenu()
     // Depth atmosphere ----------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"))) {
         ImGui::TextDisabled("%s", i18n::Tr3(
-            "Requires a captured scene depth. Check the status line at the bottom; "
-            "\"binds\" should be in the hundreds. Distances are in metres.",
-            "需要先捕获到场景深度。看下面的状态行；binds 应该是几百以上。距离单位为米。",
-            "シーン深度の取得が必要です。下の状態行を確認してください。距離の単位はメートルです。"));
+            "Requires a captured scene depth. The status line at the bottom should "
+            "show a resolution and format; distances are in metres.",
+            "需要先捕获到场景深度。底部状态行应显示分辨率和格式；距离单位为米。",
+            "シーン深度の取得が必要です。下の状態行に解像度とフォーマットが表示されます。距離はメートルです。"));
         Slider(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
                &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear");
         Slider(i18n::Tr3("Far plane (0 = infinite)", "远裁剪面（0 = 无限远）", "ファープレーン（0 = 無限）"),

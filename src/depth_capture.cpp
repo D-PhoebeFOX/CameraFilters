@@ -44,6 +44,9 @@ DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT f)
     case DXGI_FORMAT_D24_UNORM_S8_UINT:
     case DXGI_FORMAT_R24G8_TYPELESS:
         return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    case DXGI_FORMAT_D32_FLOAT_S8X24_UINT:
+    case DXGI_FORMAT_R32G8X24_TYPELESS:
+        return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
     case DXGI_FORMAT_D16_UNORM:
     case DXGI_FORMAT_R16_TYPELESS:
         return DXGI_FORMAT_R16_UNORM;
@@ -76,6 +79,19 @@ bool SizeAcceptable(unsigned w, unsigned h)
     const double area = static_cast<double>(w) * static_cast<double>(h);
     const double out = static_cast<double>(tw) * static_cast<double>(th);
     return area * 4.0 >= out && area <= out * 4.0;
+}
+
+// Only keep depth targets that could be the scene depth. This bounds how many
+// resources we hold references to (a full-res depth is ~14 MB).
+bool WorthHolding(unsigned w, unsigned h)
+{
+    if (!w || !h)
+        return false;
+    const unsigned tw = g_targetW.load(std::memory_order_relaxed);
+    const unsigned th = g_targetH.load(std::memory_order_relaxed);
+    if (tw && th)
+        return SizeAcceptable(w, h);
+    return w >= 640 && h >= 360;
 }
 
 struct Entry {
@@ -310,6 +326,55 @@ unsigned g_warnFrame = 0;
 std::atomic<unsigned> g_createCalls{ 0 };
 std::atomic<unsigned> g_omsCalls{ 0 };
 
+// Engines such as UE5 copy the DSV descriptor into a per-frame heap before
+// binding it, so the handle seen by OMSetRenderTargets is not the one seen by
+// CreateDepthStencilView and bind counting can never match. Score candidates
+// by format and area instead: the scene depth is the largest 32-bit depth
+// target with the output aspect ratio. 16-bit depths are shadow maps.
+int DepthScore(const Entry& e)
+{
+    int s = 0;
+    switch (e.info.srvFormat) {
+    case DXGI_FORMAT_R32_FLOAT:
+        s = 300;
+        break;
+    case DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS:
+        s = 280;
+        break;
+    case DXGI_FORMAT_R24_UNORM_X8_TYPELESS:
+        s = 180;
+        break;
+    case DXGI_FORMAT_R16_UNORM:
+        s = 60;
+        break;
+    default:
+        s = 0;
+        break;
+    }
+    const unsigned long long area =
+        static_cast<unsigned long long>(e.info.width) * static_cast<unsigned long long>(e.info.height);
+    s += static_cast<int>(std::min<unsigned long long>(area / 8192ull, 300ull));
+    return s;
+}
+
+Entry* PickBest12Locked()
+{
+    Entry* best = nullptr;
+    int bestScore = -1;
+    for (auto& kv : g_e12) {
+        Entry& e = kv.second;
+        if (!e.info.valid || !e.res || !e.info.width)
+            continue;
+        const int s = DepthScore(e);
+        if (s > bestScore || (s == bestScore && best && reinterpret_cast<size_t>(e.res) <
+                                                        reinterpret_cast<size_t>(best->res))) {
+            bestScore = s;
+            best = &e;
+        }
+    }
+    return best;
+}
+
 void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resource,
                                      const D3D12_DEPTH_STENCIL_VIEW_DESC* desc,
                                      D3D12_CPU_DESCRIPTOR_HANDLE dest)
@@ -328,9 +393,16 @@ void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resou
     const DXGI_FORMAT srvFmt = DepthSrvFormat(dsvFmt);
     if (srvFmt == DXGI_FORMAT_UNKNOWN)
         return;
+    if (!WorthHolding(static_cast<unsigned>(rd.Width), static_cast<unsigned>(rd.Height)))
+        return;
 
     std::lock_guard<std::mutex> lk(g_mutex);
     const size_t key = static_cast<size_t>(dest.ptr);
+    if (rd.DepthOrArraySize == 1 && g_createCalls.load(std::memory_order_relaxed) <= 40) {
+        logg::Write("depth: 2D dsv %ux%u texFmt=%u dsvFmt=%u srvFmt=%u", static_cast<unsigned>(rd.Width),
+                    static_cast<unsigned>(rd.Height), static_cast<unsigned>(rd.Format),
+                    static_cast<unsigned>(dsvFmt), static_cast<unsigned>(srvFmt));
+    }
     auto it = g_e12.find(key);
     if (it != g_e12.end()) {
         ReleaseEntry(it->second);
@@ -467,7 +539,27 @@ bool GetD3D11(ID3D11ShaderResourceView** srv, Info* info)
         std::lock_guard<std::mutex> lk(g_mutex);
         unsigned bestCount = 0;
         Entry* best = PickBestLocked(g_e11, &bestCount);
-        if (best && bestCount >= kMinBinds && best->srv) {
+        if (!best || bestCount < kMinBinds) {
+            // Fall back to the same size/format scoring as D3D12: some engines
+            // never bind a depth-stencil view the way we can see.
+            Entry* scored = nullptr;
+            int bestScore = 0;
+            for (auto& kv : g_e11) {
+                if (!kv.second.info.valid || !kv.second.srv)
+                    continue;
+                const int s = DepthScore(kv.second);
+                if (s > bestScore) {
+                    bestScore = s;
+                    scored = &kv.second;
+                }
+            }
+            if (scored) {
+                best = scored;
+                bestCount = 0;
+            }
+        }
+        if (best && best->srv) {
+            best->lastFrame = g_frame;
             g_miss11 = 0;
             if (g_active11 != best->srv) {
                 if (g_active11)
@@ -476,9 +568,10 @@ bool GetD3D11(ID3D11ShaderResourceView** srv, Info* info)
                 g_active11->AddRef();
                 g_activeInfo11 = best->info;
                 char buf[160];
-                std::snprintf(buf, sizeof(buf), "depth: D3D11 %ux%u fmt=%u binds=%u",
-                              g_activeInfo11.width, g_activeInfo11.height, g_activeInfo11.srvFormat,
-                              bestCount);
+                std::snprintf(buf, sizeof(buf), "depth: D3D11 %ux%u fmt=%u%s",
+                              g_activeInfo11.width, g_activeInfo11.height,
+                              static_cast<unsigned>(g_activeInfo11.srvFormat),
+                              bestCount ? " (scene)" : "");
                 g_status = buf;
                 toLog = buf;
             }
@@ -514,24 +607,37 @@ bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* stat
     bool ok = false;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        unsigned bestCount = 0;
-        Entry* best = PickBestLocked(g_e12, &bestCount);
+        Entry* best = PickBest12Locked();
         if (!best && g_frame - g_warnFrame >= 300) {
             g_warnFrame = g_frame;
             char buf[192];
             std::snprintf(buf, sizeof(buf),
-                          "depth: no scene depth view yet (%u candidates, max binds %u, output %ux%u, "
+                          "depth: no scene depth view yet (%u candidates, output %ux%u, "
                           "dsvCalls=%u omsCalls=%u)",
-                          static_cast<unsigned>(g_e12.size()), bestCount,
+                          static_cast<unsigned>(g_e12.size()),
                           g_targetW.load(std::memory_order_relaxed),
                           g_targetH.load(std::memory_order_relaxed),
                           g_createCalls.load(std::memory_order_relaxed),
                           g_omsCalls.load(std::memory_order_relaxed));
             toLog = buf;
         }
-        if (best && bestCount >= kMinBinds && best->res) {
+        if (best && best->res) {
+            best->lastFrame = g_frame; // keep the chosen view alive
+            // Stay on the current view unless another one is clearly better;
+            // flipping between equally good candidates would make the fog
+            // pulse every frame.
+            bool keepActive = false;
+            if (g_active12) {
+                for (auto& kv : g_e12) {
+                    if (kv.second.res == g_active12) {
+                        keepActive = DepthScore(kv.second) + 20 >= DepthScore(*best);
+                        kv.second.lastFrame = g_frame;
+                        break;
+                    }
+                }
+            }
             g_miss12 = 0;
-            if (g_active12 != best->res) {
+            if (!keepActive && g_active12 != best->res) {
                 if (g_active12)
                     g_active12->Release();
                 g_active12 = best->res;
@@ -542,9 +648,9 @@ bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* stat
                                       ? static_cast<D3D12_RESOURCE_STATES>(st->second)
                                       : D3D12_RESOURCE_STATE_DEPTH_WRITE;
                 char buf[160];
-                std::snprintf(buf, sizeof(buf), "depth: D3D12 %ux%u fmt=%u binds=%u",
-                              g_activeInfo12.width, g_activeInfo12.height, g_activeInfo12.srvFormat,
-                              bestCount);
+                std::snprintf(buf, sizeof(buf), "depth: D3D12 %ux%u fmt=%u (scene)",
+                              g_activeInfo12.width, g_activeInfo12.height,
+                              static_cast<unsigned>(g_activeInfo12.srvFormat));
                 g_status = buf;
                 toLog = buf;
             }

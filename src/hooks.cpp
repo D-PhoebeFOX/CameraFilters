@@ -1912,8 +1912,31 @@ bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TY
         return false;
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_gameColorSpaces.find(swapChain);
-    if (it == g_gameColorSpaces.end())
+    if (it == g_gameColorSpaces.end()) {
+        // The game may have set its colour space before our hook existed, or
+        // never calls SetColorSpace1 at all. Capture the swap chain's own
+        // space once, before we override it, so "filter off" can restore the
+        // real game state instead of forcing SDR.
+        // MinGW's dxgi1_4.h omits IDXGISwapChain3::GetColorSpace1, so call the
+        // vtable entry directly (GetColorSpace1 = 36, SetColorSpace1 = 38).
+        IDXGISwapChain3* sc3 = nullptr;
+        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc3))) && sc3) {
+            using GetColorSpace1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE*);
+            void** vt = *reinterpret_cast<void***>(sc3);
+            DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+            HRESULT hr = E_FAIL;
+            if (vt && vt[36])
+                hr = reinterpret_cast<GetColorSpace1Fn>(vt[36])(sc3, &cs);
+            sc3->Release();
+            if (SUCCEEDED(hr) && cs >= 0 && cs <= 40) {
+                g_gameColorSpaces[swapChain] = cs;
+                g_swapChainColorSpaces[swapChain] = cs;
+                *outColorSpace = cs;
+                return true;
+            }
+        }
         return false;
+    }
     *outColorSpace = it->second;
     return true;
 }
