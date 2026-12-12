@@ -2067,7 +2067,7 @@ bool RestoreGameSwapChainsColorSpace()
         DXGI_COLOR_SPACE_TYPE colorSpace;
         bool alreadySet;
     };
-    RestoreTarget targets[2] = {};
+    RestoreTarget targets[4] = {};
     size_t targetCount = 0;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
@@ -2091,6 +2091,16 @@ bool RestoreGameSwapChainsColorSpace()
         };
         addUnique(g_primarySwapChain);
         addUnique(g_filterSwapChain);
+        // OptiScaler can create extra frame-generation swap chains. Restore any
+        // tracked chain that is still sitting in our PQ space so no chain keeps
+        // showing PQ while the filter is off.
+        for (const auto& kv : g_swapChainColorSpaces) {
+            if (targetCount >= sizeof(targets) / sizeof(targets[0]))
+                break;
+            if (kv.second == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
+                kv.second == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020)
+                addUnique(kv.first);
+        }
     }
 
     bool ok = targetCount != 0;

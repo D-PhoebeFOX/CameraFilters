@@ -421,7 +421,7 @@ void DrawSimpleBody()
         settings::SetBool("AutoHdr", hdrMode == 2);
     }
     ImGui::TextDisabled("%s", i18n::Tr3(
-        "Auto follows the game. HDR10 / AutoHDR convert an SDR game to HDR; SDR keeps SDR.",
+        "Auto follows the game. HDR10 / AutoHDR convert an SDR game to HDR; SDR keeps SDR. On an HDR display, SDR output looks flatter than HDR10 / AutoHDR.",
         "自动跟随游戏。HDR10 / 自动 HDR 会把 SDR 游戏转成 HDR；SDR 保持 SDR。",
         "自動はゲームに追従。HDR10 / オート HDR は SDR ゲームを HDR に変換し、SDR は SDR を維持します。"));
     if (hdrMode == 1 || hdrMode == 2) {
@@ -821,11 +821,30 @@ void DrawMenu()
 
     // Depth atmosphere ----------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"))) {
+        if (ImGui::Checkbox(i18n::Tr3("Enable depth atmosphere (experimental)##DepthMaster",
+                                      "启用景深氛围（实验性）##DepthMaster",
+                                      "深度アトモスフィアを有効化（実験的）##DepthMaster"),
+                            &g_settings.depthEnabled))
+            settings::SetBool("DepthEnable", g_settings.depthEnabled);
         ImGui::TextDisabled("%s", i18n::Tr3(
-            "Requires a captured scene depth. The status line at the bottom should "
-            "show a resolution and format; distances are in metres.",
-            "需要先捕获到场景深度。底部状态行应显示分辨率和格式；距离单位为米。",
-            "シーン深度の取得が必要です。下の状態行に解像度とフォーマットが表示されます。距離はメートルです。"));
+            "Only works when the game exposes a sampleable scene depth: D3D11/D3D12, no MSAA, and "
+            "the depth view must be created after the plugin loads. UE5 titles such as NTE usually "
+            "work; Vulkan, MSAA and games that hide their depth do not. The status line below must "
+            "show a resolution; \"no scene depth view\" means the game is not supported.",
+            "仅当游戏向 D3D11/D3D12 暴露可采样的场景深度时可用：不能用 MSAA，且深度视图必须在插件加载后创建。"
+            "UE5 游戏（如异环）通常可用；Vulkan、MSAA、以及不暴露深度的游戏不可用。"
+            "下面状态行必须显示分辨率；显示 no scene depth view 就表示当前游戏不支持。",
+            "ゲームが D3D11/D3D12 でサンプリング可能なシーン深度を公開している場合のみ動作します。"
+            "MSAA 不可、深度ビューはプラグイン読み込み後に作成される必要があります。"
+            "UE5 のゲーム（NTE など）は通常動作します。Vulkan、MSAA、深度を隠すゲームでは動作しません。"
+            "下の状態行に解像度が表示される必要があります。no scene depth view は未対応を意味します。"));
+        if (!g_settings.depthEnabled) {
+            ImGui::TextDisabled("%s", cfx::depth::Status());
+        } else {
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Distances are in metres.",
+            "距离单位为米。",
+            "距離の単位はメートルです。"));
         Slider(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
                &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear");
         Slider(i18n::Tr3("Far plane (0 = infinite)", "远裁剪面（0 = 无限远）", "ファープレーン（0 = 無限）"),
@@ -858,6 +877,7 @@ void DrawMenu()
                 "背景のみぼかします。フォーカス距離より手前はシャープなままです。"));
         }
         ImGui::TextDisabled("%s", cfx::depth::Status());
+        }
     }
 
 
@@ -893,7 +913,7 @@ void DrawMenu()
             settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
         }
         ImGui::TextDisabled("%s", i18n::Tr3(
-            "HDR10 PQ / AutoHDR convert an SDR game and switch the output to HDR10 PQ. SDR keeps SDR.",
+            "HDR10 PQ / AutoHDR convert an SDR game and switch the output to HDR10 PQ. SDR keeps SDR; on an HDR display it will look flatter than HDR10 / AutoHDR.",
             "HDR10 PQ / 自动 HDR 会把 SDR 游戏转换并切换到 HDR10 PQ 输出；SDR 模式保持 SDR。",
             "HDR10 PQ / オート HDR は SDR ゲームを変換し、HDR10 PQ 出力に切り替えます。SDR は SDR を維持します。"));
 
@@ -1603,6 +1623,7 @@ void LoadSettingsFromIni()
     g_settings.anamorphic = GetFloat("Anamorphic", 0.0f);
     g_settings.halation = GetFloat("Halation", 0.0f);
     g_settings.ditherAmount = GetFloat("DitherAmount", 0.0f);
+    g_settings.depthEnabled = GetBool("DepthEnable", false);
     g_settings.depthFog = GetFloat("DepthFog", 0.0f);
     g_settings.depthFogStart = GetFloat("DepthFogStart", 25.0f);
     g_settings.depthFogEnd = GetFloat("DepthFogEnd", 120.0f);

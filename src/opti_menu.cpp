@@ -1066,6 +1066,17 @@ void DrawDepthSection()
 {
     Section(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"));
 
+    CheckboxRow(i18n::Tr3("Enable depth atmosphere (experimental)", "启用景深氛围（实验性）", "深度アトモスフィアを有効化（実験的）"),
+                &g_settings.depthEnabled, "DepthEnable", false,
+                Help("Only works when the game exposes a sampleable scene depth: D3D11/D3D12, no MSAA, and the depth view must be created after the plugin loads. UE5 titles such as NTE usually work; Vulkan, MSAA and games that hide their depth do not. The status line must show a resolution; \"no scene depth view\" means unsupported.",
+                     "仅当游戏向 D3D11/D3D12 暴露可采样的场景深度时可用：不能用 MSAA，且深度视图必须在插件加载后创建。UE5 游戏（如异环）通常可用；Vulkan、MSAA、以及不暴露深度的游戏不可用。状态行必须显示分辨率；显示 no scene depth view 就表示不支持。",
+                     "ゲームが D3D11/D3D12 でサンプリング可能なシーン深度を公開している場合のみ動作します。MSAA 不可、深度ビューはプラグイン読み込み後に作成される必要があります。UE5 のゲーム（NTE など）は通常動作します。Vulkan、MSAA、深度を隠すゲームでは動作しません。状態行に解像度が必要です。"));
+    if (!g_settings.depthEnabled) {
+        TextDisabled(cfx::depth::Status());
+        return;
+    }
+
+    TextDisabled(i18n::Tr3("Distances are in metres.", "距离单位为米。", "距離の単位はメートルです。"));
     SliderRow(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
               &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear", 0.10f,
               Help("Camera near plane in metres. UE defaults to 0.10 m.",
@@ -1882,7 +1893,7 @@ void DrawSimpleTab()
     }
     if (g_api->SameLine)
         g_api->SameLine();
-    HelpMarker(i18n::Tr3("Auto follows the game. HDR10 / AutoHDR convert an SDR game; SDR keeps SDR.",
+    HelpMarker(i18n::Tr3("Auto follows the game. HDR10 / AutoHDR convert an SDR game; SDR keeps SDR. On an HDR display, SDR output looks flatter than HDR10 / AutoHDR.",
                          "自动跟随游戏。HDR10 / 自动 HDR 转换 SDR 游戏；SDR 保持 SDR。",
                          "自動はゲームに追従。HDR10 / オート HDR は SDR を変換し、SDR は SDR を維持します。"));
     if (hdrMode == 1 || hdrMode == 2) {

@@ -115,6 +115,7 @@ int main()
     Settings depthSettings;
     depthSettings.enabled = true;
     depthSettings.toneCurve = 0;
+    depthSettings.depthEnabled = true;
     depthSettings.depthFog = 0.5f;
     depthSettings.depthSkyTint = 0.2f;
     depthSettings.depthDofEnabled = true;
@@ -135,6 +136,17 @@ int main()
     finiteFar.depthFar = 1000.0f;
     FillCB(cb, finiteFar, 0, 2560, 1440, 0, 1000.0f, f);
     check("depth-far-wiring", std::fabs(cb.depthFar - 1000.0f) < 1e-6f);
+
+    // The master switch must keep the whole depth block inert (and not make
+    // the filter run) while it is off, which is the default.
+    Settings depthOff = depthSettings;
+    depthOff.depthEnabled = false;
+    check("depth-master-off-needs-filter", !NeedsFilter(depthOff));
+    FillCB(cb, depthOff, 0, 2560, 1440, 0, 1000.0f, f);
+    check("depth-master-off-fog", cb.depthFog == 0.0f);
+    check("depth-master-off-sky", cb.depthSkyTint == 0.0f);
+    check("depth-master-off-dof", cb.depthDof == 0.0f);
+    check("depth-master-off-available", cb.depthAvailable == 0.0f);
 
     // Neutral settings must stay off the hot path.
     Settings neutral;

@@ -1892,7 +1892,8 @@ bool NeedsFilter(const Settings& s)
         s.chromaAmount > 0.001f || std::fabs(s.lensDistortion) > 0.001f ||
         s.hdrSun > 0.001f || s.anamorphic > 0.001f || s.halation > 0.001f ||
         s.gamutExpand > 0.001f || s.ditherAmount > 1e-6f ||
-        s.depthFog > 0.001f || s.depthSkyTint > 0.001f || s.depthDofEnabled)
+        (s.depthEnabled &&
+         (s.depthFog > 0.001f || s.depthSkyTint > 0.001f || s.depthDofEnabled)))
         return true;
 
     // LUT / debug
@@ -2146,18 +2147,19 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     cb.ditherPad0 = 0.0f;
     cb.ditherPad1 = 0.0f;
     cb.ditherPad2 = 0.0f;
-    cb.depthFog = s.depthFog;
+    const bool depthOn = s.depthEnabled;
+    cb.depthFog = depthOn ? s.depthFog : 0.0f;
     cb.depthFogStart = s.depthFogStart;
     cb.depthFogEnd = s.depthFogEnd;
-    cb.depthSkyTint = s.depthSkyTint;
+    cb.depthSkyTint = depthOn ? s.depthSkyTint : 0.0f;
     cb.depthReversed = s.depthReversed ? 1.0f : 0.0f;
-    cb.depthAvailable = fmtFlags.depthAvailable ? 1.0f : 0.0f;
+    cb.depthAvailable = (depthOn && fmtFlags.depthAvailable) ? 1.0f : 0.0f;
     cb.depthNear = std::max(0.001f, s.depthNear);
     cb.depthFar = s.depthFar > cb.depthNear ? s.depthFar : 0.0f; // 0 = infinite
     cb.depthFocus = s.depthFocus;
     cb.depthRange = s.depthRange;
     cb.depthBlur = s.depthBlur;
-    cb.depthDof = s.depthDofEnabled ? 1.0f : 0.0f;
+    cb.depthDof = (depthOn && s.depthDofEnabled) ? 1.0f : 0.0f;
 
 }
 

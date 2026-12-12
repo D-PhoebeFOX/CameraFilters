@@ -49,7 +49,7 @@ void WriteTestIni(bool depthMode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "ToneCurve=0\nHdrMode=0\nHdrContainer=0\nHdrHistogram=0\n"
-                "DepthFog=1\nDepthFogStart=25\nDepthFogEnd=120\nDepthSkyTint=0\n"
+                "DepthEnable=1\nDepthFog=1\nDepthFogStart=25\nDepthFogEnd=120\nDepthSkyTint=0\n"
                 "DepthNear=0.1\nDepthFar=0\nDepthReversed=1\n"
                 "ForceFilter=1\nLutPath=\n");
     } else {

@@ -57,8 +57,9 @@ DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT f)
 
 bool DepthEffectsEnabled()
 {
-    return cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f ||
-           cfx::g_settings.depthDofEnabled;
+    return cfx::g_settings.depthEnabled &&
+           (cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f ||
+            cfx::g_settings.depthDofEnabled);
 }
 
 // The scene depth is often rendered below the swap-chain resolution (TSR,

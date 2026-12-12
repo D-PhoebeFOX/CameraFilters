@@ -87,6 +87,9 @@ struct Settings {
     float ditherAmount = 0.0f;
 
     // Optional depth-based atmosphere (D3D11/D3D12 when depth capture works).
+    // Off by default: it only works when the game exposes a sampleable scene
+    // depth, and a wrong capture is worse than no effect.
+    bool depthEnabled = false;
     // Distance-based values, in metres. The shader linearizes the raw depth
     // buffer with the near/far planes below; without that, raw NDC depth is
     // unusable for fog or depth of field.
