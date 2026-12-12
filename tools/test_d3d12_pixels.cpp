@@ -688,10 +688,12 @@ int main(int argc, char** argv)
         D3D12_CPU_DESCRIPTOR_HANDLE dsvHandle = {};
         dsvHeap->GetCPUDescriptorHandleForHeapStart(&dsvHandle);
 
-        auto dd = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32_TYPELESS, kW, kH, 1, 1, 1, 0,
+        // NTE/UE5 uses D32_FLOAT_S8X24 and renders the scene below the output
+        // resolution, so exercise exactly that: 80x80 depth for a 64x64 output.
+        auto dd = CD3DX12_RESOURCE_DESC::Tex2D(DXGI_FORMAT_R32G8X24_TYPELESS, 80, 80, 1, 1, 1, 0,
                                                D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL);
         D3D12_CLEAR_VALUE cv = {};
-        cv.Format = DXGI_FORMAT_D32_FLOAT;
+        cv.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
         cv.DepthStencil.Depth = 0.0f;
         auto hpD = CD3DX12_HEAP_PROPERTIES(D3D12_HEAP_TYPE_DEFAULT);
         ID3D12Resource* depthRes = nullptr;
@@ -701,7 +703,7 @@ int main(int argc, char** argv)
             !depthRes)
             return 17;
         D3D12_DEPTH_STENCIL_VIEW_DESC dvd = {};
-        dvd.Format = DXGI_FORMAT_D32_FLOAT;
+        dvd.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
         dvd.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
         device->CreateDepthStencilView(depthRes, &dvd, dsvHandle);
 
