@@ -891,7 +891,9 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     // frames after the primary, and the game may reset its colour space.
     if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
         colorSpaceTick_ = 0;
-        if (!hooks::SetAllSwapChainsColorSpace(outputPq_)) {
+        // Skip the call when every chain already uses the desired space:
+        // redundant SetColorSpace1 calls make some displays re-sync (flash).
+        if (!hooks::ColorSpaceMatches(outputPq_) && !hooks::SetAllSwapChainsColorSpace(outputPq_)) {
             outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
             fmtFlags.outputPq = outputPq_;
         }

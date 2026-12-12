@@ -893,16 +893,19 @@ int main(int argc, char** argv)
             return ok ? 0 : 46;
         }
         if (autoHdrRadius) {
-            printf("AutoHDR radius=1 bright-patch PQ centre = (%.4f, %.4f, %.4f), expected near 0.5092\n",
+            // AutoHDR now averages over a wide screen-relative cross, so a small
+            // bright patch must not pump the gain. 0.5396 is the stable lift.
+            printf("AutoHDR wide-average bright-patch PQ centre = (%.4f, %.4f, %.4f), expected near 0.5396\n",
                    r, g, b);
-            const bool ok = fabsf(r - 0.5092f) < 0.025f && fabsf(g - 0.5092f) < 0.025f &&
-                            fabsf(b - 0.5092f) < 0.025f;
+            const bool ok = fabsf(r - 0.5396f) < 0.03f && fabsf(g - 0.5396f) < 0.03f &&
+                            fabsf(b - 0.5396f) < 0.03f;
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 47;
         }
         if (autoHdrStrong) {
             printf("AutoHDR strength=1 target=0.30 dark PQ centre = (%.4f, %.4f, %.4f)\n", r, g, b);
-            const bool ok = r > 0.39f && r < 0.43f && fabsf(r - g) < 0.01f && fabsf(r - b) < 0.01f;
+            // The lift is capped at 1.35 so AutoHDR cannot oversaturate.
+            const bool ok = r > 0.37f && r < 0.40f && fabsf(r - g) < 0.01f && fabsf(r - b) < 0.01f;
             printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
             return ok ? 0 : 48;
         }

@@ -653,7 +653,9 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     fmtFlags.outputPq = outputPq_;
     if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
         colorSpaceTick_ = 0;
-        if (!hooks::SetAllSwapChainsColorSpace(outputPq_)) {
+        // Skip the call when every chain already uses the desired space:
+        // redundant SetColorSpace1 calls make some displays re-sync (flash).
+        if (!hooks::ColorSpaceMatches(outputPq_) && !hooks::SetAllSwapChainsColorSpace(outputPq_)) {
             outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
             fmtFlags.outputPq = outputPq_;
         }

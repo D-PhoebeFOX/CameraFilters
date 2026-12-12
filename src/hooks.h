@@ -62,6 +62,10 @@ bool SetAllSwapChainsColorSpace(bool pq);
 // SetColorSpace1 every N frames.
 bool ColorSpaceDirty();
 void ClearColorSpaceDirty();
+// True when the primary and frame-generation swap chains already use the
+// requested space. Used to skip redundant SetColorSpace1 calls, which can make
+// the display briefly re-sync (a visible flash) even when nothing changed.
+bool ColorSpaceMatches(bool pq);
 // Restore each active output to the colour space last requested by the game.
 // If the game never declared one, restore DXGI's SDR/G22 default.
 bool RestoreGameSwapChainsColorSpace();

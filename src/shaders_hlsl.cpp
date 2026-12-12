@@ -1507,7 +1507,10 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 // composite solely to calculate this local gain and encode PQ.
                 // Sampling four source neighbours here avoids those extra
                 // full-frame writes/reads and the second draw.
-                float2 o = texelSize * max(hdrLocalRadius, 1.0);
+                // A 4 px cross made the gain change with every small detail,
+                // which pumps the image as the camera moves. Use a wide,
+                // screen-relative cross so AutoHDR adapts slowly instead.
+                float2 o = texelSize * float2(64.0, 36.0);
                 const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
                 float sum = dot(DecodeAutoHdrInput(raw), lumaW);
                 sum += dot(DecodeAutoHdrInput(tColor.SampleLevel(sLinear, uv + float2(o.x, 0.0), 0.0).rgb), lumaW);
@@ -1517,7 +1520,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
                 float avg = sum / 5.0;
                 float strength = saturate(autoHdrStrength);
                 float target = clamp(autoHdrTarget, 0.10, 0.30);
-                float gain = clamp(target / max(avg, 1e-4), 1.0, 1.6);
+                float gain = clamp(target / max(avg, 1e-4), 1.0, 1.35);
                 float luma = dot(c, lumaW);
                 float highlightGuard = 1.0 - smoothstep(0.6, 1.2, luma) * 0.5;
                 float blackGuard = smoothstep(0.0, 0.01, avg);
@@ -1715,7 +1718,9 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             // Honour the user's radius in AutoHDR too. The old 24 px minimum
             // silently made the Local radius control ineffective.
             float radius = max(hdrLocalRadius, 1.0);
-            float2 o = texelSize * max(radius, 1.0);
+            // AutoHDR needs a wide, stable average; Local keeps its own radius.
+            float2 o = (flags & FLAG_AUTOHDR) ? texelSize * float2(64.0, 36.0)
+                                              : texelSize * radius;
             const float3 lumaW = float3(0.2126, 0.7152, 0.0722);
             // 5-tap cross: enough for a local average at a 24 px radius and much
             // cheaper than decoding 9 PQ taps.
@@ -1743,7 +1748,7 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
             float target = clamp(autoHdrTarget, 0.10, 0.30);
             // Lift dark/mid content toward the paper-white-relative target.
             // Never darken already-bright HDR: gain is clamped to >= 1.
-            float gain = clamp(target / max(avg, 1e-4), 1.0, 1.6);
+            float gain = clamp(target / max(avg, 1e-4), 1.0, 1.35);
             // Protect highlights and pure black: lift falls off for bright
             // pixels, and an all-black local patch stays black.
             float luma = dot(c, float3(0.2126, 0.7152, 0.0722));

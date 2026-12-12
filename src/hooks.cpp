@@ -1975,6 +1975,20 @@ bool ColorSpaceDirty()
     return g_colorSpaceDirty.load(std::memory_order_acquire);
 }
 
+bool ColorSpaceMatches(bool pq)
+{
+    const DXGI_COLOR_SPACE_TYPE desired = pq ? DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020
+                                            : DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    auto matches = [&](IDXGISwapChain* sc) {
+        if (!sc)
+            return true;
+        const auto it = g_swapChainColorSpaces.find(sc);
+        return it != g_swapChainColorSpaces.end() && it->second == desired;
+    };
+    return matches(g_primarySwapChain) && matches(g_filterSwapChain);
+}
+
 void ClearColorSpaceDirty()
 {
     g_colorSpaceDirty.store(false, std::memory_order_release);
