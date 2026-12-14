@@ -1093,11 +1093,11 @@ void DrawDepthSection()
                    "把远处像素淡入中性雾色。需要深度捕获。",
                    "遠景をニュートラルなフォグ色へフェードします。深度キャプチャが必要です。"));
     SliderRow(i18n::Tr3("Fog start (m)", "雾起点（米）", "フォグ開始（m）"),
-              &g_settings.depthFogStart, 0.0f, 500.0f, "%.0f", "DepthFogStart", 25.0f,
+              &g_settings.depthFogStart, 0.0f, 500.0f, "%.1f", "DepthFogStart", 25.0f,
               Help("Distance in metres where the fog starts.", "雾开始的距离（米）。",
                    "フォグが始まる距離（m）。"));
     SliderRow(i18n::Tr3("Fog end (m)", "雾终点（米）", "フォグ終了（m）"),
-              &g_settings.depthFogEnd, 1.0f, 2000.0f, "%.0f", "DepthFogEnd", 120.0f,
+              &g_settings.depthFogEnd, 0.1f, 2000.0f, "%.1f", "DepthFogEnd", 120.0f,
               Help("Distance in metres where the fog is full strength.", "雾达到全强度的距离（米）。",
                    "フォグが最大になる距離（m）。"));
     SliderRow(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
@@ -1112,11 +1112,11 @@ void DrawDepthSection()
                      "キャプチャした深度で実際のぼかし。背景のみで、フォーカス距離より手前はシャープなままです。深度キャプチャが必要です。"));
     if (g_settings.depthDofEnabled) {
         SliderRow(i18n::Tr3("Focus distance (m)", "对焦距离（米）", "フォーカス距離（m）"),
-                  &g_settings.depthFocus, 0.5f, 200.0f, "%.1f", "DepthFocus", 8.0f,
+                  &g_settings.depthFocus, 0.05f, 100000.0f, "%.1f", "DepthFocus", 8.0f,
                   Help("Distance in metres to keep sharp.", "保持清晰的距离（米）。",
                        "シャープに保つ距離（m）。"));
         SliderRow(i18n::Tr3("In-focus range (m)", "清晰范围（米）", "合焦範囲（m）"),
-                  &g_settings.depthRange, 0.1f, 50.0f, "%.1f", "DepthRange", 3.0f,
+                  &g_settings.depthRange, 0.01f, 100000.0f, "%.1f", "DepthRange", 3.0f,
                   Help("Half-width of the in-focus band, in metres.", "合焦带的半宽（米）。",
                        "合焦帯の半幅（m）。"));
         SliderRow(i18n::Tr3("Max blur (pixels)", "最大模糊（像素）", "最大ぼかし（px）"),

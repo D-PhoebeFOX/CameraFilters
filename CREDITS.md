@@ -24,6 +24,12 @@ Only the approach and the OptiScaler.ini key names were reused; no OpenRR-ASI
 source code is included in CameraFilters. Thank you to TheAutomatic for
 documenting the host limitation and the workaround so clearly.
 
+TheAutomatic also authored the **v3.1.2 branch review** that shaped 4.0.0:
+depth-state and descriptor lifetimes, the colour-space restoration model, the
+two-pass effect ownership, auto-exposure input/output separation, unit/clamp
+mismatches and the low-cost performance list. Every item is tracked in
+`docs/REVIEW_RESPONSE_4.0.0.md`. Thank you for another unusually careful review.
+
 TheAutomatic also contributed the **v1.1.3 review/hardening PR (#1)** to
 CameraFilters: Vulkan fence/UBO ring synchronization, D3D12/D3D11 resource
 lifetimes and resize safety, loader-lock-safe hooks, HDR/bloom/sharpen/grain/DoF

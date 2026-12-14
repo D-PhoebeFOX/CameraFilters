@@ -199,11 +199,14 @@ struct CBFormatFlags {
 
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
-            int lutSize, float peakNits, const CBFormatFlags& fmtFlags);
+            int lutSize, float peakNits, const CBFormatFlags& fmtFlags, bool alreadyEffective = false);
 
 // True when at least one effect would change the image. When false the
 // renderers bypass the filter completely (zero extra GPU passes).
 bool NeedsFilter(const Settings& s);
+// Resolve additive quality and adaptive tier once per frame. Renderers use the
+// same snapshot for resource planning and shader constants.
+Settings EffectiveSettings(const Settings& s);
 // True when AutoHDR can be fused into the final pass. The fused estimate uses
 // the original source luminance (D3D11/D3D12), which lets grading, sharpen,
 // LUT, DoF and the other final-pass effects stay single-pass. Bloom and HDR

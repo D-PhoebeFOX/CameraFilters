@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -24,10 +25,9 @@ namespace {
 // colour+depth target of the frame is how ReShade's depth detection works, and
 // it is what stops us from sampling a recycled render target that only happens
 // to match the output size.
-constexpr unsigned kMinBinds = 6;
-constexpr unsigned kRecheckFrames = 120;
 constexpr unsigned kStaleFrames = 240;
-constexpr size_t kMaxEntries = 256;
+constexpr unsigned kMinBinds = 6;
+constexpr size_t kMaxEntries = 8;
 
 std::mutex g_mutex;
 std::string g_status = "depth: inactive";
@@ -57,9 +57,10 @@ DXGI_FORMAT DepthSrvFormat(DXGI_FORMAT f)
 
 bool DepthEffectsEnabled()
 {
-    return cfx::g_settings.depthEnabled &&
-           (cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f ||
-            cfx::g_settings.depthDofEnabled);
+    return cfx::g_settings.debugView == 3 ||
+           (cfx::g_settings.depthEnabled &&
+            (cfx::g_settings.depthFog > 0.001f || cfx::g_settings.depthSkyTint > 0.001f ||
+             cfx::g_settings.depthDofEnabled));
 }
 
 // The scene depth is often rendered below the swap-chain resolution (TSR,
@@ -105,6 +106,10 @@ struct Entry {
     ID3D11Texture2D* tex = nullptr;              // D3D11 (held)
     ID3D11ShaderResourceView* srv = nullptr;     // D3D11 (held)
     ID3D12Resource* res = nullptr;               // D3D12 (held)
+    ID3D12Device* device = nullptr;             // D3D12 owner (held)
+    D3D12_RESOURCE_FLAGS resourceFlags = D3D12_RESOURCE_FLAG_NONE;
+    D3D12_RESOURCE_STATES resourceState = D3D12_RESOURCE_STATE_COMMON;
+    bool resourceStateKnown = false;
 };
 
 void ReleaseEntry(Entry& e)
@@ -120,6 +125,10 @@ void ReleaseEntry(Entry& e)
     if (e.res) {
         e.res->Release();
         e.res = nullptr;
+    }
+    if (e.device) {
+        e.device->Release();
+        e.device = nullptr;
     }
 }
 
@@ -197,8 +206,7 @@ bool CaptureD3D11Locked(ID3D11DepthStencilView* dsv, bool hasColor)
     // have no size yet), and occasionally afterwards in case the game
     // recycled the descriptor for another texture.
     const bool wantResolve = it == g_e11.end() || it->second.resolvedW != tw ||
-                             it->second.resolvedH != th ||
-                             g_frame - it->second.resolvedFrame > kRecheckFrames;
+                             it->second.resolvedH != th;
     if (!wantResolve) {
         Entry& e = it->second;
         e.lastFrame = g_frame;
@@ -305,6 +313,12 @@ void STDMETHODCALLTYPE OMSetRenderTargetsAndUAVHook(ID3D11DeviceContext* ctx, UI
 using CreateDSVFn = void(STDMETHODCALLTYPE*)(ID3D12Device*, ID3D12Resource*,
                                              const D3D12_DEPTH_STENCIL_VIEW_DESC*,
                                              D3D12_CPU_DESCRIPTOR_HANDLE);
+using CreateCommittedResourceFn = HRESULT(STDMETHODCALLTYPE*)(
+    ID3D12Device*, const D3D12_HEAP_PROPERTIES*, D3D12_HEAP_FLAGS, const D3D12_RESOURCE_DESC*,
+    D3D12_RESOURCE_STATES, const D3D12_CLEAR_VALUE*, REFIID, void**);
+using CreatePlacedResourceFn = HRESULT(STDMETHODCALLTYPE*)(
+    ID3D12Device*, ID3D12Heap*, UINT64, const D3D12_RESOURCE_DESC*, D3D12_RESOURCE_STATES,
+    const D3D12_CLEAR_VALUE*, REFIID, void**);
 using OMSetRenderTargets12Fn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*, UINT,
                                                        const D3D12_CPU_DESCRIPTOR_HANDLE*, BOOL,
                                                        const D3D12_CPU_DESCRIPTOR_HANDLE*);
@@ -312,20 +326,113 @@ using ResourceBarrier12Fn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList*,
                                                      const D3D12_RESOURCE_BARRIER*);
 
 CreateDSVFn g_origCreateDSV = nullptr;
+CreateCommittedResourceFn g_origCreateCommitted = nullptr;
+CreatePlacedResourceFn g_origCreatePlaced = nullptr;
 OMSetRenderTargets12Fn g_origOMS12 = nullptr;
 ResourceBarrier12Fn g_origBarrier12 = nullptr;
 std::atomic<bool> g_d3d12Installed{ false };
 
 std::unordered_map<size_t, Entry> g_e12;                 // key: DSV descriptor pointer
-std::unordered_map<size_t, unsigned> g_state12;          // key: resource pointer
-std::unordered_set<size_t> g_held12;                     // resources we hold an AddRef on
+struct ResourceState {
+    D3D12_RESOURCE_STATES state = D3D12_RESOURCE_STATE_COMMON;
+    D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE;
+    ID3D12Device* device = nullptr; // raw; resource entry owns the COM reference
+    unsigned long long recordSequence = 0;
+    bool known = false;
+};
+std::unordered_map<size_t, ResourceState> g_state12;     // key: resource pointer
 ID3D12Resource* g_active12 = nullptr;
+ID3D12Device* g_activeDevice12 = nullptr;
 Info g_activeInfo12;
 D3D12_RESOURCE_STATES g_activeState12 = D3D12_RESOURCE_STATE_DEPTH_WRITE;
 unsigned g_miss12 = 0;
 unsigned g_warnFrame = 0;
 std::atomic<unsigned> g_createCalls{ 0 };
-std::atomic<unsigned> g_omsCalls{ 0 };
+std::atomic<unsigned long long> g_barrierSequence{ 0 };
+
+bool PotentialSceneDepth(const D3D12_RESOURCE_DESC& rd)
+{
+    if (rd.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || rd.SampleDesc.Count != 1 ||
+        rd.DepthOrArraySize != 1 || !(rd.Flags & D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL) ||
+        (rd.Flags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE))
+        return false;
+    return WorthHolding(static_cast<unsigned>(rd.Width), static_cast<unsigned>(rd.Height));
+}
+
+void TrackResourceState(ID3D12Device* device, ID3D12Resource* resource,
+                        D3D12_RESOURCE_STATES initial, const D3D12_RESOURCE_DESC& desc)
+{
+    if (!device || !resource || !PotentialSceneDepth(desc))
+        return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    ResourceState st;
+    st.state = initial;
+    st.flags = desc.Flags;
+    st.device = device;
+    st.recordSequence = g_barrierSequence.load(std::memory_order_relaxed);
+    st.known = true;
+    g_state12[reinterpret_cast<size_t>(resource)] = st;
+    while (g_state12.size() > 256) {
+        // Prefer dropping records that do not belong to a live candidate, so a
+        // long session cannot evict the state of the active scene depth.
+        auto isCandidate = [&](size_t key) {
+            for (const auto& kv : g_e12)
+                if (reinterpret_cast<size_t>(kv.second.res) == key)
+                    return true;
+            return false;
+        };
+        auto oldest = g_state12.end();
+        for (auto it = g_state12.begin(); it != g_state12.end(); ++it) {
+            if (isCandidate(it->first))
+                continue;
+            if (oldest == g_state12.end() || it->second.recordSequence < oldest->second.recordSequence)
+                oldest = it;
+        }
+        if (oldest == g_state12.end())
+            break;
+        g_state12.erase(oldest);
+    }
+}
+
+HRESULT STDMETHODCALLTYPE CreateCommittedResourceHook(
+    ID3D12Device* device, const D3D12_HEAP_PROPERTIES* heapProps, D3D12_HEAP_FLAGS heapFlags,
+    const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES initialState,
+    const D3D12_CLEAR_VALUE* clearValue, REFIID riid, void** resourceOut)
+{
+    const HRESULT hr = g_origCreateCommitted
+                           ? g_origCreateCommitted(device, heapProps, heapFlags, desc, initialState,
+                                                   clearValue, riid, resourceOut)
+                           : E_FAIL;
+    if (SUCCEEDED(hr) && desc && resourceOut && *resourceOut) {
+        ID3D12Resource* resource = nullptr;
+        if (SUCCEEDED(reinterpret_cast<IUnknown*>(*resourceOut)->QueryInterface(
+                IID_PPV_ARGS(&resource))) && resource) {
+            TrackResourceState(device, resource, initialState, *desc);
+            resource->Release();
+        }
+    }
+    return hr;
+}
+
+HRESULT STDMETHODCALLTYPE CreatePlacedResourceHook(
+    ID3D12Device* device, ID3D12Heap* heap, UINT64 heapOffset, const D3D12_RESOURCE_DESC* desc,
+    D3D12_RESOURCE_STATES initialState, const D3D12_CLEAR_VALUE* clearValue, REFIID riid,
+    void** resourceOut)
+{
+    const HRESULT hr = g_origCreatePlaced
+                           ? g_origCreatePlaced(device, heap, heapOffset, desc, initialState,
+                                                clearValue, riid, resourceOut)
+                           : E_FAIL;
+    if (SUCCEEDED(hr) && desc && resourceOut && *resourceOut) {
+        ID3D12Resource* resource = nullptr;
+        if (SUCCEEDED(reinterpret_cast<IUnknown*>(*resourceOut)->QueryInterface(
+                IID_PPV_ARGS(&resource))) && resource) {
+            TrackResourceState(device, resource, initialState, *desc);
+            resource->Release();
+        }
+    }
+    return hr;
+}
 
 // Engines such as UE5 copy the DSV descriptor into a per-frame heap before
 // binding it, so the handle seen by OMSetRenderTargets is not the one seen by
@@ -352,9 +459,17 @@ int DepthScore(const Entry& e)
         s = 0;
         break;
     }
-    const unsigned long long area =
-        static_cast<unsigned long long>(e.info.width) * static_cast<unsigned long long>(e.info.height);
-    s += static_cast<int>(std::min<unsigned long long>(area / 8192ull, 300ull));
+    if (!SizeAcceptable(e.info.width, e.info.height))
+        return -1;
+    const unsigned tw = g_targetW.load(std::memory_order_relaxed);
+    const unsigned th = g_targetH.load(std::memory_order_relaxed);
+    const double area = static_cast<double>(e.info.width) * e.info.height;
+    const double outputArea = static_cast<double>(tw) * th;
+    const double ratio = area / std::max(outputArea, 1.0);
+    // Games commonly render at 50-70% per axis before upscaling. Prefer that
+    // range over an old, oversized depth target after a resolution change.
+    const double scale = std::log2(std::max(ratio, 1e-6));
+    s -= static_cast<int>(std::fabs(scale - std::log2(0.45)) * 80.0);
     return s;
 }
 
@@ -364,11 +479,11 @@ Entry* PickBest12Locked()
     int bestScore = -1;
     for (auto& kv : g_e12) {
         Entry& e = kv.second;
-        if (!e.info.valid || !e.res || !e.info.width)
+        if (!e.info.valid || !e.res || !e.device || !e.resourceStateKnown || !e.info.width)
             continue;
         const int s = DepthScore(e);
-        if (s > bestScore || (s == bestScore && best && reinterpret_cast<size_t>(e.res) <
-                                                        reinterpret_cast<size_t>(best->res))) {
+        if (s > bestScore ||
+            (s == bestScore && best && e.resolvedFrame > best->resolvedFrame)) {
             bestScore = s;
             best = &e;
         }
@@ -387,8 +502,7 @@ void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resou
         return;
     D3D12_RESOURCE_DESC rd = {};
     resource->GetDesc(&rd);
-    if (rd.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || rd.SampleDesc.Count != 1 ||
-        rd.DepthOrArraySize != 1)
+    if (!PotentialSceneDepth(rd))
         return;
     const DXGI_FORMAT dsvFmt = desc ? desc->Format : rd.Format;
     const DXGI_FORMAT srvFmt = DepthSrvFormat(dsvFmt);
@@ -398,45 +512,63 @@ void STDMETHODCALLTYPE CreateDSVHook(ID3D12Device* device, ID3D12Resource* resou
         return;
 
     std::lock_guard<std::mutex> lk(g_mutex);
-    const size_t key = static_cast<size_t>(dest.ptr);
+    const size_t key = reinterpret_cast<size_t>(resource);
     if (rd.DepthOrArraySize == 1 && g_createCalls.load(std::memory_order_relaxed) <= 40) {
         logg::Write("depth: 2D dsv %ux%u texFmt=%u dsvFmt=%u srvFmt=%u", static_cast<unsigned>(rd.Width),
                     static_cast<unsigned>(rd.Height), static_cast<unsigned>(rd.Format),
                     static_cast<unsigned>(dsvFmt), static_cast<unsigned>(srvFmt));
     }
-    auto it = g_e12.find(key);
-    if (it != g_e12.end()) {
-        ReleaseEntry(it->second);
-        it->second = Entry{};
-    }
     Entry& e = g_e12[key];
-    e.res = resource;
-    resource->AddRef();
-    g_held12.insert(reinterpret_cast<size_t>(resource));
+    if (e.res != resource) {
+        ReleaseEntry(e);
+        e.res = resource;
+        resource->AddRef();
+        e.device = device;
+        device->AddRef();
+    }
     e.info.width = static_cast<unsigned>(rd.Width);
     e.info.height = rd.Height;
     e.info.srvFormat = srvFmt;
-    e.info.valid = true;
+    e.resourceFlags = rd.Flags;
+    const auto stateIt = g_state12.find(reinterpret_cast<size_t>(resource));
+    if (stateIt != g_state12.end() && stateIt->second.device == device) {
+        e.resourceState = stateIt->second.state;
+        e.resourceStateKnown = stateIt->second.known;
+        e.info.stateKnown = stateIt->second.known;
+    }
+    // Unknown initial state is never guessed. A later explicitly consistent
+    // transition can make this candidate usable.
+    e.info.stateKnown = e.resourceStateKnown;
+    e.info.valid = e.resourceStateKnown;
     e.resolvedFrame = g_frame;
     e.lastFrame = g_frame;
+    while (g_e12.size() > kMaxEntries) {
+        auto victim = g_e12.end();
+        int victimScore = std::numeric_limits<int>::max();
+        for (auto candidate = g_e12.begin(); candidate != g_e12.end(); ++candidate) {
+            if (candidate->second.res == g_active12)
+                continue;
+            int score = DepthScore(candidate->second);
+            if (score < victimScore ||
+                (score == victimScore && victim != g_e12.end() &&
+                 candidate->second.resolvedFrame < victim->second.resolvedFrame)) {
+                victim = candidate;
+                victimScore = score;
+            }
+        }
+        if (victim == g_e12.end())
+            break;
+        const size_t resourceKey = victim->first;
+        ReleaseEntry(victim->second);
+        g_e12.erase(victim);
+        g_state12.erase(resourceKey);
+    }
 }
 
 void STDMETHODCALLTYPE OMSetRenderTargets12Hook(ID3D12GraphicsCommandList* list, UINT numRtvs,
                                                 const D3D12_CPU_DESCRIPTOR_HANDLE* rtvs, BOOL singleHandle,
                                                 const D3D12_CPU_DESCRIPTOR_HANDLE* dsv)
 {
-    g_omsCalls.fetch_add(1, std::memory_order_relaxed);
-    if (DepthEffectsEnabled() && dsv && dsv->ptr && numRtvs > 0) {
-        std::lock_guard<std::mutex> lk(g_mutex);
-        auto it = g_e12.find(static_cast<size_t>(dsv->ptr));
-        if (it != g_e12.end() && it->second.info.valid) {
-            Entry& e = it->second;
-            if (SizeAcceptable(e.info.width, e.info.height)) {
-                e.count++;
-                e.lastFrame = g_frame;
-            }
-        }
-    }
     if (g_origOMS12)
         g_origOMS12(list, numRtvs, rtvs, singleHandle, dsv);
 }
@@ -446,16 +578,46 @@ void STDMETHODCALLTYPE ResourceBarrier12Hook(ID3D12GraphicsCommandList* list, UI
 {
     if (g_origBarrier12)
         g_origBarrier12(list, count, barriers);
-    if (!DepthEffectsEnabled() || !barriers || !count)
+    if (!barriers || !count)
         return;
     std::lock_guard<std::mutex> lk(g_mutex);
-    for (UINT i = 0; i < count; ++i) {
+        for (UINT i = 0; i < count; ++i) {
         const auto& b = barriers[i];
         if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || !b.Transition.pResource)
             continue;
         const size_t key = reinterpret_cast<size_t>(b.Transition.pResource);
-        if (g_held12.find(key) != g_held12.end())
-            g_state12[key] = static_cast<unsigned>(b.Transition.StateAfter);
+        auto it = g_state12.find(key);
+        if (it == g_state12.end())
+            continue;
+        auto& state = it->second;
+        const auto seq = g_barrierSequence.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (b.Transition.Subresource != D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES ||
+            b.Flags != D3D12_RESOURCE_BARRIER_FLAG_NONE) {
+            state.known = false;
+        } else if (!state.known) {
+            // The game may have transitioned while depth effects were off.
+            // Re-seed only from the explicit StateBefore on this barrier.
+            state.state = b.Transition.StateAfter;
+            state.known = true;
+            state.recordSequence = seq;
+        } else if (state.state == b.Transition.StateBefore) {
+            state.state = b.Transition.StateAfter;
+            state.recordSequence = seq;
+        } else {
+            // Recorded state does not match the state the command list says it
+            // is transitioning from. It may be another queue or an out-of-order
+            // list; fail closed instead of guessing.
+            state.known = false;
+        }
+        for (auto& kv : g_e12) {
+            if (kv.second.res == b.Transition.pResource) {
+                kv.second.resourceState = state.state;
+                kv.second.resourceStateKnown = state.known;
+                kv.second.info.stateKnown = state.known;
+                kv.second.info.valid = state.known;
+                kv.second.lastFrame = g_frame;
+            }
+        }
     }
 }
 
@@ -500,6 +662,19 @@ void InstallD3D12(ID3D12Device* device)
         g_origCreateDSV = reinterpret_cast<CreateDSVFn>(tramp);
         MH_EnableHook(vt[21]);
         logg::Write("depth: D3D12 CreateDepthStencilView hook installed");
+    }
+    tramp = nullptr;
+    // ID3D12Device: CreateCommittedResource = 27, CreatePlacedResource = 29.
+    if (MH_CreateHook(vt[27], reinterpret_cast<void*>(&CreateCommittedResourceHook), &tramp) == MH_OK) {
+        g_origCreateCommitted = reinterpret_cast<CreateCommittedResourceFn>(tramp);
+        MH_EnableHook(vt[27]);
+        logg::Write("depth: D3D12 CreateCommittedResource state hook installed");
+    }
+    tramp = nullptr;
+    if (MH_CreateHook(vt[29], reinterpret_cast<void*>(&CreatePlacedResourceHook), &tramp) == MH_OK) {
+        g_origCreatePlaced = reinterpret_cast<CreatePlacedResourceFn>(tramp);
+        MH_EnableHook(vt[29]);
+        logg::Write("depth: D3D12 CreatePlacedResource state hook installed");
     }
 
     // Hook the command-list methods through a throw-away list. They are
@@ -599,9 +774,10 @@ bool GetD3D11(ID3D11ShaderResourceView** srv, Info* info)
     return ok;
 }
 
-bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* state)
+bool GetD3D12(ID3D12Device* expectedDevice, ID3D12Resource** resource, Info* info,
+              D3D12_RESOURCE_STATES* state)
 {
-    if (!resource)
+    if (!resource || !expectedDevice || !DepthEffectsEnabled())
         return false;
     *resource = nullptr;
     std::string toLog;
@@ -609,61 +785,66 @@ bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* stat
     {
         std::lock_guard<std::mutex> lk(g_mutex);
         Entry* best = PickBest12Locked();
-        if (!best && g_frame - g_warnFrame >= 300) {
-            g_warnFrame = g_frame;
-            char buf[192];
-            std::snprintf(buf, sizeof(buf),
-                          "depth: no scene depth view yet (%u candidates, output %ux%u, "
-                          "dsvCalls=%u omsCalls=%u)",
-                          static_cast<unsigned>(g_e12.size()),
-                          g_targetW.load(std::memory_order_relaxed),
-                          g_targetH.load(std::memory_order_relaxed),
-                          g_createCalls.load(std::memory_order_relaxed),
-                          g_omsCalls.load(std::memory_order_relaxed));
-            toLog = buf;
-        }
-        if (best && best->res) {
-            best->lastFrame = g_frame; // keep the chosen view alive
-            // Stay on the current view unless another one is clearly better;
-            // flipping between equally good candidates would make the fog
-            // pulse every frame.
-            bool keepActive = false;
-            if (g_active12) {
-                for (auto& kv : g_e12) {
-                    if (kv.second.res == g_active12) {
-                        keepActive = DepthScore(kv.second) + 20 >= DepthScore(*best);
-                        kv.second.lastFrame = g_frame;
-                        break;
-                    }
-                }
+        auto stateIsSampleable = [](D3D12_RESOURCE_STATES rs) {
+            return rs == D3D12_RESOURCE_STATE_DEPTH_WRITE ||
+                   rs == D3D12_RESOURCE_STATE_DEPTH_READ ||
+                   rs == D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE ||
+                   rs == (D3D12_RESOURCE_STATE_DEPTH_READ |
+                          D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        };
+        if (best && (best->device != expectedDevice || !best->resourceStateKnown ||
+                     (best->resourceFlags & D3D12_RESOURCE_FLAG_DENY_SHADER_RESOURCE) ||
+                     !stateIsSampleable(best->resourceState)))
+            best = nullptr;
+
+        Entry* selected = best;
+        if (best && g_active12) {
+            for (auto& kv : g_e12) {
+                Entry& current = kv.second;
+                if (current.res != g_active12 || current.device != expectedDevice)
+                    continue;
+                // A newly created candidate signals a changed scene/size. Do
+                // not pin the prior level's depth merely because its score is
+                // close to the new candidate.
+                const bool keepCurrent = current.resolvedFrame >= best->resolvedFrame &&
+                                         DepthScore(current) + 20 >= DepthScore(*best) &&
+                                         current.resourceStateKnown &&
+                                         stateIsSampleable(current.resourceState);
+                if (keepCurrent)
+                    selected = &current;
+                break;
             }
+        }
+
+        if (selected) {
             g_miss12 = 0;
-            if (!keepActive && g_active12 != best->res) {
+            const bool changed = g_active12 != selected->res || g_activeDevice12 != selected->device;
+            if (changed) {
                 if (g_active12)
                     g_active12->Release();
-                g_active12 = best->res;
+                if (g_activeDevice12)
+                    g_activeDevice12->Release();
+                g_active12 = selected->res;
                 g_active12->AddRef();
-                g_activeInfo12 = best->info;
-                auto st = g_state12.find(reinterpret_cast<size_t>(g_active12));
-                g_activeState12 = st != g_state12.end()
-                                      ? static_cast<D3D12_RESOURCE_STATES>(st->second)
-                                      : D3D12_RESOURCE_STATE_DEPTH_WRITE;
+                g_activeDevice12 = selected->device;
+                g_activeDevice12->AddRef();
+                g_activeInfo12 = selected->info;
+            }
+            // Same resource may be in different legal states on successive
+            // frames. Read the current, validated state every call.
+            g_activeState12 = selected->resourceState;
+            if (changed) {
                 char buf[160];
-                std::snprintf(buf, sizeof(buf), "depth: D3D12 %ux%u fmt=%u (scene)",
-                              g_activeInfo12.width, g_activeInfo12.height,
-                              static_cast<unsigned>(g_activeInfo12.srvFormat));
+                std::snprintf(buf, sizeof(buf), "depth: D3D12 %ux%u fmt=%u (scene,state-known)",
+                              selected->info.width, selected->info.height,
+                              static_cast<unsigned>(selected->info.srvFormat));
                 g_status = buf;
                 toLog = buf;
             }
-        } else if (g_active12 && ++g_miss12 > 2) {
-            g_active12->Release();
-            g_active12 = nullptr;
-            g_activeInfo12 = Info{};
-            g_activeState12 = D3D12_RESOURCE_STATE_DEPTH_WRITE;
-            g_status = "depth: D3D12 inactive";
-            toLog = g_status;
-        }
-        if (g_active12) {
+            g_activeInfo12 = selected->info;
+            g_activeInfo12.stateKnown = true;
+            g_activeInfo12.valid = true;
+            g_activeState12 = selected->resourceState;
             g_active12->AddRef();
             *resource = g_active12;
             if (info)
@@ -671,21 +852,52 @@ bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* stat
             if (state)
                 *state = g_activeState12;
             ok = true;
+        } else if (g_active12 && ++g_miss12 > 1) {
+            g_active12->Release();
+            g_active12 = nullptr;
+            if (g_activeDevice12)
+                g_activeDevice12->Release();
+            g_activeDevice12 = nullptr;
+            g_activeInfo12 = Info{};
+            g_activeState12 = static_cast<D3D12_RESOURCE_STATES>(0);
+            g_status = "depth: D3D12 inactive (state unknown or unsupported)";
+            toLog = g_status;
+        } else if (g_frame - g_warnFrame >= 300) {
+            g_warnFrame = g_frame;
+            char buf[192];
+            std::snprintf(buf, sizeof(buf),
+                          "depth: no safe scene depth (%u candidates, output %ux%u, "
+                          "dsvCalls=%u barriers=%llu)",
+                          static_cast<unsigned>(g_e12.size()),
+                          g_targetW.load(std::memory_order_relaxed),
+                          g_targetH.load(std::memory_order_relaxed),
+                          g_createCalls.load(std::memory_order_relaxed),
+                          g_barrierSequence.load(std::memory_order_relaxed));
+            g_status = buf;
+            toLog = buf;
         }
-        ResetCountsLocked(g_e12);
         ++g_frame;
-        PruneLocked(g_e12);
-        // Keep the state set in sync with the resources we still hold.
-        g_held12.clear();
-        for (const auto& kv : g_e12) {
-            if (kv.second.res)
-                g_held12.insert(reinterpret_cast<size_t>(kv.second.res));
-        }
-        for (auto it = g_state12.begin(); it != g_state12.end();) {
-            if (g_held12.find(it->first) == g_held12.end())
-                it = g_state12.erase(it);
-            else
-                ++it;
+        // Keep only the best few candidates plus the current selection. The
+        // map is resource-keyed, so repeated DSV views for one resource do not
+        // accumulate duplicate references.
+        while (g_e12.size() > kMaxEntries) {
+            auto victim = g_e12.end();
+            int victimScore = std::numeric_limits<int>::max();
+            for (auto it = g_e12.begin(); it != g_e12.end(); ++it) {
+                if (it->second.res == g_active12)
+                    continue;
+                const int score = DepthScore(it->second);
+                if (score < victimScore) {
+                    victim = it;
+                    victimScore = score;
+                }
+            }
+            if (victim == g_e12.end())
+                break;
+            const size_t key = victim->first;
+            ReleaseEntry(victim->second);
+            g_e12.erase(victim);
+            g_state12.erase(key);
         }
     }
     if (!toLog.empty())

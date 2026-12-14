@@ -35,7 +35,7 @@ HWND CreateHiddenWindow()
                            kH, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
-void WriteTestIni(bool depthMode)
+void WriteTestIni(bool depthMode, bool depthEnabled = true)
 {
     FILE* f = nullptr;
     if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
@@ -49,9 +49,9 @@ void WriteTestIni(bool depthMode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "ToneCurve=0\nHdrMode=0\nHdrContainer=0\nHdrHistogram=0\n"
-                "DepthEnable=1\nDepthFog=1\nDepthFogStart=25\nDepthFogEnd=120\nDepthSkyTint=0\n"
+                "DepthEnable=%d\nDepthFog=1\nDepthFogStart=25\nDepthFogEnd=120\nDepthSkyTint=0\n"
                 "DepthNear=0.1\nDepthFar=0\nDepthReversed=1\n"
-                "ForceFilter=1\nLutPath=\n");
+                "ForceFilter=1\nLutPath=\n", depthEnabled ? 1 : 0);
     } else {
         fprintf(f,
                 "[CameraFilters]\n"
@@ -70,10 +70,16 @@ void WriteTestIni(bool depthMode)
 int main(int argc, char** argv)
 {
     const bool histogram = argc > 1 && strcmp(argv[1], "histogram") == 0;
-    const bool depthFog = argc > 1 && strcmp(argv[1], "depth-fog") == 0;
+    const bool depthOff = argc > 1 && strcmp(argv[1], "depth-off") == 0;
+    const bool depthDeny = argc > 1 && strcmp(argv[1], "depth-deny") == 0;
+    const bool depthFog = argc > 1 && (strcmp(argv[1], "depth-fog") == 0 ||
+                                       strcmp(argv[1], "depth-fog-mid") == 0 ||
+                                       strcmp(argv[1], "depth-fog-far") == 0);
     const bool depthNear = argc > 1 && strcmp(argv[1], "depth-fog-near") == 0;
-    const bool depthMode = depthFog || depthNear;
-    WriteTestIni(depthMode);
+    const bool depthMode = depthFog || depthNear || depthOff || depthDeny;
+    const bool depthFogMid = argc > 1 && strcmp(argv[1], "depth-fog-mid") == 0;
+    const bool depthFogFar = argc > 1 && strcmp(argv[1], "depth-fog-far") == 0;
+    WriteTestIni(depthMode, !depthOff);
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     std::printf("LoadLibraryW -> %p\n", module);
@@ -129,7 +135,9 @@ int main(int argc, char** argv)
         dd.Format = DXGI_FORMAT_R32_TYPELESS;
         dd.SampleDesc.Count = 1;
         dd.Usage = D3D11_USAGE_DEFAULT;
-        dd.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+        dd.BindFlags = D3D11_BIND_DEPTH_STENCIL |
+                       ((argc > 1 && strcmp(argv[1], "depth-deny") != 0)
+                            ? D3D11_BIND_SHADER_RESOURCE : 0u);
         if (FAILED(device->CreateTexture2D(&dd, nullptr, &depthTex)) || !depthTex)
             return 5;
         D3D11_DEPTH_STENCIL_VIEW_DESC dv = {};
@@ -138,9 +146,12 @@ int main(int argc, char** argv)
         if (FAILED(device->CreateDepthStencilView(depthTex, &dv, &dsv)) || !dsv)
             return 5;
         // Reversed-Z, near = 0.1 m, infinite far plane, so view distance is
-        // near / depth. 0.00125 is 80 m: inside the 25..120 m fog ramp.
-        // The near variant clears to the near plane (0.1 m): no fog at all.
-        const float clearDepth = depthNear ? 1.0f : 0.00125f;
+        // near / depth. Cover near, 10 m, the exact 72.5 m midpoint, 80 m,
+        // and the 120 m full-fog endpoint.
+        const float clearDepth = depthNear ? 1.0f
+                                 : depthFogMid ? (0.1f / 72.5f)
+                                 : depthFogFar ? (0.1f / 120.0f)
+                                               : 0.00125f;
         context->ClearDepthStencilView(dsv, D3D11_CLEAR_DEPTH, clearDepth, 0);
     }
 
@@ -217,12 +228,14 @@ int main(int argc, char** argv)
     device->Release();
 
     if (depthFog) {
-        std::printf("D3D11 depth-fog pixel = (%d,%d,%d), expected fogged (blue > red)\n", r, g, b);
-        const bool ok = b > 100 && b > r && r < 190;
+        std::printf("D3D11 depth-fog pixel = (%d,%d,%d)\n", r, g, b);
+        const bool ok = depthFogFar ? (r < 165 && g > 90 && b > 90)
+                        : depthFogMid ? (r > 150 && r < 195 && g > 70 && b > 70)
+                                      : (r < 190 && g > 70 && b > 70);
         std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 55;
     }
-    if (depthNear) {
+    if (depthNear || depthOff || depthDeny) {
         std::printf("D3D11 near-plane pixel = (%d,%d,%d), expected unfogged orange\n", r, g, b);
         const bool ok = r > 170 && g > 30 && g < 90 && b < 70;
         std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");

@@ -75,9 +75,10 @@ int AdaptiveQualityTier(int requested, bool enabled)
     static std::atomic<int> g_lastRequested{ 0 };
     static std::atomic<unsigned> g_cooldown{ 0 };
     const int want = std::max(0, std::min(3, requested));
-    if (!enabled || want <= 1) {
+    if (!enabled || want <= 1 || !GpuTimingSupported()) {
         g_tier.store(want, std::memory_order_relaxed);
         g_lastRequested.store(want, std::memory_order_relaxed);
+        g_cooldown.store(0, std::memory_order_relaxed);
         return want;
     }
     int current = g_tier.load(std::memory_order_relaxed);
@@ -86,16 +87,25 @@ int AdaptiveQualityTier(int requested, bool enabled)
     unsigned cooldown = g_cooldown.load(std::memory_order_relaxed);
     if (cooldown > 0) {
         g_cooldown.store(cooldown - 1, std::memory_order_relaxed);
+        current = std::min(current, want);
+        g_tier.store(current, std::memory_order_relaxed);
         return current;
     }
 
     const float ms = GpuTimingMs();
-    if (ms > 0.0f) {
-        if (ms > 4.0f && current > 1)
-            --current;
-        else if (ms < 1.5f && current < want)
-            ++current;
+    if (!(ms > 0.0f) || !std::isfinite(ms)) {
+        // A disabled/unsupported/stale timer is not evidence that the GPU has
+        // spare budget. Keep the requested tier and discard old timing state.
+        current = want;
+        g_tier.store(current, std::memory_order_relaxed);
+        g_cooldown.store(0, std::memory_order_relaxed);
+        return current;
     }
+    if (ms > 4.0f && current > 1)
+        --current;
+    else if (ms < 1.5f && current < want)
+        ++current;
+    current = std::min(current, want);
     g_tier.store(current, std::memory_order_relaxed);
     g_cooldown.store(120, std::memory_order_relaxed); // ~2 s at 60 fps
     return current;

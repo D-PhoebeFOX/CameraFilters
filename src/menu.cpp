@@ -26,6 +26,7 @@
 #include "curve_preview.h"
 #include "display_info.h"
 #include "depth_capture.h"
+#include "depth_settings.h"
 #include "filter.h"
 #include "histogram.h"
 #include "i18n.h"
@@ -856,9 +857,9 @@ void DrawMenu()
         Slider(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
                &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog");
         Slider(i18n::Tr3("Fog start (m)", "雾起点（米）", "フォグ開始（m）"),
-               &g_settings.depthFogStart, 0.0f, 500.0f, "%.0f", "DepthFogStart");
+               &g_settings.depthFogStart, 0.0f, 500.0f, "%.1f", "DepthFogStart");
         Slider(i18n::Tr3("Fog end (m)", "雾终点（米）", "フォグ終了（m）"),
-               &g_settings.depthFogEnd, 1.0f, 2000.0f, "%.0f", "DepthFogEnd");
+               &g_settings.depthFogEnd, 0.1f, 2000.0f, "%.1f", "DepthFogEnd");
         Slider(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
                &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint");
         if (ImGui::Checkbox(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
@@ -866,9 +867,9 @@ void DrawMenu()
             settings::SetBool("DepthDof", g_settings.depthDofEnabled);
         if (g_settings.depthDofEnabled) {
             Slider(i18n::Tr3("Focus distance (m)", "对焦距离（米）", "フォーカス距離（m）"),
-                   &g_settings.depthFocus, 0.5f, 200.0f, "%.1f", "DepthFocus");
+                   &g_settings.depthFocus, 0.05f, 100000.0f, "%.1f", "DepthFocus");
             Slider(i18n::Tr3("In-focus range (m)", "清晰范围（米）", "合焦範囲（m）"),
-                   &g_settings.depthRange, 0.1f, 50.0f, "%.1f", "DepthRange");
+                   &g_settings.depthRange, 0.01f, 100000.0f, "%.1f", "DepthRange");
             Slider(i18n::Tr3("Max blur (pixels)", "最大模糊（像素）", "最大ぼかし（px）"),
                    &g_settings.depthBlur, 0.0f, 16.0f, "%.1f", "DepthBlur");
             ImGui::TextDisabled("%s", i18n::Tr3(
@@ -1640,19 +1641,9 @@ void LoadSettingsFromIni()
     // which would fog the near field if read as metres. Reset the depth block
     // once so an existing setup keeps looking sane.
     {
-        const bool looksNormalized = g_settings.depthFogStart <= 1.001f &&
-                                     g_settings.depthFogEnd <= 1.001f &&
-                                     g_settings.depthFocus <= 1.001f &&
-                                     g_settings.depthRange <= 1.001f &&
-                                     g_settings.depthBlur <= 1.001f;
-        if (!GetBool("DepthUnitsMetric", false) && looksNormalized) {
-            g_settings.depthFogStart = 25.0f;
-            g_settings.depthFogEnd = 120.0f;
-            g_settings.depthFocus = 8.0f;
-            g_settings.depthRange = 3.0f;
-            g_settings.depthBlur = 6.0f;
-            g_settings.depthNear = 0.10f;
-            g_settings.depthFar = 0.0f;
+        if (!GetBool("DepthUnitsMetric", false) &&
+            depth_settings::LooksLikeLegacyNormalized(g_settings)) {
+            depth_settings::SetMetricDefaults(g_settings);
             SetFloat("DepthFogStart", g_settings.depthFogStart);
             SetFloat("DepthFogEnd", g_settings.depthFogEnd);
             SetFloat("DepthFocus", g_settings.depthFocus);
@@ -1700,7 +1691,7 @@ void LoadSettingsFromIni()
     // Older configs only know HudDebug; migrate it into the selector.
     if (g_settings.debugView == 0 && g_settings.hudDebug)
         g_settings.debugView = 1;
-    if (g_settings.debugView < 0 || g_settings.debugView > 2) {
+    if (g_settings.debugView < 0 || g_settings.debugView > 3) {
         logg::Write("settings: DebugView=%d removed; reset to 0", g_settings.debugView);
         g_settings.debugView = 0;
     }
@@ -1808,13 +1799,7 @@ void LoadSettingsFromIni()
     g_settings.anamorphic = clamp(g_settings.anamorphic, 0.0f, 1.0f);
     g_settings.halation = clamp(g_settings.halation, 0.0f, 1.0f);
     g_settings.ditherAmount = clamp(g_settings.ditherAmount, 0.0f, 0.004f);
-    g_settings.depthFog = clamp(g_settings.depthFog, 0.0f, 1.0f);
-    g_settings.depthFogStart = clamp(g_settings.depthFogStart, 0.0f, 1.0f);
-    g_settings.depthFogEnd = clamp(g_settings.depthFogEnd, 0.0f, 1.0f);
-    g_settings.depthSkyTint = clamp(g_settings.depthSkyTint, 0.0f, 1.0f);
-    g_settings.depthFocus = clamp(g_settings.depthFocus, 0.0f, 1.0f);
-    g_settings.depthRange = clamp(g_settings.depthRange, 0.01f, 0.5f);
-    g_settings.depthBlur = clamp(g_settings.depthBlur, 0.0f, 1.0f);
+    depth_settings::Clamp(g_settings);
     g_settings.dofStrength = clamp(g_settings.dofStrength, 0.0f, 1.0f);
     g_settings.dofFocusX = clamp(g_settings.dofFocusX, 0.0f, 1.0f);
     g_settings.dofFocusY = clamp(g_settings.dofFocusY, 0.0f, 1.0f);
@@ -1933,15 +1918,19 @@ void SaveSettingsToIni()
     SetFloat("Anamorphic", g_settings.anamorphic);
     SetFloat("Halation", g_settings.halation);
     SetFloat("DitherAmount", g_settings.ditherAmount);
+    SetBool("DepthEnable", g_settings.depthEnabled);
     SetFloat("DepthFog", g_settings.depthFog);
     SetFloat("DepthFogStart", g_settings.depthFogStart);
     SetFloat("DepthFogEnd", g_settings.depthFogEnd);
     SetFloat("DepthSkyTint", g_settings.depthSkyTint);
     SetBool("DepthReversed", g_settings.depthReversed);
+    SetFloat("DepthNear", g_settings.depthNear);
+    SetFloat("DepthFar", g_settings.depthFar);
     SetBool("DepthDof", g_settings.depthDofEnabled);
     SetFloat("DepthFocus", g_settings.depthFocus);
     SetFloat("DepthRange", g_settings.depthRange);
     SetFloat("DepthBlur", g_settings.depthBlur);
+    SetBool("DepthUnitsMetric", true);
     SetBool("DofEnable", g_settings.dofEnabled);
     SetFloat("DofStrength", g_settings.dofStrength);
     SetFloat("DofFocusX", g_settings.dofFocusX);

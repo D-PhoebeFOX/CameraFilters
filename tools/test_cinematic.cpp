@@ -5,6 +5,8 @@
 #include <cstdio>
 
 #include "filter.h"
+#include "depth_settings.h"
+#include "histogram.h"
 #include "shaders_hlsl.h"
 
 int main()
@@ -61,6 +63,7 @@ int main()
     kelvin.colorTempK = 3200;
     FillCB(cb, kelvin, 0, 2560, 1440, 0, 1000.0f, f);
     check("kelvin-warm", cb.temperature > 0.4f && cb.tempGainR > 1.0f && cb.tempGainB < 1.0f);
+    check("kelvin-alone-needs-filter", NeedsFilter(kelvin));
     kelvin.colorTempK = 6500;
     FillCB(cb, kelvin, 0, 2560, 1440, 0, 1000.0f, f);
     check("kelvin-neutral", std::fabs(cb.temperature) < 1e-4f);
@@ -104,6 +107,28 @@ int main()
     check("quality-3-clarity", cb.clarityStrength > 0.001f);
     check("quality-3-no-glow", cb.hdrSun <= 0.001f && cb.halation <= 0.001f && cb.anamorphic <= 0.001f);
 
+    // Adaptive quality must obey the requested ceiling during cooldown and
+    // reset to the request when timing becomes unavailable.
+    filter::SetGpuTimingSupported(true);
+    filter::SetGpuTimingMs(2.0f);
+    int adaptive = filter::AdaptiveQualityTier(3, true);
+    filter::SetGpuTimingMs(5.0f);
+    for (int i = 0; i < 121; ++i)
+        adaptive = filter::AdaptiveQualityTier(3, true);
+    check("adaptive-quality-lowers", adaptive <= 2);
+    filter::SetGpuTimingSupported(false);
+    check("adaptive-quality-no-stale-tier", filter::AdaptiveQualityTier(3, true) == 3);
+    filter::SetGpuTimingSupported(true);
+    filter::SetGpuTimingMs(0.0f);
+
+    Settings lutZero;
+    lutZero.enabled = true;
+    lutZero.toneCurve = 0;
+    lutZero.lutStrength = 0.0f;
+    FillCB(cb, lutZero, 0, 2560, 1440, 32, 1000.0f, f);
+    check("lut-zero-no-sample-flag", (cb.flags & FLAG_LUT) == 0);
+    check("lut-zero-no-filter", !NeedsFilter(lutZero));
+
     Settings dither;
     dither.enabled = true;
     dither.toneCurve = 0;
@@ -137,6 +162,33 @@ int main()
     FillCB(cb, finiteFar, 0, 2560, 1440, 0, 1000.0f, f);
     check("depth-far-wiring", std::fabs(cb.depthFar - 1000.0f) < 1e-6f);
 
+    Settings metricClamp;
+    metricClamp.depthFogStart = 25.0f;
+    metricClamp.depthFogEnd = 120.0f;
+    metricClamp.depthFocus = 8.0f;
+    metricClamp.depthRange = 3.0f;
+    metricClamp.depthBlur = 6.0f;
+    depth_settings::Clamp(metricClamp);
+    check("depth-metre-clamp", metricClamp.depthFogStart == 25.0f &&
+                                  metricClamp.depthFogEnd == 120.0f &&
+                                  metricClamp.depthFocus == 8.0f &&
+                                  metricClamp.depthRange == 3.0f &&
+                                  metricClamp.depthBlur == 6.0f);
+    Settings oldDepth;
+    oldDepth.depthFogStart = 0.6f;
+    oldDepth.depthFogEnd = 1.0f;
+    oldDepth.depthFocus = 0.5f;
+    oldDepth.depthRange = 0.15f;
+    oldDepth.depthBlur = 0.55f;
+    check("depth-old-units-detected", depth_settings::LooksLikeLegacyNormalized(oldDepth));
+    depth_settings::SetMetricDefaults(oldDepth);
+    depth_settings::Clamp(oldDepth);
+    check("depth-migration-defaults", oldDepth.depthFogStart == 25.0f &&
+                                         oldDepth.depthFogEnd == 120.0f &&
+                                         oldDepth.depthFocus == 8.0f &&
+                                         oldDepth.depthRange == 3.0f &&
+                                         oldDepth.depthBlur == 6.0f);
+
     // The master switch must keep the whole depth block inert (and not make
     // the filter run) while it is off, which is the default.
     Settings depthOff = depthSettings;
@@ -147,6 +199,22 @@ int main()
     check("depth-master-off-sky", cb.depthSkyTint == 0.0f);
     check("depth-master-off-dof", cb.depthDof == 0.0f);
     check("depth-master-off-available", cb.depthAvailable == 0.0f);
+    depthOff.debugView = 3;
+    f.depthAvailable = true;
+    FillCB(cb, depthOff, 0, 2560, 1440, 0, 1000.0f, f);
+    check("depth-debug-is-consumer", cb.depthAvailable > 0.5f && cb.debugView > 2.5f);
+
+    // The source/input histogram and the display/output histogram stay separate.
+    histogram::Reset();
+    const float inputSamples[8] = { 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f, 0.02f };
+    const float outputSamples[8] = { 0.50f, 0.50f, 0.50f, 0.50f, 0.50f, 0.50f, 0.50f, 0.50f };
+    histogram::SubmitLuma(inputSamples, 8, true);
+    histogram::SubmitLuma(outputSamples, 8, false);
+    float inputMedian = 0.0f, outputMedian = 0.0f;
+    const bool inputReady = histogram::PercentileLog2Input(0.5f, &inputMedian);
+    const bool outputReady = histogram::PercentileLog2(0.5f, &outputMedian);
+    check("histogram-independent-channels",
+          inputReady && outputReady && inputMedian < outputMedian - 2.0f);
 
     // Neutral settings must stay off the hot path.
     Settings neutral;

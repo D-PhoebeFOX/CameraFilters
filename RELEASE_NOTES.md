@@ -1,3 +1,82 @@
+## CameraFilters v4.0.0 (2026-12-14)
+
+Stability, correctness and performance release based on **The Automatic's** full
+review of 3.1.2. Compared with the 3.1.2 branch, this release fixes the review's
+seven blocking items and the secondary findings, and takes the low-cost
+performance items.
+
+### Highlights vs 3.1.2
+
+**Depth is now safe and off by default**
+- `DepthEnable` master switch (default 0). Off means zero depth work: no
+  candidate scan, no SRV, no barriers, no COM refs.
+- D3D12 depth state is never guessed. It is recorded at resource creation and
+  updated only by explicit full-subresource transitions; unknown, deny-SRV and
+  other-device targets are rejected. The state is refreshed every frame.
+- D32_FLOAT_S8X24 + below-output-resolution depth (NTE/UE5) supported.
+- Metres/pixels everywhere (near/far, fog, focus/range, blur) with one shared
+  clamp, saved keys and a Depth debug view.
+
+**D3D12 can no longer corrupt descriptors across frames**
+- Per-slot depth SRV/resource/state.
+- Back-buffer views tied to the SRV-heap generation, so a pipeline rebuild
+  (bloom toggle, FP16 change, hot reload) repopulates the current back buffer.
+- No cached `IDXGISwapChain3` strong reference.
+- Bloom targets allocated only when bloom is actually used.
+
+**HDR / colour management**
+- Removed the guessed `GetColorSpace1` slot; only observed game declarations are
+  trusted, output is conservative otherwise.
+- Restore only touches chains CameraFilters changed; no arbitrary pointers.
+- No redundant colour-space calls; no PQ↔SDR churn.
+- AutoHDR gain: wide average + 1.35 cap, fixing the pumping/oversaturation seen
+  on Wuthering Waves.
+
+**Exposure and histogram**
+- Separate input/output histogram channels; auto exposure reads input, UI reads
+  output.
+- D3D12/Vulkan readback never blocks Present; D3D11 uses the async event path.
+
+**Shading**
+- Two-pass no longer double-applies lens, chroma, depth DoF/fog, sun, anamorphic,
+  halation or dither.
+- RenoDRT hue correction 1.0 actually runs.
+- Kelvin-only white balance no longer bypasses the filter.
+- LUT strength 0 fully bypasses the LUT path.
+
+**Performance**
+- One effective-settings plan per frame for D3D11/D3D12/Vulkan.
+- Adaptive tier clamped to the request and reset when timing is unavailable.
+- Bilinear-paired bloom taps (5→3 per axis at radius 1).
+- Four-corner tetrahedral LUT sampling.
+- Cached FP16 support checks; Vulkan masks unsupported controls and honours
+  LUT brightness.
+
+### Package
+
+```
+CameraFilters.asi SHA-256
+AB792F3FA946BA37F24D6E8785977959B8EC81995F8DB684E382AEB880B259F4
+```
+
+Asset: `CameraFilters-v4.0.0-win64.zip` (ASI, example INI, docs, review response).
+
+### Verification
+- `build_mingw.bat` + `tools\build_vk_shaders.bat` succeed.
+- `tools\run_tests.bat`: **75/75 PASS** (depth state/units, deny-SRV, Kelvin,
+  LUT-zero, adaptive tier, independent histogram channels, existing pixel suite).
+- Not verified on this machine: real GPU debug layer, HDR displays, frame
+  generation, Vulkan on hardware. The code now fails closed instead of guessing.
+
+### Thanks
+A very special thank-you to **The Automatic** for the detailed 3.1.2 review that
+drove this release, the earlier v1.1.3 hardening PR, the OpenRR-ASI CJK-font
+workaround, and the OptiScaler plugin documentation. Also thanks to **Matheus
+Ferreira de Souza** for the original v2.2.1 review, and to crosire/ReShade, AMD
+FidelityFX and the OptiScaler contributors for the techniques and APIs this
+project builds on.
+
+Full item-by-item response: `docs/REVIEW_RESPONSE_4.0.0.md`.
 ## CameraFilters v3.1.2 (2026-12-06)
 
 Focused HDR UI and AutoHDR performance update.

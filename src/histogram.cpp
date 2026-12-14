@@ -12,10 +12,12 @@ namespace {
 std::mutex g_mutex;
 float g_bins[kBins] = {};
 bool g_ready = false;
+float g_inputBins[kBins] = {};
+bool g_inputReady = false;
 
 } // namespace
 
-void SubmitLuma(const float* luma, int count)
+void SubmitLuma(const float* luma, int count, bool exposureInput)
 {
     if (!luma || count <= 0)
         return;
@@ -33,8 +35,13 @@ void SubmitLuma(const float* luma, int count)
         bins[bin] += 1.0f;
     }
     std::lock_guard<std::mutex> lk(g_mutex);
-    std::memcpy(g_bins, bins, sizeof(g_bins));
-    g_ready = true;
+    if (exposureInput) {
+        std::memcpy(g_inputBins, bins, sizeof(g_inputBins));
+        g_inputReady = true;
+    } else {
+        std::memcpy(g_bins, bins, sizeof(g_bins));
+        g_ready = true;
+    }
 }
 
 bool Get(float* out, int count)
@@ -102,6 +109,33 @@ bool PercentileLog2(float percentile, float* out)
     return true;
 }
 
+bool PercentileLog2Input(float percentile, float* out)
+{
+    if (!out)
+        return false;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (!g_inputReady)
+        return false;
+    double total = 0.0;
+    for (int i = 0; i < kBins; ++i)
+        total += g_inputBins[i];
+    if (total <= 0.0)
+        return false;
+    const double target = std::max(0.0, std::min(1.0, static_cast<double>(percentile))) * total;
+    double acc = 0.0;
+    const float range = kMaxLog2 - kMinLog2;
+    for (int i = 0; i < kBins; ++i) {
+        acc += g_inputBins[i];
+        if (acc >= target) {
+            const float t = (static_cast<float>(i) + 0.5f) / static_cast<float>(kBins);
+            *out = kMinLog2 + t * range;
+            return true;
+        }
+    }
+    *out = kMaxLog2;
+    return true;
+}
+
 void BuildAscii(char* out, int width, const float* bins, int count)
 {
     if (!out || width <= 1 || !bins || count <= 0)
@@ -135,6 +169,8 @@ void Reset()
     std::lock_guard<std::mutex> lk(g_mutex);
     std::memset(g_bins, 0, sizeof(g_bins));
     g_ready = false;
+    std::memset(g_inputBins, 0, sizeof(g_inputBins));
+    g_inputReady = false;
 }
 
 } // namespace histogram

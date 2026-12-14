@@ -805,7 +805,7 @@ float3 RenoDrtFull(float3 c, float peakRel, float midGray, float exposureGain,
     // for a no-op.
     const bool chromaActive = dechroma > 0.001f ||
                               abs(saturation - 1.0f) > 0.001f ||
-                              abs(hueCorrection - 1.0f) > 0.001f;
+                              hueCorrection > 0.001f;
     if (chromaActive) {
         const bool useIctcp = hueMethod > 0.5;
         float3 lab = useIctcp ? RenoDrtIctcpFromBT709(output) : RenoDrtOkLabFromBT709(output);
@@ -884,25 +884,42 @@ float3 SampleLutTetrahedral(float3 c)
     float3 p011 = (min(i0 + float3(0.0, 1.0, 1.0), n - 1.0) + 0.5) * o;
     float3 p111 = (min(i0 + float3(1.0, 1.0, 1.0), n - 1.0) + 0.5) * o;
     float3 c000 = tLut.SampleLevel(sLinear, p000, 0.0).rgb;
-    float3 c100 = tLut.SampleLevel(sLinear, p100, 0.0).rgb;
-    float3 c010 = tLut.SampleLevel(sLinear, p010, 0.0).rgb;
-    float3 c001 = tLut.SampleLevel(sLinear, p001, 0.0).rgb;
-    float3 c110 = tLut.SampleLevel(sLinear, p110, 0.0).rgb;
-    float3 c101 = tLut.SampleLevel(sLinear, p101, 0.0).rgb;
-    float3 c011 = tLut.SampleLevel(sLinear, p011, 0.0).rgb;
-    float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
-
-    if (f.r > f.g) {
-        if (f.g > f.b)
+    // Sample only the four vertices of the active tetrahedron. The former
+    // eight-corner implementation performed four texture reads that were
+    // discarded after selecting a tetrahedron.
+    if (f.r >= f.g) {
+        if (f.g >= f.b) {
+            float3 c100 = tLut.SampleLevel(sLinear, p100, 0.0).rgb;
+            float3 c110 = tLut.SampleLevel(sLinear, p110, 0.0).rgb;
+            float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
             return c000 + f.r * (c100 - c000) + f.g * (c110 - c100) + f.b * (c111 - c110);
-        if (f.r > f.b)
+        }
+        if (f.r >= f.b) {
+            float3 c100 = tLut.SampleLevel(sLinear, p100, 0.0).rgb;
+            float3 c101 = tLut.SampleLevel(sLinear, p101, 0.0).rgb;
+            float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
             return c000 + f.r * (c100 - c000) + f.b * (c101 - c100) + f.g * (c111 - c101);
+        }
+        float3 c001 = tLut.SampleLevel(sLinear, p001, 0.0).rgb;
+        float3 c101 = tLut.SampleLevel(sLinear, p101, 0.0).rgb;
+        float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
         return c000 + f.b * (c001 - c000) + f.r * (c101 - c001) + f.g * (c111 - c101);
     }
-    if (f.b > f.g)
+    if (f.b >= f.g) {
+        float3 c001 = tLut.SampleLevel(sLinear, p001, 0.0).rgb;
+        float3 c011 = tLut.SampleLevel(sLinear, p011, 0.0).rgb;
+        float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
         return c000 + f.b * (c001 - c000) + f.g * (c011 - c001) + f.r * (c111 - c011);
-    if (f.b > f.r)
+    }
+    if (f.b >= f.r) {
+        float3 c010 = tLut.SampleLevel(sLinear, p010, 0.0).rgb;
+        float3 c011 = tLut.SampleLevel(sLinear, p011, 0.0).rgb;
+        float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
         return c000 + f.g * (c010 - c000) + f.b * (c011 - c010) + f.r * (c111 - c011);
+    }
+    float3 c010 = tLut.SampleLevel(sLinear, p010, 0.0).rgb;
+    float3 c110 = tLut.SampleLevel(sLinear, p110, 0.0).rgb;
+    float3 c111 = tLut.SampleLevel(sLinear, p111, 0.0).rgb;
     return c000 + f.g * (c010 - c000) + f.r * (c110 - c010) + f.b * (c111 - c110);
 }
 
@@ -1429,9 +1446,16 @@ float3 ApplyDoF(float2 uv, float3 rawCenter, float hudGrade, float hudSpatial)
 
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
-    uv = LensDistortUV(uv);
+    // In the two-pass path, geometry/chroma/depth/glow/dither effects belong
+    // to the final composite only. The first pass builds the graded source for
+    // bloom and must not apply any screen-space effect that the composite will
+    // repeat.
+    const bool merged = (flags & FLAG_MERGED) != 0;
+    if (merged)
+        uv = LensDistortUV(uv);
     float3 raw = tColor.SampleLevel(sLinear, uv, 0.0).rgb;
-    raw = ApplyChroma(uv, raw);
+    if (merged)
+        raw = ApplyChroma(uv, raw);
     // With only AutoHDR active, its legacy composite uses the inexpensive
     // screen-edge guard rather than the 9-tap text mask. Preserve that behavior
     // and avoid computing a mask that cannot affect any other active effect.
@@ -1472,7 +1496,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     if (flags & FLAG_DEBAND)
         raw = ApplyDeband(uv, raw);
 
-    raw = ApplyDepthDoF(uv, raw, hudSpatial);
+    if (merged)
+        raw = ApplyDepthDoF(uv, raw, hudSpatial);
 
     // Single-pass display path: sharpen/clarity run on the raw frame (the
     // composite is skipped), then grade + tone map + encode below.
@@ -1489,7 +1514,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     float3 work = (flags & FLAG_DOF) ? ApplyDoF(uv, raw, hudGrade, hudSpatial) : GradeWork(raw, hudGrade);
-    work = ApplyDepthWork(uv, work, hudSpatial);
+    if (merged)
+        work = ApplyDepthWork(uv, work, hudSpatial);
 
     float3 c;
     if (flags & FLAG_MERGED)
@@ -1549,9 +1575,11 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
         c = EncodeWork(work);
     }
 
-    c = ApplyHdrSun(uv, c, hudSpatial);
-    c = ApplyAnamorphic(uv, c, hudSpatial);
-    c = ApplyHalation(uv, c, hudSpatial);
+    if (merged) {
+        c = ApplyHdrSun(uv, c, hudSpatial);
+        c = ApplyAnamorphic(uv, c, hudSpatial);
+        c = ApplyHalation(uv, c, hudSpatial);
+    }
 
     if (flags & FLAG_LUT)
         c = ApplyLut(c, hudGrade);
@@ -1579,7 +1607,8 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     }
 
     float3 output = FinishOutput(c);
-    output = ApplyDither(output, pos.xy, frame);
+    if (merged)
+        output = ApplyDither(output, pos.xy, frame);
     float alpha = 1.0;
     if (flags & FLAG_AUTOHDR_LUMA_ALPHA)
     {
@@ -1621,15 +1650,21 @@ const char* kPsBright = s_psBright.c_str();
 static const std::string s_psBlurH = std::string(kPsHeader) + R"HLSL(
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
-    const float weights[5] = { 0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216 };
-    float3 c = tColor.SampleLevel(sLinear, uv, 0.0).rgb * weights[0];
-    [unroll]
-    for (int i = 1; i < 5; ++i)
-    {
-        float2 off = float2(texelSize.x * float(i) * bloomRadius, 0.0);
-        c += tColor.SampleLevel(sLinear, uv + off, 0.0).rgb * weights[i];
-        c += tColor.SampleLevel(sLinear, uv - off, 0.0).rgb * weights[i];
-    }
+    // Bilinear-pair the adjacent Gaussian weights. The two samples per side
+    // reconstruct the same 9-tap kernel as four taps per side, saving 4 reads
+    // on each blur axis at the default radius.
+    const float w0 = 0.227027;
+    const float w1 = 0.3162162;
+    const float o1 = 1.3846154;
+    const float w2 = 0.070270;
+    const float o2 = 3.2307692;
+    float3 c = tColor.SampleLevel(sLinear, uv, 0.0).rgb * w0;
+    float2 off1 = float2(texelSize.x * o1 * bloomRadius, 0.0);
+    float2 off2 = float2(texelSize.x * o2 * bloomRadius, 0.0);
+    c += tColor.SampleLevel(sLinear, uv + off1, 0.0).rgb * w1;
+    c += tColor.SampleLevel(sLinear, uv - off1, 0.0).rgb * w1;
+    c += tColor.SampleLevel(sLinear, uv + off2, 0.0).rgb * w2;
+    c += tColor.SampleLevel(sLinear, uv - off2, 0.0).rgb * w2;
     return float4(c, 1.0);
 }
 )HLSL";
@@ -1638,15 +1673,18 @@ const char* kPsBlurH = s_psBlurH.c_str();
 static const std::string s_psBlurV = std::string(kPsHeader) + R"HLSL(
 float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
 {
-    const float weights[5] = { 0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216 };
-    float3 c = tColor.SampleLevel(sLinear, uv, 0.0).rgb * weights[0];
-    [unroll]
-    for (int i = 1; i < 5; ++i)
-    {
-        float2 off = float2(0.0, texelSize.y * float(i) * bloomRadius);
-        c += tColor.SampleLevel(sLinear, uv + off, 0.0).rgb * weights[i];
-        c += tColor.SampleLevel(sLinear, uv - off, 0.0).rgb * weights[i];
-    }
+    const float w0 = 0.227027;
+    const float w1 = 0.3162162;
+    const float o1 = 1.3846154;
+    const float w2 = 0.070270;
+    const float o2 = 3.2307692;
+    float3 c = tColor.SampleLevel(sLinear, uv, 0.0).rgb * w0;
+    float2 off1 = float2(0.0, texelSize.y * o1 * bloomRadius);
+    float2 off2 = float2(0.0, texelSize.y * o2 * bloomRadius);
+    c += tColor.SampleLevel(sLinear, uv + off1, 0.0).rgb * w1;
+    c += tColor.SampleLevel(sLinear, uv - off1, 0.0).rgb * w1;
+    c += tColor.SampleLevel(sLinear, uv + off2, 0.0).rgb * w2;
+    c += tColor.SampleLevel(sLinear, uv - off2, 0.0).rgb * w2;
     return float4(c, 1.0);
 }
 )HLSL";
@@ -1897,12 +1935,13 @@ bool NeedsFilter(const Settings& s)
         s.chromaAmount > 0.001f || std::fabs(s.lensDistortion) > 0.001f ||
         s.hdrSun > 0.001f || s.anamorphic > 0.001f || s.halation > 0.001f ||
         s.gamutExpand > 0.001f || s.ditherAmount > 1e-6f ||
+        s.colorTempK > 0 ||
         (s.depthEnabled &&
          (s.depthFog > 0.001f || s.depthSkyTint > 0.001f || s.depthDofEnabled)))
         return true;
 
     // LUT / debug
-    if (s.lutPath[0] != '\0' || s.debugView > 0 || s.hudDebug)
+    if ((s.lutPath[0] != '\0' && s.lutStrength > 0.001f) || s.debugView > 0 || s.hudDebug)
         return true;
 
     // The histogram is populated from the filtered final frame. Renderers add
@@ -1936,11 +1975,17 @@ bool CanMergeAutoHdr(const Settings& s)
     return true;
 }
 
-void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_t height,
-            int lutSize, float peakNits, const CBFormatFlags& fmtFlags)
+Settings EffectiveSettings(const Settings& raw)
 {
-    Settings tuned = raw;
-    ApplyImageQuality(tuned, filter::AdaptiveQualityTier(raw.imageQuality, raw.adaptiveQuality));
+    Settings effective = raw;
+    ApplyImageQuality(effective, filter::AdaptiveQualityTier(raw.imageQuality, raw.adaptiveQuality));
+    return effective;
+}
+
+void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_t height,
+            int lutSize, float peakNits, const CBFormatFlags& fmtFlags, bool alreadyEffective)
+{
+    Settings tuned = alreadyEffective ? raw : EffectiveSettings(raw);
     const Settings& s = tuned;
 
     cb = {};
@@ -1957,7 +2002,8 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
         cb.flags |= FLAG_HDR_SUN;
     if (s.dofEnabled && s.dofStrength > 0.001f)
         cb.flags |= FLAG_DOF;
-    if (lutSize > 0)
+    const bool lutActive = lutSize > 0 && s.lutStrength > 0.001f;
+    if (lutActive)
         cb.flags |= FLAG_LUT;
     if (s.bloomEnabled && s.bloomIntensity > 0.001f)
         cb.flags |= FLAG_BLOOM;
@@ -2003,15 +2049,18 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
                              (s.midtoneContrast - 1.0f) < -0.001f || s.hueShift != 0.0f;
     if (anyGradeExt)
         cb.flags |= FLAG_GRADE_EXT;
-    if (lutSize > 0 && s.lutInterp == 1)
+    if (lutActive && s.lutInterp == 1)
         cb.flags |= FLAG_LUT_TETRA;
     if (s.grainFilm && s.grainAmount > 0.001f)
         cb.flags |= FLAG_GRAIN_FILM;
     if (s.toneCurve == 8)
         cb.flags |= FLAG_RENODRT;
-    const bool anyGrade = s.exposure != 0.0f || s.temperature != 0.0f || s.tint != 0.0f ||
+    const float whiteBalance =
+        s.colorTempK > 0 ? std::max(-1.0f, std::min(1.0f, (6500.0f - static_cast<float>(s.colorTempK)) / 6500.0f))
+                         : s.temperature;
+    const bool anyGrade = s.exposure != 0.0f || whiteBalance != 0.0f || s.tint != 0.0f ||
                           s.brightness != 0.0f || s.contrast != 1.0f || s.saturation != 1.0f ||
-                          s.gamma != 1.0f || s.advancedColor || lutSize > 0 || s.toneCurve != 0 ||
+                          s.gamma != 1.0f || s.advancedColor || lutActive || s.toneCurve != 0 ||
                           anyGradeExt;
     const bool anySpatialExceptAutoHdr =
         s.sharpenAmount > 0.001f || s.clarity > 0.001f ||
@@ -2049,9 +2098,6 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
 
     cb.frame = static_cast<float>(frame & 0xFFFFFFu);
     cb.exposure = TuneExposure(s.exposure);
-    const float whiteBalance =
-        s.colorTempK > 0 ? std::max(-1.0f, std::min(1.0f, (6500.0f - static_cast<float>(s.colorTempK)) / 6500.0f))
-                         : s.temperature;
     cb.temperature = whiteBalance;
     cb.tint = s.tint;
     cb.brightness = TuneBrightness(s.brightness);
@@ -2158,7 +2204,7 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     cb.depthFogEnd = s.depthFogEnd;
     cb.depthSkyTint = depthOn ? s.depthSkyTint : 0.0f;
     cb.depthReversed = s.depthReversed ? 1.0f : 0.0f;
-    cb.depthAvailable = (depthOn && fmtFlags.depthAvailable) ? 1.0f : 0.0f;
+    cb.depthAvailable = ((depthOn || s.debugView == 3) && fmtFlags.depthAvailable) ? 1.0f : 0.0f;
     cb.depthNear = std::max(0.001f, s.depthNear);
     cb.depthFar = s.depthFar > cb.depthNear ? s.depthFar : 0.0f; // 0 = infinite
     cb.depthFocus = s.depthFocus;

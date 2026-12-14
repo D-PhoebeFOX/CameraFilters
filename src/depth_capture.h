@@ -19,6 +19,7 @@ struct Info {
     unsigned height = 0;
     DXGI_FORMAT srvFormat = DXGI_FORMAT_UNKNOWN;
     bool valid = false;
+    bool stateKnown = false;
 };
 
 // Installs the depth-view/command-list hooks once. Safe to call repeatedly.
@@ -30,7 +31,8 @@ void SetTargetSize(unsigned width, unsigned height);
 
 // Returns an AddRef'd SRV/resource and its description. The caller releases it.
 bool GetD3D11(ID3D11ShaderResourceView** srv, Info* info);
-bool GetD3D12(ID3D12Resource** resource, Info* info, D3D12_RESOURCE_STATES* state);
+bool GetD3D12(ID3D12Device* expectedDevice, ID3D12Resource** resource, Info* info,
+              D3D12_RESOURCE_STATES* state);
 
 // Human-readable capture status for the menu.
 const char* Status();

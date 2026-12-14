@@ -21,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 #include "hooks.h"
@@ -111,6 +112,9 @@ std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_swapChainColorSpace
 // when CameraFilters is not the caller, so our own PQ/SDR output switch does
 // not make us believe the game now renders in that space.
 std::unordered_map<IDXGISwapChain*, DXGI_COLOR_SPACE_TYPE> g_gameColorSpaces;
+// Only these chains were actually switched by CameraFilters. Restore this
+// bounded, sentinel-cleaned set; never walk stale pointers from the full cache.
+std::unordered_set<IDXGISwapChain*> g_pluginChangedColorSpaces;
 thread_local bool g_oursColorSpaceChange = false;
 std::atomic<bool> g_outputColorSpaceOverrideActive{ false };
 std::atomic<bool> g_colorSpaceDirty{ true };
@@ -372,13 +376,13 @@ HRESULT STDMETHODCALLTYPE SetColorSpace1Hook(IDXGISwapChain* This, DXGI_COLOR_SP
     HRESULT hr = fn ? fn(This, ColorSpace) : S_OK;
     if (SUCCEEDED(hr) && This) {
         std::lock_guard<std::mutex> lk(g_mutex);
+        const auto actual = g_swapChainColorSpaces.find(This);
+        const bool actualChanged = actual == g_swapChainColorSpaces.end() || actual->second != ColorSpace;
         g_swapChainColorSpaces[This] = ColorSpace;
         if (!g_oursColorSpaceChange) {
-            auto it = g_gameColorSpaces.find(This);
-            if (it == g_gameColorSpaces.end() || it->second != ColorSpace) {
-                g_gameColorSpaces[This] = ColorSpace;
+            g_gameColorSpaces[This] = ColorSpace;
+            if (actualChanged)
                 g_colorSpaceDirty.store(true, std::memory_order_release);
-            }
         }
     }
     return hr;
@@ -460,6 +464,7 @@ void ResetSwapChainState(IDXGISwapChain* sc)
         }
         g_swapChainColorSpaces.erase(sc);
         g_gameColorSpaces.erase(sc);
+        g_pluginChangedColorSpaces.erase(sc);
         g_swapChainLastPresentMs.erase(sc);
         if (g_filterSwapChain == sc)
             g_filterSwapChain = nullptr;
@@ -1817,6 +1822,7 @@ void Shutdown()
         g_vkQueueInfo.clear();
         g_swapChainColorSpaces.clear();
         g_gameColorSpaces.clear();
+        g_pluginChangedColorSpaces.clear();
         g_swapChainLastPresentMs.clear();
         g_primarySwapChain = nullptr;
         g_filterSwapChain = nullptr;
@@ -1912,31 +1918,8 @@ bool QueryGameSwapChainColorSpace(IDXGISwapChain* swapChain, DXGI_COLOR_SPACE_TY
         return false;
     std::lock_guard<std::mutex> lk(g_mutex);
     auto it = g_gameColorSpaces.find(swapChain);
-    if (it == g_gameColorSpaces.end()) {
-        // The game may have set its colour space before our hook existed, or
-        // never calls SetColorSpace1 at all. Capture the swap chain's own
-        // space once, before we override it, so "filter off" can restore the
-        // real game state instead of forcing SDR.
-        // MinGW's dxgi1_4.h omits IDXGISwapChain3::GetColorSpace1, so call the
-        // vtable entry directly (GetColorSpace1 = 36, SetColorSpace1 = 38).
-        IDXGISwapChain3* sc3 = nullptr;
-        if (SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&sc3))) && sc3) {
-            using GetColorSpace1Fn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain3*, DXGI_COLOR_SPACE_TYPE*);
-            void** vt = *reinterpret_cast<void***>(sc3);
-            DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
-            HRESULT hr = E_FAIL;
-            if (vt && vt[36])
-                hr = reinterpret_cast<GetColorSpace1Fn>(vt[36])(sc3, &cs);
-            sc3->Release();
-            if (SUCCEEDED(hr) && cs >= 0 && cs <= 40) {
-                g_gameColorSpaces[swapChain] = cs;
-                g_swapChainColorSpaces[swapChain] = cs;
-                *outColorSpace = cs;
-                return true;
-            }
-        }
+    if (it == g_gameColorSpaces.end())
         return false;
-    }
     *outColorSpace = it->second;
     return true;
 }
@@ -1986,7 +1969,10 @@ bool ColorSpaceMatches(bool pq)
         const auto it = g_swapChainColorSpaces.find(sc);
         return it != g_swapChainColorSpaces.end() && it->second == desired;
     };
-    return matches(g_primarySwapChain) && matches(g_filterSwapChain);
+    const bool match = matches(g_primarySwapChain) && matches(g_filterSwapChain);
+    if (match)
+        g_colorSpaceDirty.store(false, std::memory_order_release);
+    return match;
 }
 
 void ClearColorSpaceDirty()
@@ -2060,6 +2046,12 @@ bool SetAllSwapChainsColorSpace(bool pq)
         change.swapChain->Release();
 
     if (ok && !chains.empty()) {
+        {
+            std::lock_guard<std::mutex> lk(g_mutex);
+            for (const auto& change : chains)
+                if (change.attempted && change.previous != change.desired)
+                    g_pluginChangedColorSpaces.insert(change.swapChain);
+        }
         g_outputColorSpaceOverrideActive.store(true, std::memory_order_release);
         g_colorSpaceDirty.store(false, std::memory_order_release);
     } else if (!ok) {
@@ -2081,19 +2073,16 @@ bool RestoreGameSwapChainsColorSpace()
         DXGI_COLOR_SPACE_TYPE colorSpace;
         bool alreadySet;
     };
-    RestoreTarget targets[4] = {};
-    size_t targetCount = 0;
+    std::vector<RestoreTarget> targets;
     {
         std::lock_guard<std::mutex> lk(g_mutex);
-        auto addUnique = [&](IDXGISwapChain* sc) {
+        // Only restore chains that CameraFilters actually changed. The map
+        // uses raw pointers but each entry is removed by the swap-chain
+        // sentinel before object destruction; take a temporary reference while
+        // processing it outside the lock.
+        for (auto* sc : g_pluginChangedColorSpaces) {
             if (!sc)
-                return;
-            for (size_t i = 0; i < targetCount; ++i)
-                if (targets[i].swapChain == sc)
-                    return;
-            if (targetCount >= sizeof(targets) / sizeof(targets[0]))
-                return;
-
+                continue;
             DXGI_COLOR_SPACE_TYPE desired = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
             const auto game = g_gameColorSpaces.find(sc);
             if (game != g_gameColorSpaces.end())
@@ -2101,37 +2090,30 @@ bool RestoreGameSwapChainsColorSpace()
             const auto current = g_swapChainColorSpaces.find(sc);
             const bool alreadySet = current != g_swapChainColorSpaces.end() && current->second == desired;
             sc->AddRef();
-            targets[targetCount++] = { sc, desired, alreadySet };
-        };
-        addUnique(g_primarySwapChain);
-        addUnique(g_filterSwapChain);
-        // OptiScaler can create extra frame-generation swap chains. Restore any
-        // tracked chain that is still sitting in our PQ space so no chain keeps
-        // showing PQ while the filter is off.
-        for (const auto& kv : g_swapChainColorSpaces) {
-            if (targetCount >= sizeof(targets) / sizeof(targets[0]))
-                break;
-            if (kv.second == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
-                kv.second == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020)
-                addUnique(kv.first);
+            targets.push_back({ sc, desired, alreadySet });
         }
     }
 
-    bool ok = targetCount != 0;
-    for (size_t i = 0; i < targetCount; ++i) {
-        const auto& target = targets[i];
+    bool ok = true;
+    for (const auto& target : targets) {
+        bool restored = target.alreadySet;
         if (!target.alreadySet) {
             if (SetSwapChainColorSpace(target.swapChain, target.colorSpace)) {
                 logg::Write("HDR output: restored game colour space=%d", static_cast<int>(target.colorSpace));
+                restored = true;
             } else {
                 ok = false;
             }
+        }
+        if (restored) {
+            std::lock_guard<std::mutex> lk(g_mutex);
+            g_pluginChangedColorSpaces.erase(target.swapChain);
         }
         target.swapChain->Release();
     }
     // Keep retrying on later presents if a wrapper temporarily rejects the
     // restore; never leave an unfiltered frame in our PQ override.
-    if (ok || targetCount == 0)
+    if (ok || targets.empty())
         g_outputColorSpaceOverrideActive.store(false, std::memory_order_release);
     return ok;
 }

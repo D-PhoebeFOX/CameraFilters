@@ -68,7 +68,7 @@ void Decode(const float rgb[3], Format format, bool pq, bool scrgb, bool srgb, f
 } // namespace
 
 void SubmitTexture(const void* data, uint32_t rowPitch, uint32_t width, uint32_t height, Format format,
-                   bool pq, bool scrgb, bool srgb, float paperWhite)
+                   bool pq, bool scrgb, bool srgb, float paperWhite, bool exposureInput)
 {
     if (!data || width == 0 || height == 0 || rowPitch == 0)
         return;
@@ -127,7 +127,7 @@ void SubmitTexture(const void* data, uint32_t rowPitch, uint32_t width, uint32_t
             luma[y * kGrid + x] = Luma(lin[0], lin[1], lin[2]);
         }
     }
-    histogram::SubmitLuma(luma, kGrid * kGrid);
+    histogram::SubmitLuma(luma, kGrid * kGrid, exposureInput);
 }
 
 } // namespace luminance_readback

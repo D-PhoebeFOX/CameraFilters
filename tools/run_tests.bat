@@ -22,7 +22,7 @@ set "RUN=build_tmp\testrun"
 
 echo Building test hosts...
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_tuning.cpp -o "%RUN%\test_tuning.exe" || exit /b 1
-g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\histogram.cpp ^
     -o "%RUN%\test_cinematic.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
     -o "%RUN%\test_d3d11_shaders.exe" || exit /b 1
@@ -97,9 +97,17 @@ del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_d3d11_pixels.exe "" "d3d11_pixels"
 call :run test_d3d11_pixels.exe "histogram" "d3d11_histogram"
 call :run test_d3d11_pixels.exe "depth-fog" "d3d11_depth_fog"
+call :run test_d3d11_pixels.exe "depth-fog-mid" "d3d11_depth_fog_mid"
+call :run test_d3d11_pixels.exe "depth-fog-far" "d3d11_depth_fog_far"
 call :run test_d3d11_pixels.exe "depth-fog-near" "d3d11_depth_fog_near"
+call :run test_d3d11_pixels.exe "depth-off" "d3d11_depth_off"
+call :run test_d3d11_pixels.exe "depth-deny" "d3d11_depth_deny_srv"
 call :run test_d3d12_pixels.exe "depth-fog" "d3d12_depth_fog"
+call :run test_d3d12_pixels.exe "depth-fog-mid" "d3d12_depth_fog_mid"
+call :run test_d3d12_pixels.exe "depth-fog-far" "d3d12_depth_fog_far"
 call :run test_d3d12_pixels.exe "depth-fog-near" "d3d12_depth_fog_near"
+call :run test_d3d12_pixels.exe "depth-off" "d3d12_depth_off"
+call :run test_d3d12_pixels.exe "depth-deny" "d3d12_depth_deny_srv"
 call :run test_d3d12_pixels.exe "histogram" "d3d12_histogram"
 call :run test_d3d12_pixels.exe "histogram-hdr" "d3d12_histogram_hdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul

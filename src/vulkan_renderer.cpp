@@ -26,6 +26,7 @@
 #include "backends/imgui_impl_vulkan.h"
 
 #include "filter.h"
+#include "histogram.h"
 #include "hooks.h"
 #include "render.h"
 #include "display_info.h"
@@ -146,6 +147,32 @@ luminance_readback::Format ReadbackFormatFromVk(VkFormat fmt)
     return luminance_readback::Format::RGBA8;
 }
 
+void DisableUnimplementedVulkanEffects(Settings& s)
+{
+    s.depthEnabled = false;
+    s.depthFog = 0.0f;
+    s.depthSkyTint = 0.0f;
+    s.depthDofEnabled = false;
+    if (s.debugView == 3)
+        s.debugView = 0;
+    s.hudDebug = s.debugView == 1;
+    s.chromaAmount = 0.0f;
+    s.lensDistortion = 0.0f;
+    s.hdrSun = 0.0f;
+    s.anamorphic = 0.0f;
+    s.halation = 0.0f;
+    s.ditherAmount = 0.0f;
+    s.gamutExpand = 0.0f;
+}
+
+Settings VulkanSettings(Settings s)
+{
+    // This backend is still a two-pass LUT/grade/bloom/screen-DoF path. Do not
+    // silently advertise controls that the GLSL shaders do not implement.
+    DisableUnimplementedVulkanEffects(s);
+    return s;
+}
+
 class VkRenderer {
 public:
     ~VkRenderer() { Destroy(); }
@@ -185,7 +212,7 @@ private:
     bool CreateStaticObjects();
     bool CreatePipelinesForFormat(VkFormat scFmt, VkFormat internalFmt);
     void DestroyPipelines();
-    bool CreateTargets(VkQueue submitQueue);
+    bool CreateTargets(VkQueue submitQueue, bool bloomNeeded);
     void DestroyTargets();
     void RebuildSwapchain();
     void WaitAllSlots();
@@ -209,7 +236,7 @@ private:
     void WriteSet(VkDescriptorSet set, VkDeviceSize uboOffset, VkImageView tColor, VkImageView tLut,
                   VkImageView tBloom);
     void RefreshStaticDescriptorSets();
-    bool UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace);
+    bool UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace, const Settings& frameSettings);
 
     VkInstance instance_ = VK_NULL_HANDLE;
     VkPhysicalDevice phys_ = VK_NULL_HANDLE;
@@ -272,6 +299,7 @@ private:
     VkFramebuffer fbFull_ = VK_NULL_HANDLE;
     VkFramebuffer fbBloom0_ = VK_NULL_HANDLE;
     VkFramebuffer fbBloom1_ = VK_NULL_HANDLE;
+    bool bloomTargetsAllocated_ = false;
     VkSwapchainKHR sc_ = VK_NULL_HANDLE;
     VkFormat scFormat_ = VK_FORMAT_UNDEFINED;
     VkFormat internalFormat_ = VK_FORMAT_UNDEFINED;
@@ -280,9 +308,17 @@ private:
     void* histMap_ = nullptr;
     VkDeviceSize histSize_ = 0;
     bool histPending_ = false;
+    bool histCopyQueued_ = false;
+    bool histForExposure_ = false;
+    uint32_t histSlot_ = 0;
+    unsigned histSampleSerial_ = 0;
     bool histPq_ = false;
     bool histScRgb_ = false;
     bool histSrgb_ = false;
+    bool histInputPq_ = false;
+    bool histInputScRgb_ = false;
+    bool histInputSrgb_ = false;
+    bool histOutputPq_ = false;
     bool histVisible_ = false;
     unsigned histCounter_ = 0;
     VkColorSpaceKHR scColorSpace_ = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
@@ -696,16 +732,18 @@ void VkRenderer::WriteSet(VkDescriptorSet set, VkDeviceSize uboOffset, VkImageVi
 
 void VkRenderer::RefreshStaticDescriptorSets()
 {
-    if (!rt1View_ || !bloom0View_ || !bloom1View_)
+    if (!rt1View_)
         return;
     VkImageView lut = lutView_ ? lutView_ : white3dView_;
+    VkImageView bloom0 = bloom0View_ ? bloom0View_ : black2dView_;
+    VkImageView bloom1 = bloom1View_ ? bloom1View_ : black2dView_;
     for (uint32_t s = 0; s < kSlots; ++s) {
         const VkDeviceSize fullOff = static_cast<VkDeviceSize>(s * 2) * uboStride_;
         const VkDeviceSize halfOff = static_cast<VkDeviceSize>(s * 2 + 1) * uboStride_;
         WriteSet(slots_[s].setPass2, fullOff, rt1View_, lut, black2dView_);
-        WriteSet(slots_[s].setPass3, halfOff, bloom0View_, lut, black2dView_);
-        WriteSet(slots_[s].setPass4, halfOff, bloom1View_, lut, black2dView_);
-        WriteSet(slots_[s].setPass5, fullOff, rt1View_, lut, bloom0View_);
+        WriteSet(slots_[s].setPass3, halfOff, bloom0, lut, black2dView_);
+        WriteSet(slots_[s].setPass4, halfOff, bloom1, lut, black2dView_);
+        WriteSet(slots_[s].setPass5, fullOff, rt1View_, lut, bloom0);
     }
 }
 
@@ -946,7 +984,7 @@ bool VkRenderer::CreateStaticObjects()
     return true;
 }
 
-bool VkRenderer::CreateTargets(VkQueue submitQueue)
+bool VkRenderer::CreateTargets(VkQueue submitQueue, bool bloomNeeded)
 {
     DestroyTargets();
 
@@ -957,12 +995,14 @@ bool VkRenderer::CreateTargets(VkQueue submitQueue)
     if (!CreateImage(targetFmt, ext, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
                      &rt1Img_, &rt1Mem_))
         return false;
-    if (!CreateImage(targetFmt, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                     &bloom0Img_, &bloom0Mem_))
-        return false;
-    if (!CreateImage(targetFmt, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
-                     &bloom1Img_, &bloom1Mem_))
-        return false;
+    if (bloomNeeded) {
+        if (!CreateImage(targetFmt, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         &bloom0Img_, &bloom0Mem_))
+            return false;
+        if (!CreateImage(targetFmt, half, VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
+                         &bloom1Img_, &bloom1Mem_))
+            return false;
+    }
 
     VkImageViewCreateInfo iv = { VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     iv.viewType = VK_IMAGE_VIEW_TYPE_2D;
@@ -970,10 +1010,12 @@ bool VkRenderer::CreateTargets(VkQueue submitQueue)
     iv.subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
     iv.image = rt1Img_;
     vk.CreateImageView(device_, &iv, nullptr, &rt1View_);
-    iv.image = bloom0Img_;
-    vk.CreateImageView(device_, &iv, nullptr, &bloom0View_);
-    iv.image = bloom1Img_;
-    vk.CreateImageView(device_, &iv, nullptr, &bloom1View_);
+    if (bloomNeeded) {
+        iv.image = bloom0Img_;
+        vk.CreateImageView(device_, &iv, nullptr, &bloom0View_);
+        iv.image = bloom1Img_;
+        vk.CreateImageView(device_, &iv, nullptr, &bloom1View_);
+    }
 
     VkFramebufferCreateInfo fbci = { VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO };
     fbci.renderPass = rpOffscreen_;
@@ -983,12 +1025,14 @@ bool VkRenderer::CreateTargets(VkQueue submitQueue)
     fbci.height = ext.height;
     fbci.layers = 1;
     vk.CreateFramebuffer(device_, &fbci, nullptr, &fbFull_);
-    fbci.pAttachments = &bloom0View_;
-    fbci.width = half.width;
-    fbci.height = half.height;
-    vk.CreateFramebuffer(device_, &fbci, nullptr, &fbBloom0_);
-    fbci.pAttachments = &bloom1View_;
-    vk.CreateFramebuffer(device_, &fbci, nullptr, &fbBloom1_);
+    if (bloomNeeded) {
+        fbci.pAttachments = &bloom0View_;
+        fbci.width = half.width;
+        fbci.height = half.height;
+        vk.CreateFramebuffer(device_, &fbci, nullptr, &fbBloom0_);
+        fbci.pAttachments = &bloom1View_;
+        vk.CreateFramebuffer(device_, &fbci, nullptr, &fbBloom1_);
+    }
 
     // Transition bloom0Img_ once into SHADER_READ_ONLY_OPTIMAL so Pass 5's
     // descriptor is always in a valid layout even when bloom is disabled.
@@ -997,14 +1041,17 @@ bool VkRenderer::CreateTargets(VkQueue submitQueue)
     VkCommandBufferBeginInfo cbi = { VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
     vk.BeginCommandBuffer(uploadCb_, &cbi);
-    Transition(uploadCb_, bloom0Img_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
-               VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    if (bloomNeeded)
+        Transition(uploadCb_, bloom0Img_, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
+                   VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
+                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
     vk.EndCommandBuffer(uploadCb_);
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO };
     si.commandBufferCount = 1;
     si.pCommandBuffers = &uploadCb_;
     if (vk.QueueSubmit(submitQueue, 1, &si, uploadFence_) == VK_SUCCESS)
         vk.WaitForFences(device_, 1, &uploadFence_, VK_TRUE, UINT64_MAX);
+    bloomTargetsAllocated_ = bloomNeeded;
 
     // Host-visible buffer for the low-rate luminance histogram readback.
     const VkDeviceSize bpp = (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
@@ -1044,6 +1091,8 @@ void VkRenderer::DestroyTargets()
     histMem_ = VK_NULL_HANDLE;
     histSize_ = 0;
     histPending_ = false;
+    histCopyQueued_ = false;
+    bloomTargetsAllocated_ = false;
     if (fbBloom1_)
         vk.DestroyFramebuffer(device_, fbBloom1_, nullptr);
     fbBloom1_ = VK_NULL_HANDLE;
@@ -1185,7 +1234,7 @@ void VkRenderer::MaybeRefreshLut(VkQueue queue)
     RefreshStaticDescriptorSets();
 }
 
-bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
+bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace, const Settings& frameSettings)
 {
     shaders::CBFormatFlags fmtFlags;
     // Vulkan always reports a colour space for the swap chain, so it is never
@@ -1209,16 +1258,18 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace)
     // Vulkan cannot change the swap-chain colour space in place. Encode into
     // whatever the swap chain was created with; PQ only when it is already PQ.
     fmtFlags.outputPq = is10Bit && fmtFlags.isPq;
-    histPq_ = shaders::IsPqOutput(g_settings, fmtFlags);
-    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, histPq_, is10Bit,
+    histInputPq_ = fmtFlags.isPq;
+    histInputScRgb_ = fmtFlags.isScRgb;
+    histInputSrgb_ = fmtFlags.isSrgbUnorm;
+    histOutputPq_ = shaders::IsPqOutput(frameSettings, fmtFlags);
+    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, histOutputPq_, is10Bit,
                                 fmtFlags.displayHdr, fmtFlags.isScRgb);
-    histScRgb_ = fmtFlags.isScRgb;
-    histSrgb_ = fmtFlags.isSrgbUnorm;
 
     const float autoPeak = (dinfo.valid && dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : 1000.0f;
     const float peak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
     shaders::CB cbFull = {};
-    shaders::FillCB(cbFull, g_settings, frame_++, scExtent_.width, scExtent_.height, lutSize_, peak, fmtFlags);
+    shaders::FillCB(cbFull, frameSettings, frame_++, scExtent_.width, scExtent_.height, lutSize_, peak,
+                    fmtFlags, true);
     const bool bloomOn = (cbFull.flags & shaders::FLAG_BLOOM) != 0;
 
     const VkDeviceSize fullOff = static_cast<VkDeviceSize>(slotIndex * 2) * uboStride_;
@@ -1263,6 +1314,21 @@ void VkRenderer::RecordPasses(VkCommandBuffer cb, const FrameSlot& slot, uint32_
     // Swapchain image: PRESENT -> SHADER_READ
     Transition(cb, scImg, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, 0,
                VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    if (histCopyQueued_ && histForExposure_ && histBuf_ && histMap_) {
+        histPq_ = histInputPq_;
+        histScRgb_ = histInputScRgb_;
+        histSrgb_ = histInputSrgb_;
+        Transition(cb, scImg, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                   VK_ACCESS_SHADER_READ_BIT, VK_ACCESS_TRANSFER_READ_BIT,
+                   VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
+        VkBufferImageCopy region = {};
+        region.imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 };
+        region.imageExtent = { scExtent_.width, scExtent_.height, 1 };
+        vk.CmdCopyImageToBuffer(cb, scImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, histBuf_, 1, &region);
+        Transition(cb, scImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                   VK_ACCESS_TRANSFER_READ_BIT, VK_ACCESS_SHADER_READ_BIT,
+                   VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT);
+    }
 
     // Pass 1: grade -> rt1 (rpOffscreen_ automatically transitions rt1 to SHADER_READ_ONLY_OPTIMAL)
     FullScreenPass(cb, rpOffscreen_, fbFull_, psoFinal_, slot.setPass1, scExtent_);
@@ -1294,7 +1360,10 @@ void VkRenderer::RecordPasses(VkCommandBuffer cb, const FrameSlot& slot, uint32_
         ImGui_ImplVulkan_RenderDrawData(ImGui::GetDrawData(), cb);
     vk.CmdEndRenderPass(cb);
 
-    if (histVisible_ && histBuf_ && histMap_ && histSize_ > 0 && (++histCounter_ % 60) == 0) {
+    if (histCopyQueued_ && !histForExposure_ && histBuf_ && histMap_ && histSize_ > 0) {
+        histPq_ = histOutputPq_;
+        histScRgb_ = histInputScRgb_;
+        histSrgb_ = histInputSrgb_;
         Transition(cb, scImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, VK_ACCESS_TRANSFER_READ_BIT,
                    VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT);
@@ -1305,7 +1374,6 @@ void VkRenderer::RecordPasses(VkCommandBuffer cb, const FrameSlot& slot, uint32_
         Transition(cb, scImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                    VK_ACCESS_TRANSFER_READ_BIT, 0, VK_PIPELINE_STAGE_TRANSFER_BIT,
                    VK_PIPELINE_STAGE_ALL_COMMANDS_BIT);
-        histPending_ = true;
     } else {
         Transition(cb, scImg, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_LAYOUT_PRESENT_SRC_KHR,
                    VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
@@ -1371,6 +1439,8 @@ bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice devic
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (ready_)
         return true;
+    filter::SetGpuTimingSupported(false);
+    filter::SetGpuTimingMs(0.0f);
     instance_ = instance;
     phys_ = phys;
     device_ = device;
@@ -1393,7 +1463,8 @@ bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice devic
 
     if (sc_ != VK_NULL_HANDLE)
         RebuildSwapchain();
-    if (!CreateTargets(queue_))
+    const Settings initSettings = VulkanSettings(shaders::EffectiveSettings(g_settings));
+    if (!CreateTargets(queue_, initSettings.bloomEnabled && initSettings.bloomIntensity > 0.001f))
         return false;
 
     ready_ = true;
@@ -1413,11 +1484,14 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
         return original(queue, info);
 
     const bool menuOpen = menu::IsOpen();
-    histVisible_ = g_settings.hdrHistogram &&
-                   (g_settings.hdrMode == 1 || g_settings.hdrMode == 2) &&
-                   (menuOpen || opti_menu::Visible() || g_settings.forceFilter);
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
-                            (shaders::NeedsFilter(g_settings) || histVisible_);
+    const Settings vkBaseSettings = VulkanSettings(g_settings);
+    const bool outputHistogramRequested =
+        vkBaseSettings.hdrHistogram &&
+        (vkBaseSettings.hdrMode == 1 || vkBaseSettings.hdrMode == 2) &&
+        (menuOpen || opti_menu::Visible() || vkBaseSettings.forceFilter);
+    histVisible_ = vkBaseSettings.autoExposure || outputHistogramRequested;
+    const bool wantFilter = vkBaseSettings.enabled && !filter::CompareActive() &&
+                            (shaders::NeedsFilter(vkBaseSettings) || histVisible_);
     if (!wantFilter && g_guardArmed) {
         g_guardArmed = false;
         g_guardStable = false;
@@ -1446,15 +1520,17 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
             scExtent_ = cap->swapchainExtent;
             if (formatChanged) {
                 ShutdownImGui();
+                const Settings resizeSettings = VulkanSettings(shaders::EffectiveSettings(g_settings));
                 if (!CreatePipelinesForFormat(scFormat_,
-                                              g_settings.internalFp16 ? VK_FORMAT_R16G16B16A16_SFLOAT : scFormat_)) {
+                                              resizeSettings.internalFp16 ? VK_FORMAT_R16G16B16A16_SFLOAT : scFormat_)) {
                     sc_ = VK_NULL_HANDLE;
                     scFormat_ = VK_FORMAT_UNDEFINED;
                     return original(queue, info);
                 }
             }
             RebuildSwapchain();
-            if (!CreateTargets(queue)) {
+            const Settings resizeSettings = VulkanSettings(shaders::EffectiveSettings(g_settings));
+            if (!CreateTargets(queue, resizeSettings.bloomEnabled && resizeSettings.bloomIntensity > 0.001f)) {
                 sc_ = VK_NULL_HANDLE;
                 return original(queue, info);
             }
@@ -1469,6 +1545,52 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     uint32_t imageIndex = info->pImageIndices[0];
     if (imageIndex >= scImages_.size())
         return original(queue, info);
+
+    // Poll the prior readback without waiting. The fence is also used by the
+    // frame-slot ring, so it remains valid until that slot is reused.
+    if (histPending_ && histSlot_ < kSlots &&
+        vk.WaitForFences(device_, 1, &slots_[histSlot_].fence, VK_TRUE, 0) == VK_SUCCESS &&
+        histMap_ && histSize_ > 0) {
+        const VkDeviceSize bpp = (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
+        luminance_readback::SubmitTexture(histMap_, static_cast<uint32_t>(scExtent_.width * bpp),
+                                          scExtent_.width, scExtent_.height,
+                                          ReadbackFormatFromVk(scFormat_), histPq_, histScRgb_,
+                                          histSrgb_, g_settings.hdrPaperWhite, histForExposure_);
+        float medianLog2 = 0.0f;
+        if (histForExposure_ && histogram::PercentileLog2Input(0.50f, &medianLog2))
+            filter::SubmitAutoExposure(medianLog2, g_settings.autoExposureTarget,
+                                       g_settings.autoExposureStrength);
+        histPending_ = false;
+    }
+
+    histCopyQueued_ = histVisible_ && !histPending_ && (++histCounter_ % 60u == 0u);
+    if (histCopyQueued_) {
+        histForExposure_ = vkBaseSettings.autoExposure &&
+                           (!outputHistogramRequested || ((histSampleSerial_++ & 1u) == 0u));
+    }
+    Settings frameSettings = vkBaseSettings;
+    if (wantFilter)
+        frameSettings = VulkanSettings(shaders::EffectiveSettings(vkBaseSettings));
+    const bool needBloomTargets =
+        frameSettings.bloomEnabled && frameSettings.bloomIntensity > 0.001f;
+    if (wantFilter && needBloomTargets != bloomTargetsAllocated_) {
+        WaitAllSlots();
+        if (histPending_ && histSlot_ < kSlots && histMap_ && histSize_ > 0) {
+            const VkDeviceSize bpp = (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
+            luminance_readback::SubmitTexture(histMap_, static_cast<uint32_t>(scExtent_.width * bpp),
+                                              scExtent_.width, scExtent_.height,
+                                              ReadbackFormatFromVk(scFormat_), histPq_, histScRgb_,
+                                              histSrgb_, g_settings.hdrPaperWhite, histForExposure_);
+            float medianLog2 = 0.0f;
+            if (histForExposure_ && histogram::PercentileLog2Input(0.50f, &medianLog2))
+                filter::SubmitAutoExposure(medianLog2, g_settings.autoExposureTarget,
+                                           g_settings.autoExposureStrength);
+            histPending_ = false;
+        }
+        if (!CreateTargets(queue, needBloomTargets)) {
+            return original(queue, info);
+        }
+    }
 
     ImGuiContext* prevCtx = nullptr;
     if (menuOpen) {
@@ -1500,7 +1622,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
             g_guardArmed = true;
         }
         MaybeRefreshLut(queue);
-        bloomOn = UpdateUbo(curSlot, scColorSpace_);
+        bloomOn = UpdateUbo(curSlot, scColorSpace_, frameSettings);
 
         // Pass 1 samples the current swapchain image.
         VkImageView lut = lutView_ ? lutView_ : white3dView_;
@@ -1565,16 +1687,15 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
     si.pSignalSemaphores = &renderSem;
     vk.ResetFences(device_, 1, &slot.fence);
     if (vk.QueueSubmit(queue, 1, &si, slot.fence) != VK_SUCCESS)
+    {
+        histCopyQueued_ = false;
         return original(queue, info);
+    }
     slot.submitted = true;
-
-    if (histPending_ && histMap_ && histSize_ > 0) {
-        vk.WaitForFences(device_, 1, &slot.fence, VK_TRUE, UINT64_MAX);
-        const VkDeviceSize bpp = (scFormat_ == VK_FORMAT_R16G16B16A16_SFLOAT) ? 8u : 4u;
-        luminance_readback::SubmitTexture(histMap_, static_cast<uint32_t>(scExtent_.width * bpp), scExtent_.width,
-                                          scExtent_.height, ReadbackFormatFromVk(scFormat_), histPq_, histScRgb_,
-                                          histSrgb_, g_settings.hdrPaperWhite);
-        histPending_ = false;
+    if (histCopyQueued_) {
+        histSlot_ = curSlot;
+        histPending_ = true;
+        histCopyQueued_ = false;
     }
     if (wantFilter)
         filter::NotifyFilteredFrame();

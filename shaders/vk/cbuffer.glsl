@@ -538,26 +538,40 @@ vec3 SampleLutTetrahedral(vec3 c)
     vec3 p011 = (min(i0 + vec3(0.0, 1.0, 1.0), vec3(n - 1.0)) + 0.5) * o;
     vec3 p111 = (min(i0 + vec3(1.0, 1.0, 1.0), vec3(n - 1.0)) + 0.5) * o;
     vec3 c000 = textureLod(tLut, p000, 0.0).rgb;
-    vec3 c100 = textureLod(tLut, p100, 0.0).rgb;
-    vec3 c010 = textureLod(tLut, p010, 0.0).rgb;
-    vec3 c001 = textureLod(tLut, p001, 0.0).rgb;
-    vec3 c110 = textureLod(tLut, p110, 0.0).rgb;
-    vec3 c101 = textureLod(tLut, p101, 0.0).rgb;
-    vec3 c011 = textureLod(tLut, p011, 0.0).rgb;
-    vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
-
-    if (f.r > f.g)
+    if (f.r >= f.g)
     {
-        if (f.g > f.b)
+        if (f.g >= f.b) {
+            vec3 c100 = textureLod(tLut, p100, 0.0).rgb;
+            vec3 c110 = textureLod(tLut, p110, 0.0).rgb;
+            vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
             return c000 + f.r * (c100 - c000) + f.g * (c110 - c100) + f.b * (c111 - c110);
-        if (f.r > f.b)
+        }
+        if (f.r >= f.b) {
+            vec3 c100 = textureLod(tLut, p100, 0.0).rgb;
+            vec3 c101 = textureLod(tLut, p101, 0.0).rgb;
+            vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
             return c000 + f.r * (c100 - c000) + f.b * (c101 - c100) + f.g * (c111 - c101);
+        }
+        vec3 c001 = textureLod(tLut, p001, 0.0).rgb;
+        vec3 c101 = textureLod(tLut, p101, 0.0).rgb;
+        vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
         return c000 + f.b * (c001 - c000) + f.r * (c101 - c001) + f.g * (c111 - c101);
     }
-    if (f.b > f.g)
+    if (f.b >= f.g) {
+        vec3 c001 = textureLod(tLut, p001, 0.0).rgb;
+        vec3 c011 = textureLod(tLut, p011, 0.0).rgb;
+        vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
         return c000 + f.b * (c001 - c000) + f.g * (c011 - c001) + f.r * (c111 - c011);
-    if (f.b > f.r)
+    }
+    if (f.b >= f.r) {
+        vec3 c010 = textureLod(tLut, p010, 0.0).rgb;
+        vec3 c011 = textureLod(tLut, p011, 0.0).rgb;
+        vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
         return c000 + f.g * (c010 - c000) + f.b * (c011 - c010) + f.r * (c111 - c011);
+    }
+    vec3 c010 = textureLod(tLut, p010, 0.0).rgb;
+    vec3 c110 = textureLod(tLut, p110, 0.0).rgb;
+    vec3 c111 = textureLod(tLut, p111, 0.0).rgb;
     return c000 + f.g * (c010 - c000) + f.r * (c110 - c010) + f.b * (c111 - c110);
 }
 
@@ -579,6 +593,7 @@ vec3 ApplyLut(vec3 c, float hudGrade)
     bool scrgbContainer = (ubo.flags & FLAG_SCRGB) != 0 && ubo.lutSpace < 0.5;
     vec3 shaped = scrgbContainer ? FromDisplayLinear(ToDisplayLinearSCRGB(c)) : c;
     vec3 sampled = SampleLut(LutSpaceFromContainer(shaped));
+    sampled *= max(ubo.lutBrightness, 0.0);
     sampled = LutSpaceToContainer(sampled);
     if (scrgbContainer)
         sampled = FromDisplayLinearSCRGB(ToDisplayLinear(sampled));

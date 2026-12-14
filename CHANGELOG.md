@@ -1,3 +1,83 @@
+## v4.0.0 – 2026-12-14
+
+Stability, correctness and performance release built on The Automatic's review of
+3.1.2. Full item-by-item mapping: `docs/REVIEW_RESPONSE_4.0.0.md`.
+
+### Depth (experimental, still off by default)
+- Master switch `DepthEnable` (default 0). With it off, no DSV candidate scan,
+  no SRV, no barriers and no COM traffic; D3D11/D3D12 bind a legal dummy only.
+- D3D12 depth state is never guessed: the state is recorded from the resource
+  creation call and only full-subresource transitions update it; unknown-state,
+  `DENY_SHADER_RESOURCE` and other-device targets are rejected. The current
+  state is read every frame, not latched on first use.
+- Depth DSVs are keyed by resource (no duplicate refs for repeated views) and
+  re-resolved when the output size becomes known.
+- `D32_FLOAT_S8X24` scene depth and below-output-resolution rendering are
+  supported (NTE/UE5: 1972x1108 depth for 2560x1440 output).
+- Distance units are metres and pixels everywhere: near/far, fog start/end,
+  focus/range and max blur use one shared clamp (`src/depth_settings.h`); the
+  INI writes `DepthEnable`, `DepthNear`, `DepthFar` and the metric marker.
+- `DebugView=Depth` (3) is accepted, saved and acts as a depth consumer.
+- Tests assert 10 m (no fog), 72.5 m (half ramp), 80 m and 120 m (full) on both
+  D3D11 and D3D12, plus switch-off and deny-SRV no-op cases.
+
+### D3D12 correctness
+- Per-frame-slot depth SRV/resource/state, so an in-flight frame can never read a
+  descriptor that was just rewritten.
+- Back-buffer RTV/SRV cache is tied to an SRV-heap generation: a pipeline rebuild
+  (bloom toggle, FP16 change, shader hot reload) can no longer leave the current
+  back buffer without views.
+- The cached `IDXGISwapChain3` strong reference was removed; the back-buffer
+  index is queried per present.
+- Bloom half-resolution targets are allocated only when bloom is in the effective
+  plan; otherwise a legal dummy is bound.
+
+### HDR / colour management
+- Removed the guessed `GetColorSpace1` vtable slot. Only an observed
+  `SetColorSpace1` is trusted as the game declaration; otherwise the output is
+  chosen conservatively. A game re-declaring the same space no longer churns.
+- Restore walks only the chains CameraFilters actually changed (sentinel-cleaned
+  set), not arbitrary tracked pointers, and consumes the dirty flag when matched.
+- Redundant `SetColorSpace1` calls are skipped when every chain already matches.
+- AutoHDR's gain uses a wide screen-relative average and is capped at 1.35, which
+  removes the pumping/oversaturation reported on Wuthering Waves.
+
+### Auto exposure / histogram
+- Separate input and output histogram channels. Auto exposure consumes only the
+  input frame; the histogram UI consumes only the output frame.
+- D3D12 and Vulkan readbacks are non-blocking: the copy is checked on a later
+  present against its fence and skipped if not ready. No present-thread stall.
+- D3D11 uses the existing event query for both, alternating samples when both are
+  enabled, and never maps synchronously if the query is missing.
+- Format flags and paper white are captured at copy time, not re-derived at map.
+
+### Shading fixes
+- Two-pass no longer applies lens distortion, chromatic aberration, depth DoF,
+  depth fog, HDR sun, anamorphic, halation or dither twice. The first pass builds
+  a clean graded source; the composite owns the screen-space effects once.
+- RenoDRT hue correction > 0.001 now runs (1.0 is a real operation).
+- Kelvin-only white balance now enables the filter instead of being bypassed.
+- LUT strength 0 removes the LUT flag, HUD consumers and sampling.
+
+### Performance
+- Effective settings (additive quality + adaptive tier) are resolved once per
+  frame and shared by resource planning and shader constants for D3D11/D3D12/
+  Vulkan, so the internal format matches the tier that actually renders.
+- Adaptive quality never exceeds the requested tier, resets when GPU timing is
+  unavailable/stale, and clamps during cooldown.
+- Bloom Gaussian uses bilinear weight pairing (5→3 taps per axis at radius 1).
+- Tetrahedral LUT samples only the four vertices of the active tetrahedron.
+- FP16 support is cached per device (D3D11/D3D12).
+- Vulkan masks controls its shaders do not implement and now honours
+  `LutBrightness`.
+
+### Credits
+- The Automatic for the full 3.1.2 review, the v1.1.3 hardening PR, the OpenRR-ASI
+  CJK font workaround and years of OptiScaler plugin API documentation.
+- Matheus Ferreira de Souza for the v2.2.1 review that shaped v3.0.0.
+- crosire/ReShade, AMD FidelityFX and the OptiScaler contributors for the ideas
+  and APIs referenced throughout.
+
 # Changelog
 
 ## v3.1.2 — 2026-12-06

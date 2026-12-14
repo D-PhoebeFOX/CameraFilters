@@ -7,13 +7,17 @@ layout(location = 0) out vec4 outColor;
 
 void main()
 {
-    const float weights[5] = float[5](0.227027, 0.1945946, 0.1216216, 0.054054, 0.016216);
-    vec3 c = textureLod(tColor, vUv, 0.0).rgb * weights[0];
-    for (int i = 1; i < 5; ++i)
-    {
-        vec2 off = vec2(0.0, ubo.texelSize.y * float(i) * ubo.bloomRadius);
-        c += textureLod(tColor, vUv + off, 0.0).rgb * weights[i];
-        c += textureLod(tColor, vUv - off, 0.0).rgb * weights[i];
-    }
+    const float w0 = 0.227027;
+    const float w1 = 0.3162162;
+    const float o1 = 1.3846154;
+    const float w2 = 0.070270;
+    const float o2 = 3.2307692;
+    vec3 c = textureLod(tColor, vUv, 0.0).rgb * w0;
+    vec2 off1 = vec2(0.0, ubo.texelSize.y * o1 * ubo.bloomRadius);
+    vec2 off2 = vec2(0.0, ubo.texelSize.y * o2 * ubo.bloomRadius);
+    c += textureLod(tColor, vUv + off1, 0.0).rgb * w1;
+    c += textureLod(tColor, vUv - off1, 0.0).rgb * w1;
+    c += textureLod(tColor, vUv + off2, 0.0).rgb * w2;
+    c += textureLod(tColor, vUv - off2, 0.0).rgb * w2;
     outColor = vec4(c, 1.0);
 }

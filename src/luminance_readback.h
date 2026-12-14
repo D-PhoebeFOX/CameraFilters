@@ -20,7 +20,7 @@ enum class Format {
 };
 
 void SubmitTexture(const void* data, uint32_t rowPitch, uint32_t width, uint32_t height, Format format,
-                   bool pq, bool scrgb, bool srgb, float paperWhite);
+                   bool pq, bool scrgb, bool srgb, float paperWhite, bool exposureInput = false);
 
 } // namespace luminance_readback
 } // namespace cfx
