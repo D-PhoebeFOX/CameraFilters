@@ -56,3 +56,4 @@ if not errorlevel 1 (
 )
 echo.
 echo Built CameraFilters.asi
+exit /b 0
