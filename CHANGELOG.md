@@ -65,7 +65,7 @@ Stability, correctness and performance release built on The Automatic's review o
   Vulkan, so the internal format matches the tier that actually renders.
 - Adaptive quality never exceeds the requested tier, resets when GPU timing is
   unavailable/stale, and clamps during cooldown.
-- Bloom Gaussian uses bilinear weight pairing (5→3 taps per axis at radius 1).
+- Bloom Gaussian uses bilinear weight pairing (5 to 3 taps per axis at radius 1).
 - Tetrahedral LUT samples only the four vertices of the active tetrahedron.
 - FP16 support is cached per device (D3D11/D3D12).
 - Vulkan masks controls its shaders do not implement and now honours

@@ -1,4 +1,4 @@
-﻿## CameraFilters v4.0.0 (2026-12-14)
+## CameraFilters v4.0.0 (2026-12-14)
 
 Stability, correctness and performance release based on **The Automatic's** full
 review of 3.1.2. Compared with the 3.1.2 branch, this release fixes the review's
@@ -47,7 +47,7 @@ performance items.
 **Performance**
 - One effective-settings plan per frame for D3D11/D3D12/Vulkan.
 - Adaptive tier clamped to the request and reset when timing is unavailable.
-- Bilinear-paired bloom taps (5→3 per axis at radius 1).
+- Bilinear-paired bloom taps (5 to 3 per axis at radius 1).
 - Four-corner tetrahedral LUT sampling.
 - Cached FP16 support checks; Vulkan masks unsupported controls and honours
   LUT brightness.
