@@ -915,6 +915,33 @@ void SetTargetSize(unsigned width, unsigned height)
 {
     g_targetW.store(width, std::memory_order_relaxed);
     g_targetH.store(height, std::memory_order_relaxed);
+    // Turning the depth effects off must also drop the cached capture, not only
+    // stop using it: otherwise the last scene depth (and its SRV) stays alive
+    // for the rest of the session. Called once per present, so guard the lock.
+    static std::atomic<bool> s_released{ true };
+    if (DepthEffectsEnabled()) {
+        s_released.store(false, std::memory_order_relaxed);
+        return;
+    }
+    if (s_released.exchange(true, std::memory_order_relaxed))
+        return;
+    std::lock_guard<std::mutex> lk(g_mutex);
+    if (g_active11) {
+        g_active11->Release();
+        g_active11 = nullptr;
+        g_activeInfo11 = Info{};
+    }
+    if (g_active12) {
+        g_active12->Release();
+        g_active12 = nullptr;
+    }
+    if (g_activeDevice12) {
+        g_activeDevice12->Release();
+        g_activeDevice12 = nullptr;
+    }
+    g_activeInfo12 = Info{};
+    g_activeState12 = static_cast<D3D12_RESOURCE_STATES>(0);
+    g_status = "depth: inactive";
 }
 
 } // namespace depth

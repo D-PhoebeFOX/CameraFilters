@@ -1,4 +1,4 @@
-## CameraFilters v4.0.0 (2026-12-14)
+﻿## CameraFilters v4.0.0 (2026-12-14)
 
 Stability, correctness and performance release based on **The Automatic's** full
 review of 3.1.2. Compared with the 3.1.2 branch, this release fixes the review's
@@ -56,7 +56,7 @@ performance items.
 
 ```
 CameraFilters.asi SHA-256
-AB792F3FA946BA37F24D6E8785977959B8EC81995F8DB684E382AEB880B259F4
+9F02C6CABDD811CE280CCF78809FD8EA4E11306A6C65EB2334C6FE7018456CBC
 ```
 
 Asset: `CameraFilters-v4.0.0-win64.zip` (ASI, example INI, docs, review response).

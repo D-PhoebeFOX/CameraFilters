@@ -306,6 +306,7 @@ private:
     // Back buffer resources the per-index descriptors currently point at.
     ID3D12Resource* bbRes_[kMaxBuffers] = {};
     UINT64 srvHeapGeneration_ = 0;
+    bool depthWasConsumer_ = false;
     UINT64 bbDescriptorGeneration_[kMaxBuffers] = {};
     UINT w_ = 0;
     UINT h_ = 0;
@@ -1049,7 +1050,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
             depthNow->Release();
         }
         depthState_[slot] = depthState;
-    } else if (depthConsumer) {
+    } else {
         if (depthNow)
             depthNow->Release();
         if (depthRes_[slot]) {
@@ -1059,7 +1060,21 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
             if (depthDummy_)
                 dev_->CreateShaderResourceView(depthDummy_, nullptr, DepthSrvCpu(slot));
         }
+        // The switch was turned off: release every slot's cached scene depth so
+        // "off" really means no 14 MB targets kept alive per in-flight frame.
+        if (!depthConsumer && depthWasConsumer_) {
+            for (int i = 0; i < kSlots; ++i) {
+                if (!depthRes_[i])
+                    continue;
+                ReleaseIf(depthRes_[i]);
+                depthInfo_[i] = cfx::depth::Info{};
+                depthState_[i] = static_cast<D3D12_RESOURCE_STATES>(0);
+                if (depthDummy_)
+                    dev_->CreateShaderResourceView(depthDummy_, nullptr, DepthSrvCpu(static_cast<UINT>(i)));
+            }
+        }
     }
+    depthWasConsumer_ = depthConsumer;
     fmtFlags.depthAvailable = depthOk;
 
     shaders::FillCB(cbFull, s, frame_++, w, h, lutSize_, effectivePeak, fmtFlags, true);
