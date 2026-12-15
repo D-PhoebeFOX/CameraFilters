@@ -219,5 +219,15 @@ bool CanMergeAutoHdr(const Settings& s);
 // HDR10/AutoHDR. Shared by FillCB and the histogram readback paths.
 bool IsPqOutput(const Settings& s, const CBFormatFlags& fmtFlags);
 
+// RenoDRT hue correction only changes pixels on the per-channel tone-map path
+// (RenoDrtScaling != 0). With the default luminance-preserving scaling the
+// output is a scalar multiple of the input, so OkLab chroma stays parallel and
+// the hue correction is an exact identity; the shader skips the whole chroma
+// block there. Keep this predicate and the HLSL/GLSL condition in sync.
+inline bool RenoDrtHueActive(float hueCorrection, int scaling)
+{
+    return scaling != 0 && hueCorrection > 0.001f;
+}
+
 } // namespace shaders
 } // namespace cfx

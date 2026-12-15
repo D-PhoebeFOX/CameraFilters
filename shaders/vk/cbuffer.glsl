@@ -459,7 +459,11 @@ vec3 RenoDrtFull(vec3 c, float peakRel, float midGray, float exposureGain,
         result = c * scale;
     }
 
-    if (dechroma > 0.001 || abs(saturation - 1.0) > 0.001 || hueCorrection > 0.001) {
+    // Hue correction is the identity on the luminance-preserving scaling path
+    // (output = k * input keeps OkLab a/b parallel), so only run it with
+    // per-channel tone mapping.
+    bool hueActive = hueCorrection > 0.001 && scaling > 0.5;
+    if (dechroma > 0.001 || abs(saturation - 1.0) > 0.001 || hueActive) {
         bool useIctcp = hueMethod > 0.5;
         vec3 lab = useIctcp ? RenoDrtIctcpFromBT709(result) : RenoDrtOkLabFromBT709(result);
         if (dechroma > 0.001) {
@@ -467,7 +471,7 @@ vec3 RenoDrtFull(vec3 c, float peakRel, float midGray, float exposureGain,
             lab.yz *= mix(1.0, 0.0, t);
         }
         lab.yz *= saturation;
-        if (hueCorrection > 0.001) {
+        if (hueActive) {
             vec3 srcLab = useIctcp ? RenoDrtIctcpFromBT709(c) : RenoDrtOkLabFromBT709(c);
             float pre = length(lab.yz);
             lab.yz = mix(lab.yz, srcLab.yz, clamp(hueCorrection, 0.0, 1.0));

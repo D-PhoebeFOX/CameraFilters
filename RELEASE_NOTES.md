@@ -1,3 +1,47 @@
+## CameraFilters v4.0.1 (2026-12-15)
+
+Performance hotfix: restores the 3.1.2 frame rate and adds two exact shader fast
+paths. No feature or UI changes.
+
+### Why 4.0.0 dropped ~20 fps
+The 4.0.0 RenoDRT fix made `hueCorrection = 1.0` enter the OkLab/ICtCp chroma
+block on every pixel. Since RenoDRT (`ToneCurve=8`) and `RenoDrtHueCorrection=1`
+are the defaults, every default pixel ran three colour-space transforms ? forward
+OkLab of the output, forward OkLab of the source, inverse OkLab ? about nine
+`pow`/cube-root operations per pixel (or PQ pairs with ICtCp). That was the cost.
+
+### Fix
+Hue correction only changes an image on the per-channel tone-map path
+(`RenoDrtScaling != 0`). On the default luminance-preserving scaling the output
+is `k ? input`, so OkLab chroma stays parallel to the source and the hue lerp +
+length restore is the identity for any hue value. The chroma block now runs only
+when it can change pixels: `dechroma > 0`, `saturation != 1`, or
+`hueCorrection > 0.001 && scaling > 0.5`. Defaults skip it again; "full hue
+correction" still works with per-channel RenoDRT tone mapping on D3D11, D3D12
+and Vulkan.
+
+### Extra win
+The default 9-tap HUD mask now skips its four outer-ring taps when the inner
+luminance range is ? 0.05 (the range smoothstep is exactly zero there). Flat
+scene pixels ? most of a frame ? now cost 5 taps instead of 9, with identical
+output.
+
+### Package
+
+```
+CameraFilters.asi SHA-256
+F8E42FF53A929F110781D27467A8D83A5DAE6D1C7C26329192FED77672644D68
+```
+
+Asset: `CameraFilters-v4.0.1-win64.zip` (ASI, example INI, docs, review response,
+performance investigation).
+
+### Verified
+- `tools\run_tests.bat`: **75/75 PASS**, including new regression guards for the
+  RenoDRT gating and the HUD early-out.
+- `build_mingw.bat` and `tools\build_vk_shaders.bat` succeed.
+
+Full detail: `docs/PERF_4.0.1.md`.
 ## CameraFilters v4.0.0 (2026-12-14)
 
 Stability, correctness and performance release based on **The Automatic's** full

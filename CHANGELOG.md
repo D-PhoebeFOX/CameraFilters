@@ -1,3 +1,43 @@
+## v4.0.1 ? 2026-12-15
+
+Frame-time regression fix + two exact shader fast paths.
+
+### Why 4.0.0 was slower than 3.1.2
+- The 4.0.0 review fix "RenoDRT hue correction 1.0 must run" made
+  `hueCorrection > 0.001` a trigger for the whole OkLab/ICtCp chroma block.
+  Because `ToneCurve=8` (RenoDRT) and `RenoDrtHueCorrection=1.0` are the
+  defaults, **every default pixel** then ran three colour-space transforms
+  (forward OkLab of the tone-mapped pixel, forward OkLab of the source, inverse
+  OkLab; nine `pow`/cube-root ops per pixel, or PQ encode/decode pairs with
+  ICtCp). That is the ~20 fps drop reported across games.
+
+### Fix (mathematically exact, not an approximation)
+- Hue correction only changes pixels on the **per-channel tone-map path**
+  (`RenoDrtScaling != 0`). With the default luminance-preserving scaling the
+  tone-mapped output is `k * input`, so OkLab `a/b` of the output are exactly
+  parallel to the source; the hue lerp followed by the length restore returns
+  the original chroma for any `hueCorrection` value. The shader now runs the
+  chroma block only when `dechroma`, `saturation != 1`, or
+  `hueCorrection > 0.001 && scaling > 0.5`. Default settings skip the block
+  completely again, while "full hue correction" still works with per-channel
+  RenoDRT tone mapping (D3D11, D3D12 and Vulkan GLSL).
+- Regression guard: `tools/test_cinematic.cpp` checks the default is inactive,
+  the per-channel path is active, and the shipped HLSL contains the gating.
+
+### Additional optimization
+- `HudThin` (9-tap HUD mask, enabled by default via HUD protection) now returns
+  before sampling the four outer-ring taps when the inner luminance range is
+  <= 0.05. The range smoothstep is exactly zero there, so the result is
+  unchanged; smooth scene pixels (most of a frame) now cost 5 taps instead of 9.
+- All 4.0.0 optimizations remain: 3-tap-per-axis bloom blur, four-corner
+  tetrahedral LUT, non-blocking histogram readback, LUT-0 bypass, on-demand
+  half-res bloom targets, cached FP16 support checks.
+
+### Verification
+- `tools\run_tests.bat`: **75/75 PASS** (including the new RenoDRT gating and
+  HUD fast-path guards).
+- `tools\build_vk_shaders.bat` + `build_mingw.bat` succeed.
+
 ## v4.0.0 – 2026-12-14
 
 Stability, correctness and performance release built on The Automatic's review of

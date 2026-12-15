@@ -799,13 +799,17 @@ float3 RenoDrtFull(float3 c, float peakRel, float midGray, float exposureGain,
         output = c * scale;
     }
 
-    // Neutral chroma controls: skip the OkLab/ICtCp round trip. The old
-    // condition treated hueCorrection == 1 as active, so every default
-    // RenoDRT pixel paid two colour-space transforms (plus six pow/cube ops)
-    // for a no-op.
+    // Neutral chroma controls: skip the OkLab/ICtCp round trip entirely.
+    // Hue correction is only meaningful on the per-channel tone-map path
+    // (scaling > 0.5). With the default luminance-preserving scaling the output
+    // is k * input, so OkLab a/b are exactly parallel to the source and the
+    // hue lerp + length restore is the identity for any hueCorrection. Keeping
+    // 1.0 "active" there made every default RenoDRT pixel pay three colour-space
+    // transforms (nine pow/cube ops) for a no-op: that was the 4.0.0 slowdown.
+    const bool hueActive = hueCorrection > 0.001f && scaling > 0.5f;
     const bool chromaActive = dechroma > 0.001f ||
                               abs(saturation - 1.0f) > 0.001f ||
-                              hueCorrection > 0.001f;
+                              hueActive;
     if (chromaActive) {
         const bool useIctcp = hueMethod > 0.5;
         float3 lab = useIctcp ? RenoDrtIctcpFromBT709(output) : RenoDrtOkLabFromBT709(output);
@@ -814,7 +818,7 @@ float3 RenoDrtFull(float3 c, float peakRel, float midGray, float exposureGain,
             lab.yz *= lerp(1.0, 0.0, t);
         }
         lab.yz *= saturation;
-        if (hueCorrection > 0.001) {
+        if (hueActive) {
             float3 srcLab = useIctcp ? RenoDrtIctcpFromBT709(c) : RenoDrtOkLabFromBT709(c);
             float pre = length(lab.yz);
             lab.yz = lerp(lab.yz, srcLab.yz, saturate(hueCorrection));
@@ -1222,6 +1226,13 @@ float HudThin(float2 uv)
         v = SampleLuma(uv + float2( 0.0, -5.0) * t); mn = min(mn, v); mx = max(mx, v);
     }
 
+    float range = mx - mn;
+    // The range factor is exactly zero at or below 0.05, so flat pixels can
+    // skip the outer ring entirely. This is exact (not an approximation): most
+    // of a frame is smooth scene detail, not text.
+    if (range <= 0.05)
+        return 0.0;
+
     // Outer ring at 12 px (axes only): a flat ring means a short glyph, a
     // high-contrast ring means a long edge, which the edge band handles instead.
     float o0 = SampleLuma(uv + float2( 12.0,  0.0) * t);
@@ -1233,7 +1244,6 @@ float HudThin(float2 uv)
     float outerMin = min(min(o0, o1), min(o2, o3));
     float outerRange = outerMax - outerMin;
 
-    float range = mx - mn;
     // Wider smoothsteps keep partial values on the feather instead of snapping.
     return smoothstep(0.03, 0.22, abs(c0 - outerAvg)) *
            smoothstep(0.05, 0.30, range) *

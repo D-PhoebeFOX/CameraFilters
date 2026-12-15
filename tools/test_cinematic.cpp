@@ -3,6 +3,7 @@
 // the shader and renderer are edited independently.
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "filter.h"
 #include "depth_settings.h"
@@ -215,6 +216,22 @@ int main()
     const bool outputReady = histogram::PercentileLog2(0.5f, &outputMedian);
     check("histogram-independent-channels",
           inputReady && outputReady && inputMedian < outputMedian - 2.0f);
+
+    // Performance regression guard: the default RenoDRT settings (hue
+    // correction 1.0, luminance-preserving scaling) must not run the OkLab /
+    // ICtCp round trip. Hue correction is only active on per-channel scaling.
+    Settings renoDefault;
+    check("reno-hue-default-inactive",
+          !RenoDrtHueActive(renoDefault.renoDrtHueCorrection, renoDefault.renoDrtScaling));
+    check("reno-hue-perchannel-active", RenoDrtHueActive(1.0f, 1));
+    check("reno-hue-zero-inactive", !RenoDrtHueActive(0.0f, 1));
+    check("reno-default-no-chroma-work",
+          renoDefault.renoDrtDechroma <= 0.001f && !RenoDrtHueActive(1.0f, 0) &&
+              renoDefault.renoDrtScaling == 0);
+    check("shader-hue-gated-by-scaling",
+          std::strstr(kPsFinal, "hueCorrection > 0.001f && scaling > 0.5f") != nullptr);
+    check("shader-hud-early-out-before-ring",
+          std::strstr(kPsFinal, "if (range <= 0.05)") != nullptr);
 
     // Neutral settings must stay off the hot path.
     Settings neutral;
