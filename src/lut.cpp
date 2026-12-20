@@ -208,7 +208,7 @@ uint64_t HashBakedParams(const Settings& s, bool linearSpace, bool hdrContent)
 
 bool BakedGradeEligible(const Settings& s, bool linearSpace, bool hdrContent)
 {
-    if (s.internalLutMode <= 0 || hdrContent || s.autoExposure)
+    if (s.internalLutMode <= 0 || hdrContent || (s.autoExposure && s.autoExposureStrength > 0.001f))
         return false;
     if (!g_lut.data.empty() && s.lutStrength > 0.001f)
         return false; // user .cube LUT owns the LUT slot

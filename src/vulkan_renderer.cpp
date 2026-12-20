@@ -326,6 +326,8 @@ private:
     bool histPending_ = false;
     bool histCopyQueued_ = false;
     bool histForExposure_ = false;
+    bool exposureActive_ = false;
+    bool discardExposure_ = false;
     uint32_t histSlot_ = 0;
     unsigned histSampleSerial_ = 0;
     bool histPq_ = false;
@@ -1648,6 +1650,12 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
         (menuOpen || opti_menu::Visible() || vkBaseSettings.forceFilter);
     histVisible_ = autoExposureOn || outputHistogramRequested;
     const Settings vkEffSettings = VulkanSettings(shaders::EffectiveSettings(vkBaseSettings));
+    if (autoExposureOn != exposureActive_) {
+        exposureActive_ = autoExposureOn;
+        filter::ResetAutoExposure();
+        discardExposure_ = histPending_ && histForExposure_;
+        lastLumSampleMs_ = 0;
+    }
     const bool enabledNow = vkBaseSettings.enabled && !filter::CompareActive();
     const bool filterNeeded = enabledNow && shaders::NeedsFilter(vkEffSettings);
     const bool histWanted = enabledNow && histVisible_;
@@ -1718,7 +1726,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
                                            luminance_readback::kLumaGrid * luminance_readback::kLumaGrid,
                                            histForExposure_);
         float medianLog2 = 0.0f;
-        if (histForExposure_ && histogram::PercentileLog2Input(0.50f, &medianLog2))
+        if (autoExposureOn && histForExposure_ && !discardExposure_ && histogram::PercentileLog2Input(0.50f, &medianLog2))
             filter::SubmitAutoExposure(medianLog2, g_settings.autoExposureTarget,
                                        g_settings.autoExposureStrength);
         histPending_ = false;
@@ -1730,6 +1738,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
                           filter::LuminanceSampleDue(nowMs, lastLumSampleMs_,
                                                      filter::LuminanceSampleIntervalMs(autoExposureOn));
         if (histCopyQueued_) {
+            discardExposure_ = false;
             histForExposure_ = autoExposureOn && (!outputHistogramRequested || ((histSampleSerial_++ & 1u) == 0u));
         }
     }
@@ -1747,7 +1756,7 @@ VkResult VkRenderer::Present(VkQueue queue, const VkPresentInfoKHR* info, PFN_vk
                                                luminance_readback::kLumaGrid * luminance_readback::kLumaGrid,
                                                histForExposure_);
             float medianLog2 = 0.0f;
-            if (histForExposure_ && histogram::PercentileLog2Input(0.50f, &medianLog2))
+            if (autoExposureOn && histForExposure_ && !discardExposure_ && histogram::PercentileLog2Input(0.50f, &medianLog2))
                 filter::SubmitAutoExposure(medianLog2, g_settings.autoExposureTarget,
                                            g_settings.autoExposureStrength);
             histPending_ = false;

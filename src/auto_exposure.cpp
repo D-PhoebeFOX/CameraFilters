@@ -110,7 +110,7 @@ void ResetAutoExposure()
     g_targetLog.store(0.0f, std::memory_order_relaxed);
     g_currentLog.store(0.0f, std::memory_order_relaxed);
     g_lastExposureQpc.store(0, std::memory_order_relaxed);
-    ResetGpuBudgetState();
+
 }
 
 void SetGpuTimingMs(float ms)

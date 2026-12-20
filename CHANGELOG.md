@@ -1,3 +1,10 @@
+## CameraFilters v4.1.1 (2026-12-21)
+
+- Zero auto exposure strength now removes residual gain immediately and allows internal LUT baking again.
+- DX11, DX12 and Vulkan clear old adaptation and ignore pending exposure samples when switching auto exposure.
+- Hidden HDR histograms no longer take alternating exposure samples during normal DX11/DX12 playback.
+- Resetting exposure preserves the GPU budget controller's quality step.
+
 ## v4.1.0 - 2026-12-21
 
 Performance, stability and rendering release based on the Codex static review.

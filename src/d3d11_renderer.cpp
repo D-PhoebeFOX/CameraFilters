@@ -207,6 +207,8 @@ private:
     ID3D11Query* histEvent_ = nullptr;
     bool histPending_ = false;
     bool histForExposure_ = false;
+    bool exposureActive_ = false;
+    bool discardExposure_ = false;
     unsigned long long lastLumSampleMs_ = 0;
     unsigned histSampleSerial_ = 0;
 
@@ -1116,6 +1118,12 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     const bool histVisible = histSetting && (autoExposureOn || wantMenu || opti_menu::Visible() ||
                                              g_settings.forceFilter);
     const Settings frameSettings = shaders::EffectiveSettings(g_settings);
+    if (autoExposureOn != exposureActive_) {
+        exposureActive_ = autoExposureOn;
+        filter::ResetAutoExposure();
+        discardExposure_ = histPending_ && histForExposure_;
+        lastLumSampleMs_ = 0;
+    }
     const bool enabledNow = g_settings.enabled && !filter::CompareActive();
     const bool filterNeeded = enabledNow && shaders::NeedsFilter(frameSettings);
     const bool histSampling = enabledNow && histVisible && !windowMinimized_;
@@ -1168,7 +1176,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
                                                luminance_readback::kLumaGrid * luminance_readback::kLumaGrid,
                                                histForExposure_);
             float avgLog2 = 0.0f;
-            if (histForExposure_ && histogram::PercentileLog2Input(0.50f, &avgLog2))
+            if (autoExposureOn && histForExposure_ && !discardExposure_ && histogram::PercentileLog2Input(0.50f, &avgLog2))
                 filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
                                            g_settings.autoExposureStrength);
             ctx->Unmap(lumaStaging_, 0);
@@ -1259,7 +1267,8 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             if (histSampling && !histPending_ && histEvent_ &&
                 filter::LuminanceSampleDue(nowMs, lastLumSampleMs_,
                                            filter::LuminanceSampleIntervalMs(autoExposureOn))) {
-                const bool outputHistRequested = g_settings.hdrHistogram && (hdrMode == 1 || hdrMode == 2);
+                discardExposure_ = false;
+                const bool outputHistRequested = (uiVisible || g_settings.forceFilter) && g_settings.hdrHistogram && (hdrMode == 1 || hdrMode == 2);
                 const bool sampleForExposure =
                     autoExposureOn && (!outputHistRequested || ((histSampleSerial_++ & 1u) == 0u));
                 lumaCapture = sampleForExposure ? 1 : 2;

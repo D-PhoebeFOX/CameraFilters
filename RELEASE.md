@@ -8,8 +8,8 @@ is attached to the GitHub release (or published as a `dist/` artifact).
 Edit `src/version.h`:
 
 ```cpp
-#define CFX_VERSION "4.1.0"
-#define CFX_VERSION_TAG "v4.1.0"
+#define CFX_VERSION "4.1.1"
+#define CFX_VERSION_TAG "v4.1.1"
 ```
 
 Update `CHANGELOG.md` with the new section.
@@ -61,7 +61,7 @@ docs/ARCHITECTURE.md
 docs/PERFORMANCE.md
 ```
 
-Then zip it as `CameraFilters-v4.1.0-win64.zip` (the `dist/` folder is git-ignored).
+Then zip it as `CameraFilters-v4.1.1-win64.zip` (the `dist/` folder is git-ignored).
 
 Also create a source zip for the release page if desired (exclude `build_tmp/`,
 `3rdparty/downloads/`, logs and binaries).
@@ -70,7 +70,7 @@ Also create a source zip for the release page if desired (exclude `build_tmp/`,
 
 ```powershell
 Get-FileHash dist\CameraFilters.asi -Algorithm SHA256
-Get-FileHash CameraFilters-v4.1.0-win64.zip -Algorithm SHA256
+Get-FileHash CameraFilters-v4.1.1-win64.zip -Algorithm SHA256
 ```
 
 Put the hashes in the release notes.

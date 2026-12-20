@@ -2294,7 +2294,7 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     cb.vcG = s.vignetteColor[1];
     cb.vcB = s.vignetteColor[2];
     // White-balance/exposure gains: 4 exp2 calls saved per pixel.
-    const float autoGain = s.autoExposure ? filter::AutoExposureGain() : 1.0f;
+    const float autoGain = (s.autoExposure && s.autoExposureStrength > 0.001f) ? filter::AutoExposureGain() : 1.0f;
     cb.exposureGain = exp2f(TuneExposure(s.exposure)) * autoGain;
     cb.tempGainR = exp2f(whiteBalance * 0.15f);
     cb.tintGainG = exp2f(s.tint * 0.10f);

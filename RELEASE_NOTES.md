@@ -1,3 +1,21 @@
+## CameraFilters v4.1.1 (2026-12-21)
+
+- Zero auto exposure strength now removes residual gain immediately and allows internal LUT baking again.
+- DX11, DX12 and Vulkan clear old adaptation and ignore pending exposure samples when switching auto exposure.
+- Hidden HDR histograms no longer take alternating exposure samples during normal DX11/DX12 playback.
+- Resetting exposure preserves the GPU budget controller's quality step.
+
+Replace CameraFilters.asi and keep your existing CameraFilters.ini.
+
+### 中文更新说明
+
+- 自动曝光强度归零后立即恢复手动亮度，并允许重新启用内部 LUT 烘焙。
+- 三个渲染后端切换自动曝光时清除历史增益，忽略切换前尚未完成的测光结果。
+- DX11 和 DX12 常规播放时，隐藏的 HDR 直方图不再占用一半自动曝光采样机会。
+- 重置曝光时保留 GPU 预算控制器当前的画质档位。
+
+升级时替换 CameraFilters.asi 即可，保留原有 CameraFilters.ini。
+
 ## CameraFilters v4.1.0 (2026-12-21)
 
 Performance, stability and rendering release based on the Codex static review,

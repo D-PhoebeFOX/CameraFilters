@@ -146,6 +146,10 @@ int main()
         filter::UpdateInternalLut(ae, false, false);
         Check("baked-autoexposure-inactive", !filter::BakedGradeActive());
 
+        ae.autoExposureStrength = 0.0f;
+        filter::UpdateInternalLut(ae, false, false);
+        Check("baked-zero-strength-active", filter::BakedGradeActive());
+
         // Neutral settings have nothing to bake.
         Settings neutral;
         neutral.internalLutMode = 1;
@@ -234,6 +238,13 @@ int main()
         for (int i = 0; i < 240; ++i)
             filter::AutoExposureAdvance(1.0f / 60.0f);
         const float gHigh = filter::AutoExposureGain();
+        Settings zero;
+        zero.autoExposure = true;
+        zero.autoExposureStrength = 0.0f;
+        zero.contrast = 1.2f;
+        CB cb{};
+        FillCB(cb, zero, 0, 1920, 1080, 0, 1000.0f, fmt);
+        Check("zero-strength-no-stale-gain", gHigh > 1.0f && Near(cb.exposureGain, 1.0f, 1e-5f));
         filter::SubmitAutoExposure(std::log2(0.18f), 0.18f, 1.0f);
         filter::AutoExposureAdvance(0.25f);
         const float gDown = filter::AutoExposureGain();
@@ -250,6 +261,7 @@ int main()
         Check("budget-first-returns-zero", filter::GpuBudgetStep(2, true) == 0);
         Check("budget-first-over-sample", filter::GpuBudgetStep(2, true) == 0);
         Check("budget-rises-on-over", filter::GpuBudgetStep(2, true) == 1);
+        filter::ResetAutoExposure(); // Must not erase the active budget step.
         // Cooldown then another over-budget pair -> step 2.
         for (int i = 0; i < 61; ++i)
             filter::GpuBudgetStep(2, true);
