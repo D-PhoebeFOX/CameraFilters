@@ -1,3 +1,78 @@
+## CameraFilters v4.1.0 (2026-12-21)
+
+Performance, stability and rendering release based on the Codex static review,
+building on the 4.0.x fixes that answered **The Automatic's** 3.1.2 review.
+All look features, presets, CAS, HDR/colour/bloom controls and the off-by-default
+depth master switch are kept.
+
+### Highlights
+- **Histogram / auto-exposure readback: GPU 64x64 luma target, 16 KiB async
+  copy** on D3D11, D3D12 and Vulkan (was a full-frame copy: 31.64 MiB at 4K
+  RGBA8, 63.28 MiB FP16 - ~2000x less readback traffic). No blocking readback
+  waits on any backend.
+- **Bloom**: lazy allocation with ~8 s idle release, 1/2 / 1/4 / 1/8 working
+  resolution (`BloomDownscale`) and compact R11G11B10 targets (`BloomCompact`)
+  on D3D11/D3D12. Toggling bloom no longer rebuilds the D3D12 pipeline.
+- **DX12 render sets split** (merged vs two-pass PSOs/targets); only format,
+  size, FP16-setting or shader reload trigger a rebuild. FP16 / R11G11B10
+  format support is cached once per device.
+- **Time-based auto exposure** (150 ms adaptation, 250 ms histogram, dt-based
+  smoothing with dark 0.80 s / bright 0.25 s time constants); Vulkan uses the
+  same GPU luma and auto-exposure path as D3D11/D3D12.
+- **Frame generation**: `FgMode` Auto / Before FG / After FG, 1.5 ms same-chain
+  dedup on D3D12 and D3D11. Legacy `FilterFgOutput=1` maps to After FG.
+- **Lightweight shader variants** (Color Fast, Color LUT, Detail, HDR) compiled
+  by folding the feature flag mask; ps_5_0 shader body shrinks from 184,144 B
+  to 76,708 / 90,800 / 80,824 / 89,216 B (50-58% smaller) for the common
+  single-pass paths; Full fallback is automatic.
+- **Internal baked static-grade 3D LUT** (`InternalLutMode`: Off / 33^3 / 65^3,
+  opt-in, SDR inputs) replaces static grade math with one tetrahedral LUT fetch;
+  disabled automatically with an external `.cube` LUT or auto exposure.
+- **GPU millisecond budget** (`GpuBudgetMode`: Off / 0.2 / 0.5 / 1.0 / 2.0 ms /
+  unlimited) with stepwise optional degradation and hysteresis; the base grade
+  is never changed.
+- **Performance monitor panel** in the standalone menu and OptiScaler tab: API,
+  resolution, render path, shader variant, pass/copy counts, GPU total and
+  per-stage time, CPU submit time, VRAM, histogram readback, frame-generation
+  state, GPU budget step.
+- **Zero-effect bypass**: histogram-only frames run only the luma pass,
+  menu-only frames draw only UI, minimised windows pause sampling (D3D11/D3D12),
+  and preset/look changes no longer rebuild the pipeline.
+
+### Bounded items (honest limits)
+- D3D12 merged path still performs one same-format `CopyResource`; direct
+  back-buffer rendering while sampling the back buffer is invalid in D3D12 and
+  the OptiScaler plugin API exposes no upscaler output texture. This is the
+  documented compatibility fallback (no extra shader pass or format conversion).
+- OptiScaler's plugin API has no frame-generation frame id; `FgMode=Before FG`
+  is the reliable cheap option.
+- Vulkan has the GPU luma path, time-based exposure, bloom resolution, baked
+  LUT and monitor stats; lightweight variants, R11G11B10 bloom and GPU
+  timestamps remain D3D11/D3D12 features (panel shows N/A for Vulkan timing).
+- Baked grade LUT defaults to Off so existing looks stay unchanged.
+
+### Package
+
+```
+CameraFilters.asi SHA-256
+47B94DD08D71BC95700E3C0C427AE4AC31C6DBA7D2B14AE1655855395807D421
+```
+
+Asset: `CameraFilters-v4.1.0-win64.zip` (ASI, example INI, README/README.zh-CN,
+CREDITS, LICENSE, THIRD_PARTY_NOTICES, CHANGELOG, RELEASE_NOTES, review
+response and performance notes).
+
+### Verified
+- `tools\run_tests.bat`: **83/83 PASS** (new `test_perf` CPU checks, baked-LUT
+  pixel tests, quarter/eighth/compact bloom pixel tests on D3D12, D3D11 compact
+  bloom pixel test, Detail variant pixel test, plus all existing tests).
+- `tools\build_vk_shaders.bat` (including new `luma.frag`) and
+  `build_mingw.bat` succeed.
+- No in-game GPU frame-time measurement was performed on this machine; use
+  `GpuTiming=1` and the Performance monitor panel for real per-stage numbers.
+
+Full detail: `docs/PERF_4.1.0.md`, `docs/REVIEW_RESPONSE_4.1.0.md`.
+
 ## CameraFilters v4.0.1 (2026-12-15)
 
 Performance hotfix: restores the 3.1.2 frame rate and adds two exact shader fast

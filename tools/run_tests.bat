@@ -26,6 +26,9 @@ g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp 
     -o "%RUN%\test_cinematic.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
     -o "%RUN%\test_d3d11_shaders.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_perf.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
+    src\histogram.cpp src\lut.cpp src\perf_stats.cpp src\luminance_readback.cpp src\settings.cpp src\logg.cpp ^
+    -o "%RUN%\test_perf.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_presets.cpp src\preset_store.cpp ^
     -o "%RUN%\test_presets.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_settings_bom.cpp src\settings.cpp ^
@@ -62,6 +65,7 @@ del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_tuning.exe "" "tuning"
 call :run test_cinematic.exe "" "cinematic_wiring"
 call :run test_d3d11_shaders.exe "" "d3d11_shaders"
+call :run test_perf.exe "" "perf"
 call :run test_presets.exe "" "presets"
 call :run test_settings_bom.exe "" "settings_bom"
 call :run test_shader_dump.exe "" "shader_dump"
@@ -88,13 +92,14 @@ del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_opti_host.exe "--expect-sdr" "opti_host_hdr_controls_hidden_sdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 
-for %%m in (gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-mode1-neutral hdr-sdr hdr-paper hdr-boost hdr-peak hdr-known-sdr hdr-unknown-auto hdr-unknown-mode1 hdr-unknown-autohdr hdr-reno hdr-reno-daniele hdr-reno-neutwo hdr-sdr-reno hdr-reno-black hdr-reno-local autohdr-reno autohdr autohdr-dark autohdr-radius autohdr-strong autohdr-fused autohdr-fused-boost filmic advanced cinematic-sun) do (
+for %%m in (bloom-quarter bloom-eighth bloom-compact baked-lut baked-lut-65 detail gray neutral dof bloom hud gamut grain filmgrain lut-bi lut-tetra toner reno-full reno-daniele reno-neutwo reno-ictcp fp16-off debug-false hdr hdr-exp hdr-mode1 hdr-mode1-neutral hdr-sdr hdr-paper hdr-boost hdr-peak hdr-known-sdr hdr-unknown-auto hdr-unknown-mode1 hdr-unknown-autohdr hdr-reno hdr-reno-daniele hdr-reno-neutwo hdr-sdr-reno hdr-reno-black hdr-reno-local autohdr-reno autohdr autohdr-dark autohdr-radius autohdr-strong autohdr-fused autohdr-fused-boost filmic advanced cinematic-sun) do (
     del /q OptiScaler.ini 2>nul
     call :run test_d3d12_pixels.exe "%%m" "pixels_%%m"
 )
 
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_d3d11_pixels.exe "" "d3d11_pixels"
+call :run test_d3d11_pixels.exe "bloom" "d3d11_bloom"
 call :run test_d3d11_pixels.exe "histogram" "d3d11_histogram"
 call :run test_d3d11_pixels.exe "depth-fog" "d3d11_depth_fog"
 call :run test_d3d11_pixels.exe "depth-fog-mid" "d3d11_depth_fog_mid"

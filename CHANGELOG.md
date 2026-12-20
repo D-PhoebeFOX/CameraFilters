@@ -1,3 +1,56 @@
+## v4.1.0 - 2026-12-21
+
+Performance, stability and rendering release based on the Codex static review.
+Keeps every feature from 4.0.x and builds on the 4.0.0 response to The Automatic's
+3.1.2 review. Full mapping: `docs/REVIEW_RESPONSE_4.1.0.md`; design notes and
+limits: `docs/PERF_4.1.0.md`.
+
+### GPU sync, readback and VRAM
+- **GPU 64x64 luminance reduction on D3D11, D3D12 and Vulkan**: the histogram /
+  auto-exposure sample now renders a 64x64 R32F luma target with a tiny shader
+  and reads back only **16 KiB** asynchronously. Previously a full 4K frame was
+  copied (31.64 MiB RGBA8 / 63.28 MiB FP16).
+- D3D12 histogram poll stays non-blocking (fence value check); Vulkan uses a
+  zero-timeout fence poll; new D3D12 per-stage GPU timestamps and CPU submit
+  timing are collected without blocking.
+- Bloom targets are allocated lazily and released after ~8 s unused (D3D12 /
+  D3D11); `BloomDownscale` (1/2, 1/4, 1/8) and `BloomCompact` R11G11B10 targets
+  cut bloom cost and memory further.
+- D3D12 merged / two-pass render sets are built side by side, so toggling bloom
+  or HDR options no longer rebuilds the pipeline or waits for the GPU to idle.
+  FP16 and R11G11B10 format support are cached once per device.
+
+### Exposure, frame generation and bypass
+- Auto exposure sampling is time based (150 ms eye adaptation, 250 ms histogram
+  UI) and smoothing uses real `dt` with separate dark (0.80 s) and bright
+  (0.25 s) time constants; Vulkan shares the same path as D3D11/D3D12.
+- `FgMode` = Auto / Before FG / After FG (legacy `FilterFgOutput=1` migrates to
+  After); repeat-present dedup is same-chain, 1.5 ms and also present on D3D11.
+- Zero-effect bypass: effective-settings `NeedsFilter`, histogram-only mode
+  (luma pass only, no filter pass), menu-only mode (UI only), minimised-window
+  sampling pause on D3D11/D3D12.
+
+### New performance features
+- **Lightweight shader variants** (Color Fast / Color LUT / Detail / HDR / Full)
+  compiled from one source with a folded flag mask; 50-58% smaller DXBC for the
+  common single-pass paths. Auto-selected on D3D11/D3D12 with Full fallback.
+- **Internal baked static-grade 3D LUT** (`InternalLutMode` 33^3 / 65^3,
+  opt-in, SDR inputs): replaces per-pixel static grade math with one tetrahedral
+  LUT sample; includes HLSL and Vulkan GLSL paths.
+- **GPU millisecond budget** (`GpuBudgetMode` 0.2 / 0.5 / 1.0 / 2.0 ms /
+  unlimited): stepwise optional degradation with hysteresis while keeping the
+  base grade.
+- **Performance monitor panel** in the standalone menu and OptiScaler tab: API,
+  resolution, render path, variant, passes, copies, GPU total and per-stage
+  time, CPU submit time, VRAM, histogram readback mode, frame-generation state
+  and GPU budget step.
+
+### Tests
+- `tools\run_tests.bat`: **83/83 PASS** (new `test_perf`, `pixels_baked-lut`,
+  `pixels_baked-lut-65`, `pixels_bloom-quarter`, `pixels_bloom-eighth`,
+  `pixels_bloom-compact`, `pixels_detail`, `d3d11_bloom`, plus all existing
+  regression tests).
+
 ## v4.0.1 ? 2026-12-15
 
 Frame-time regression fix + two exact shader fast paths.

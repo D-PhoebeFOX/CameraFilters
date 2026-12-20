@@ -35,12 +35,26 @@ HWND CreateHiddenWindow()
                            kH, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
-void WriteTestIni(bool depthMode, bool depthEnabled = true)
+void WriteTestIni(bool depthMode, bool depthEnabled = true, bool bloomMode = false)
 {
     FILE* f = nullptr;
     if (fopen_s(&f, "CameraFilters.ini", "w") != 0 || !f)
         return;
-    if (depthMode) {
+    if (bloomMode) {
+        // Two-pass bloom at quarter resolution with compact R11G11B10 targets
+        // when supported. Saturation=0 turns the orange frame grey; bloom on a
+        // uniform grey frame then raises the centre level above the base ~82.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=3\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "ToneCurve=0\nHdrMode=0\nHdrHistogram=0\n"
+                "BloomEnable=1\nBloomThreshold=0.5\nBloomIntensity=1\nBloomRadius=2\n"
+                "BloomDownscale=4\nBloomCompact=1\n"
+                "HudProtectEnable=0\nDofEnable=0\nLutPath=\n");
+    } else if (depthMode) {
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -76,10 +90,11 @@ int main(int argc, char** argv)
                                        strcmp(argv[1], "depth-fog-mid") == 0 ||
                                        strcmp(argv[1], "depth-fog-far") == 0);
     const bool depthNear = argc > 1 && strcmp(argv[1], "depth-fog-near") == 0;
+    const bool bloom = argc > 1 && strcmp(argv[1], "bloom") == 0;
     const bool depthMode = depthFog || depthNear || depthOff || depthDeny;
     const bool depthFogMid = argc > 1 && strcmp(argv[1], "depth-fog-mid") == 0;
     const bool depthFogFar = argc > 1 && strcmp(argv[1], "depth-fog-far") == 0;
-    WriteTestIni(depthMode, !depthOff);
+    WriteTestIni(depthMode, !depthOff, bloom);
 
     HMODULE module = LoadLibraryW(L"CameraFilters.asi");
     std::printf("LoadLibraryW -> %p\n", module);
@@ -240,6 +255,14 @@ int main(int argc, char** argv)
         const bool ok = r > 170 && g > 30 && g < 90 && b < 70;
         std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 56;
+    }
+
+    if (bloom) {
+        std::printf("D3D11 bloom centre pixel = (%d,%d,%d)\n", r, g, b);
+        const bool grey = std::abs(r - g) <= 4 && std::abs(r - b) <= 4;
+        const bool ok = grey && r > 240 && r < 256;
+        std::printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
+        return ok ? 0 : 57;
     }
 
     std::printf("D3D11 centre pixel = (%d,%d,%d), expected ~82 grey\n", r, g, b);

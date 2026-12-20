@@ -86,6 +86,8 @@ layout(binding = 3) uniform sampler2D tBloom;
 #define FLAG_LUT_TETRA 16777216
 #define FLAG_GRAIN_FILM 33554432
 #define FLAG_RENODRT 67108864
+#define FLAG_HUD_EDGE_ONLY 268435456
+#define FLAG_BAKED_GRADE int(0x80000000u)
 
 // SMPTE ST 2084 (PQ). 0..1 encodes 0..10000 nits.
 vec3 PQToLinear(vec3 p)

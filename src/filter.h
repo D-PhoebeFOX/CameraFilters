@@ -237,6 +237,36 @@ struct Settings {
     // every ~2 seconds. Off by default; set PerfLog=1 in the INI.
     bool perfLog = false;
 
+    // Performance options (v4.1.0).
+    // Bloom working resolution divisor: 2 = half, 4 = quarter, 8 = eighth.
+    // Quarter/eighth cut bloom bandwidth and pixel work 4x/16x.
+    int bloomDownscale = 2;
+    // Use R11G11B10_FLOAT for bloom ping-pong targets when supported (half the
+    // size of RGBA16F; bloom never needs alpha or negative values).
+    bool bloomCompact = true;
+    // Bake the static grading chain into an internal 3D LUT (0 = off,
+    // 1 = 33^3, 2 = 65^3). Replaces per-pixel exposure/temperature/contrast/
+    // saturation/gamma/LGG/levels/midtone/hue math with one LUT fetch.
+    int internalLutMode = 0;
+    // Frame-generation filtering strategy: 0 = Auto (legacy FilterFgOutput
+    // rule), 1 = before FG (primary/real frames only), 2 = after FG (filter
+    // the FG output chain when present, else the primary chain).
+    int fgMode = 0;
+    // GPU millisecond budget mode: 0 = off, 1 = 0.2 ms (esports), 2 = 0.5 ms
+    // (performance), 3 = 1.0 ms (balanced), 4 = 2.0 ms (quality),
+    // 5 = unlimited. When the filter's measured GPU time exceeds the budget,
+    // optional effects are reduced step by step while the base grade stays.
+    int gpuBudgetMode = 0;
+    // Compile specialized single-pass shader variants (Color / Color+LUT /
+    // Detail / HDR) that strip unused feature code from the final pass.
+    bool lightweightShaders = true;
+
+    // NON-PERSISTED effective-settings scratch fields. They are only ever set
+    // on the per-frame EffectiveSettings() copy, never written to the INI.
+    bool effectiveLowHudMask = false; // GPU budget: skip HudThin taps (edge band only)
+    int effectiveBudgetStep = 0;
+    bool effectiveBakedGrade = false; // renderer sets once the baked LUT is bound
+
     // LUT
     char lutPath[520] = { 0 };
     // LUT defaults follow the RenoDX-style path: tetrahedral interpolation and
@@ -319,10 +349,27 @@ bool GpuTimingSupported();
 // the renderer multiplies the exposure gain by a smoothed adaptation value.
 void SubmitAutoExposure(float averageLog2, float target, float strength);
 float AutoExposureGain();
+// Advance the adaptation by an explicit time step (seconds). Exposed so the
+// smoothing is independent of frame rate and deterministic in tests.
+void AutoExposureAdvance(float dtSeconds);
 void ResetAutoExposure();
 // Optional adaptive quality: may lower `requested` when filter GPU time is
 // consistently over budget. Returns `requested` when timing is unavailable.
 int AdaptiveQualityTier(int requested, bool enabled);
+
+// GPU millisecond budget (v4.1.0). Returns the target GPU milliseconds for a
+// budget mode (0 = disabled / unlimited). GpuBudgetStep returns the current
+// degradation step (0..5) with hysteresis: it only rises after sustained
+// over-budget samples and only falls after a long under-budget window.
+float GpuBudgetMs(int mode);
+int GpuBudgetStep(int mode, bool timingSupported);
+void ResetGpuBudgetState();
+
+// Luminance sampling interval shared by all backends (time based, not tied to
+// the display refresh rate). Auto exposure samples faster than the histogram
+// display.
+unsigned LuminanceSampleIntervalMs(bool autoExposure);
+bool LuminanceSampleDue(unsigned long long nowMs, unsigned long long& lastMs, unsigned intervalMs);
 
 // LUT management (parsed on the UI thread, textures created lazily by the renderer).
 bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize);
@@ -330,6 +377,18 @@ void ClearLut();
 bool HasLut();
 
 // Internal snapshot API used by renderers (kept out of the public surface).
+// Internal baked-grade LUT (v4.1.0): the snapshot API above returns the baked
+// table while an InternalLutMode is active, otherwise the user's .cube LUT.
+// Renderers call UpdateInternalLut(settings) once per frame before checking
+// LutGeneration(); BakedGradeActive() tells FillCB which path the bound table
+// serves.
+void UpdateInternalLut(const Settings& s, bool linearSpace, bool hdrContent);
+bool BakedGradeActive();
+// Test/inspection helper: evaluate a baked table with the same tetrahedral
+// interpolation the shader uses.
+void EvaluateBakedLut(const float rgb[3], float out[3]);
+bool LutSnapshotIsBaked();
+
 namespace detail {
 uint64_t LutGeneration();
 void GetLutSnapshot(std::vector<float>& outData, int& outSize, uint64_t& outGeneration);

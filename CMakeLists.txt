@@ -23,6 +23,7 @@ set(CFX_SOURCES
     src/shader_cache.cpp
     src/histogram.cpp
     src/luminance_readback.cpp
+src/perf_stats.cpp
     src/i18n.cpp
     src/settings.cpp
     src/logg.cpp
@@ -49,6 +50,7 @@ set(CFX_SPV_OBJECTS
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vk/blurh.frag.o
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vk/blurv.frag.o
     ${CMAKE_CURRENT_SOURCE_DIR}/shaders/vk/composite.frag.o
+${CMAKE_CURRENT_SOURCE_DIR}/shaders/vk/luma.frag.o
 )
 
 add_library(CameraFilters SHARED ${CFX_SOURCES})

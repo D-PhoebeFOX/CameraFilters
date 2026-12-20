@@ -1,5 +1,10 @@
-// CameraFilters - D3D11 renderer: multi-pass filters (grade, bloom, composite)
-// + the ImGui menu, drawn right before the original Present.
+// CameraFilters - D3D11 renderer (v4.1.0).
+//
+// Multi-pass filter (grade, bloom, composite) + the ImGui menu, drawn right
+// before the original Present. v4.1.0 adds lightweight shader variants,
+// on-demand / quarter-or-eighth-res / R11G11B10 bloom targets, a 64x64 GPU
+// luminance reduction with a 16 KiB async readback, time-based exposure
+// sampling, baked static-grade LUT support and per-stage GPU timestamps.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -25,6 +30,7 @@
 #include "depth_capture.h"
 #include "hooks.h"
 #include "i18n.h"
+#include "perf_stats.h"
 #include "settings.h"
 #include "display_info.h"
 #include "luminance_readback.h"
@@ -41,14 +47,11 @@ namespace {
 
 std::recursive_mutex g_mutex;
 
-// Crash-loop guard (same idea as the D3D12 renderer): armed before the first
-// filtered frame, cleared after a few hundred successful frames. If a previous
-// session died while it was armed, the next launch starts with filters off.
+// Crash-loop guard (same idea as the D3D12 renderer).
 bool g_guardArmed = false;
 bool g_guardStable = false;
 unsigned g_guardFrames = 0;
 
-// D3DCompile loaded at runtime (d3dcompiler_47 ships with the OS and most games)
 typedef HRESULT(WINAPI* PFN_D3DCompile)(LPCVOID, SIZE_T, LPCSTR, const D3D_SHADER_MACRO*, ID3DInclude*, LPCSTR, LPCSTR,
                                         UINT, UINT, ID3DBlob**, ID3DBlob**);
 PFN_D3DCompile GetD3DCompile()
@@ -92,11 +95,8 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
             f.isPq = (cs == DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020 ||
                       cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020);
         } else {
-            // No game-declared colour space: DXGI's default for a 10-bit swap
-            // chain is G22 SDR. Never infer PQ from the HDR desktop.
             f.isPq = false;
         }
-        // Advanced input override, for a PQ game whose declaration we missed.
         if (g_settings.hdrContainer == 1)
             f.isPq = true;
         else if (g_settings.hdrContainer == 2)
@@ -106,7 +106,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     } else if (fmt == DXGI_FORMAT_R8G8B8A8_UNORM || fmt == DXGI_FORMAT_B8G8R8A8_UNORM) {
         f.isSrgbUnorm = true;
     }
-    f.allowMerged = true; // single-pass path writes the back buffer directly
+    f.allowMerged = true;
     f.allowAutoHdrMerged = true;
     return f;
 }
@@ -120,18 +120,14 @@ bool CurrentOutputIsPq(IDXGISwapChain* sc, bool fallback)
            cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
 }
 
-luminance_readback::Format ReadbackFormatFromDxgi(DXGI_FORMAT fmt)
+uint64_t FormatBytesPerPixel(DXGI_FORMAT fmt)
 {
     switch (fmt) {
-    case DXGI_FORMAT_B8G8R8A8_UNORM:
-    case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
-        return luminance_readback::Format::BGRA8;
-    case DXGI_FORMAT_R10G10B10A2_UNORM:
-        return luminance_readback::Format::R10G10B10A2;
     case DXGI_FORMAT_R16G16B16A16_FLOAT:
-        return luminance_readback::Format::RGBA16F;
+    case DXGI_FORMAT_R16G16B16A16_TYPELESS:
+        return 8;
     default:
-        return luminance_readback::Format::RGBA8;
+        return 4;
     }
 }
 
@@ -148,9 +144,11 @@ private:
     bool EnsureStatic(ID3D11Device* dev);
     void EnsureTimingQueries(ID3D11Device* dev);
     bool EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd, const Settings& frameSettings);
-    bool EnsureHistStaging(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& bd);
+    bool EnsureBloomTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& bd, const Settings& s);
+    void ReleaseBloom();
     void DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
-                    const D3D11_TEXTURE2D_DESC& bd, const Settings& frameSettings);
+                    ID3D11ShaderResourceView* bbSrv, ID3D11Texture2D* bbTex, const D3D11_TEXTURE2D_DESC& bd,
+                    const Settings& frameSettings, bool filterPass, int lumaCapture, bool lumaExposure, bool timing);
     void EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx);
     void ShutdownImGui();
     static void ShutdownImGuiCb(void* p)
@@ -159,6 +157,10 @@ private:
             static_cast<D3D11Renderer*>(p)->ShutdownImGui();
     }
     void DestroyAll();
+    void TrackVram(int64_t delta)
+    {
+        vramBytes_ = static_cast<uint64_t>(static_cast<int64_t>(vramBytes_) + delta);
+    }
 
     ID3D11Device* dev_ = nullptr;
     ID3D11DeviceContext* ctx_ = nullptr;
@@ -167,18 +169,23 @@ private:
 
     ID3D11Texture2D* srcTex_ = nullptr; // copy of the back buffer
     ID3D11ShaderResourceView* srcSrv_ = nullptr;
-    ID3D11Texture2D* rt1Tex_ = nullptr; // graded full-res
+    ID3D11Texture2D* rt1Tex_ = nullptr; // graded full-res (two-pass)
     ID3D11ShaderResourceView* rt1Srv_ = nullptr;
     ID3D11RenderTargetView* rt1Rtv_ = nullptr;
     ID3D11Texture2D* bloomTex_[2] = {};
     ID3D11ShaderResourceView* bloomSrv_[2] = {};
     ID3D11RenderTargetView* bloomRtv_[2] = {};
+    UINT bloomW_ = 0;
+    UINT bloomH_ = 0;
+    DXGI_FORMAT bloomFmt_ = DXGI_FORMAT_UNKNOWN;
+    bool bloomAllocated_ = false;
+    bool bloomUsedThisFrame_ = false;
+    ULONGLONG bloomLastUseMs_ = 0;
     ID3D11ShaderResourceView* depthDummy_ = nullptr;
     ID3D11Texture2D* blackDummyTex_ = nullptr;
     ID3D11ShaderResourceView* blackDummySrv_ = nullptr;
-    // In D3D11 (including flip-model swap chains), GetBuffer(0) is always the
-    // current writable back buffer; buffers with index > 0 are read-only.
     ID3D11RenderTargetView* bbRtv_ = nullptr;
+    ID3D11ShaderResourceView* bbSrv_ = nullptr;
     ID3D11Texture2D* bbForRtv_ = nullptr;
     ID3D11Texture2D* bbCache_ = nullptr;
     D3D11_TEXTURE2D_DESC fullDesc_ = {};
@@ -188,22 +195,24 @@ private:
     ID3D11Device* fp16SupportDevice_ = nullptr;
     bool fp16SupportChecked_ = false;
     bool fp16Supported_ = false;
-    bool bloomAllocated_ = false;
+    ID3D11Device* r11Device_ = nullptr;
+    bool r11Checked_ = false;
+    bool r11Supported_ = false;
     unsigned shaderGen_ = 0;
-    ID3D11Texture2D* histStaging_ = nullptr;
-    D3D11_TEXTURE2D_DESC histDesc_ = {};
-    unsigned histCounter_ = 0;
+
+    // 64x64 R32F GPU luminance reduction + 16 KiB staging readback.
+    ID3D11Texture2D* lumaTex_ = nullptr;
+    ID3D11RenderTargetView* lumaRtv_ = nullptr;
+    ID3D11Texture2D* lumaStaging_ = nullptr;
     ID3D11Query* histEvent_ = nullptr;
     bool histPending_ = false;
     bool histForExposure_ = false;
-    bool histPq_ = false;
-    bool histScRgb_ = false;
-    bool histSrgb_ = false;
-    float histPaperWhite_ = 203.0f;
+    unsigned long long lastLumSampleMs_ = 0;
     unsigned histSampleSerial_ = 0;
 
     ID3D11VertexShader* vs_ = nullptr;
-    ID3D11PixelShader* psFinal_ = nullptr;
+    ID3D11PixelShader* psFinalVariant_[static_cast<int>(shaders::ShaderVariant::Count)] = {};
+    ID3D11PixelShader* psLuma_ = nullptr;
     ID3D11PixelShader* psBright_ = nullptr;
     ID3D11PixelShader* psBlurH_ = nullptr;
     ID3D11PixelShader* psBlurV_ = nullptr;
@@ -220,20 +229,32 @@ private:
     ID3D11ShaderResourceView* whiteSrv_ = nullptr;
     int lutSize_ = 0;
     uint64_t lutGen_ = 0;
+    uint64_t lutTexBytes_ = 0;
     float peakNits_ = 1000.0f;
     unsigned long long lastPresentTime_ = 0;
+    IDXGISwapChain* lastChain_ = nullptr;
     bool outputPq_ = false;
     bool outputColorSpaceInit_ = false;
     int colorSpaceTick_ = 0;
-
     unsigned frame_ = 0;
     bool imguiInited_ = false;
 
-    // GPU timing (optional). Reused per frame; the result is read next frame.
     ID3D11Query* timestampDisjoint_ = nullptr;
     ID3D11Query* timestampStart_ = nullptr;
+    ID3D11Query* timestampPass1_ = nullptr;
+    ID3D11Query* timestampBloom_ = nullptr;
+    ID3D11Query* timestampComposite_ = nullptr;
     ID3D11Query* timestampEnd_ = nullptr;
     bool timestampPending_ = false;
+
+    uint64_t vramBytes_ = 0;
+    HWND cachedWindow_ = nullptr;
+    ULONGLONG lastWindowCheck_ = 0;
+    bool windowMinimized_ = false;
+    const char* lastPath_ = "";
+    const char* lastVariant_ = "";
+    int lastPasses_ = 0;
+    int lastCopies_ = 0;
 };
 
 void D3D11Renderer::OnPreResize(IDXGISwapChain*)
@@ -242,6 +263,7 @@ void D3D11Renderer::OnPreResize(IDXGISwapChain*)
     outputColorSpaceInit_ = false;
     colorSpaceTick_ = 0;
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbSrv_);
     ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
     if (ctx_) {
@@ -263,31 +285,46 @@ void D3D11Renderer::ShutdownImGui()
     menu::ReleaseRendererBackend(this);
 }
 
-void D3D11Renderer::DestroyAll()
+void D3D11Renderer::ReleaseBloom()
 {
-    std::lock_guard<std::recursive_mutex> lk(g_mutex);
-    ShutdownImGui();
-    ReleaseIf(srcSrv_);
-    ReleaseIf(srcTex_);
-    ReleaseIf(rt1Srv_);
-    ReleaseIf(rt1Rtv_);
-    ReleaseIf(rt1Tex_);
     for (int i = 0; i < 2; ++i) {
         ReleaseIf(bloomSrv_[i]);
         ReleaseIf(bloomRtv_[i]);
         ReleaseIf(bloomTex_[i]);
     }
+    if (bloomAllocated_ && dev_)
+        TrackVram(-static_cast<int64_t>(bloomW_) * bloomH_ * FormatBytesPerPixel(bloomFmt_) * 2);
+    bloomAllocated_ = false;
+    bloomW_ = bloomH_ = 0;
+    bloomFmt_ = DXGI_FORMAT_UNKNOWN;
+}
+
+void D3D11Renderer::DestroyAll()
+{
+    std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    ShutdownImGui();
+    ReleaseBloom();
+    ReleaseIf(srcSrv_);
+    ReleaseIf(srcTex_);
+    ReleaseIf(rt1Srv_);
+    ReleaseIf(rt1Rtv_);
+    ReleaseIf(rt1Tex_);
+    ReleaseIf(lumaTex_);
+    ReleaseIf(lumaRtv_);
+    ReleaseIf(lumaStaging_);
+    ReleaseIf(histEvent_);
+    histPending_ = false;
+    lastLumSampleMs_ = 0;
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbSrv_);
     ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
     memset(&fullDesc_, 0, sizeof(fullDesc_));
     memset(&halfDesc_, 0, sizeof(halfDesc_));
-    memset(&histDesc_, 0, sizeof(histDesc_));
-    ReleaseIf(histStaging_);
-    ReleaseIf(histEvent_);
-    histPending_ = false;
     ReleaseIf(vs_);
-    ReleaseIf(psFinal_);
+    for (auto& p : psFinalVariant_)
+        ReleaseIf(p);
+    ReleaseIf(psLuma_);
     ReleaseIf(psBright_);
     ReleaseIf(psBlurH_);
     ReleaseIf(psBlurV_);
@@ -301,12 +338,16 @@ void D3D11Renderer::DestroyAll()
     ReleaseIf(lutTex_);
     lutSize_ = 0;
     lutGen_ = 0;
+    lutTexBytes_ = 0;
     ReleaseIf(whiteSrv_);
     ReleaseIf(whiteTex_);
     ReleaseIf(depthDummy_);
     ReleaseIf(blackDummySrv_);
     ReleaseIf(blackDummyTex_);
     ReleaseIf(timestampEnd_);
+    ReleaseIf(timestampComposite_);
+    ReleaseIf(timestampBloom_);
+    ReleaseIf(timestampPass1_);
     ReleaseIf(timestampStart_);
     ReleaseIf(timestampDisjoint_);
     timestampPending_ = false;
@@ -321,13 +362,14 @@ void D3D11Renderer::DestroyAll()
     ReleaseIf(dev_);
     ReleaseIf(presentCtx_);
     ReleaseIf(presentDev_);
+    vramBytes_ = 0;
 }
 
 bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
 {
     const unsigned gen = shader_tools::ReloadGeneration();
-    if (dev_ == dev && vs_ && psFinal_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ &&
-        sampler_ && rs_ && dss_ && bs_ && whiteSrv_ && shaderGen_ == gen)
+    if (dev_ == dev && vs_ && psFinalVariant_[0] && psLuma_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ &&
+        cb_ && sampler_ && rs_ && dss_ && bs_ && whiteSrv_ && lumaTex_ && lumaStaging_ && shaderGen_ == gen)
         return true;
     DestroyAll();
     shaderGen_ = gen;
@@ -350,8 +392,15 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
         const char* src;
     };
     PsEntry entries[] = {
-        { &psFinal_, "final", shaders::kPsFinal },       { &psBright_, "bright", shaders::kPsBright },
-        { &psBlurH_, "blurh", shaders::kPsBlurH },       { &psBlurV_, "blurv", shaders::kPsBlurV },
+        { &psFinalVariant_[0], "final", shaders::kPsFinal },
+        { &psFinalVariant_[1], "final_color", shaders::kPsFinalColor },
+        { &psFinalVariant_[2], "final_colut", shaders::kPsFinalColorLut },
+        { &psFinalVariant_[3], "final_detail", shaders::kPsFinalDetail },
+        { &psFinalVariant_[4], "final_hdr", shaders::kPsFinalHdr },
+        { &psLuma_, "luma", shaders::kPsLuma },
+        { &psBright_, "bright", shaders::kPsBright },
+        { &psBlurH_, "blurh", shaders::kPsBlurH },
+        { &psBlurV_, "blurv", shaders::kPsBlurV },
         { &psComposite_, "composite", shaders::kPsComposite },
     };
     for (auto& e : entries) {
@@ -409,48 +458,70 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
     if (SUCCEEDED(dev->CreateTexture3D(&td, &init, &whiteTex_)))
         dev->CreateShaderResourceView(whiteTex_, nullptr, &whiteSrv_);
 
-    // 1x1 dummy depth SRV so t13 always has a valid binding even when the game
-    // has not exposed a depth resource (depthAvailable stays 0).
+    // 1x1 dummy depth SRV so t13 always has a valid binding.
     {
-        D3D11_TEXTURE2D_DESC dd = {};
-        dd.Width = 1;
-        dd.Height = 1;
-        dd.MipLevels = 1;
-        dd.ArraySize = 1;
-        dd.Format = DXGI_FORMAT_R32_FLOAT;
-        dd.SampleDesc.Count = 1;
-        dd.Usage = D3D11_USAGE_IMMUTABLE;
-        dd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_TEXTURE2D_DESC dd2 = {};
+        dd2.Width = 1;
+        dd2.Height = 1;
+        dd2.MipLevels = 1;
+        dd2.ArraySize = 1;
+        dd2.Format = DXGI_FORMAT_R32_FLOAT;
+        dd2.SampleDesc.Count = 1;
+        dd2.Usage = D3D11_USAGE_IMMUTABLE;
+        dd2.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         const float farValue = 1.0f;
         D3D11_SUBRESOURCE_DATA data = {};
         data.pSysMem = &farValue;
         data.SysMemPitch = sizeof(farValue);
         ID3D11Texture2D* depthDummyTex = nullptr;
-        if (SUCCEEDED(dev->CreateTexture2D(&dd, &data, &depthDummyTex)) && depthDummyTex) {
+        if (SUCCEEDED(dev->CreateTexture2D(&dd2, &data, &depthDummyTex)) && depthDummyTex) {
             dev->CreateShaderResourceView(depthDummyTex, nullptr, &depthDummy_);
             depthDummyTex->Release();
         }
     }
-    // A real, initialized black texture is bound to the bloom sampler whenever
-    // bloom is disabled and the half-resolution targets have not been allocated.
+    // 1x1 initialized black SRV bound to tBloom when bloom is off.
     {
-        D3D11_TEXTURE2D_DESC dd = {};
-        dd.Width = dd.Height = 1;
-        dd.MipLevels = dd.ArraySize = 1;
-        dd.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-        dd.SampleDesc.Count = 1;
-        dd.Usage = D3D11_USAGE_IMMUTABLE;
-        dd.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+        D3D11_TEXTURE2D_DESC dd2 = {};
+        dd2.Width = dd2.Height = 1;
+        dd2.MipLevels = dd2.ArraySize = 1;
+        dd2.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        dd2.SampleDesc.Count = 1;
+        dd2.Usage = D3D11_USAGE_IMMUTABLE;
+        dd2.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         const uint16_t zero[4] = { 0, 0, 0, 0 };
         D3D11_SUBRESOURCE_DATA data = {};
         data.pSysMem = zero;
         data.SysMemPitch = sizeof(zero);
-        if (SUCCEEDED(dev->CreateTexture2D(&dd, &data, &blackDummyTex_)) && blackDummyTex_)
+        if (SUCCEEDED(dev->CreateTexture2D(&dd2, &data, &blackDummyTex_)) && blackDummyTex_)
             dev->CreateShaderResourceView(blackDummyTex_, nullptr, &blackDummySrv_);
     }
 
-    return vs_ && psFinal_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ && sampler_ && rs_ && dss_ &&
-           bs_ && whiteSrv_ && depthDummy_ && blackDummySrv_;
+    // 64x64 R32F luminance target and its small staging texture.
+    {
+        D3D11_TEXTURE2D_DESC ld = {};
+        ld.Width = ld.Height = luminance_readback::kLumaGrid;
+        ld.MipLevels = 1;
+        ld.ArraySize = 1;
+        ld.Format = DXGI_FORMAT_R32_FLOAT;
+        ld.SampleDesc.Count = 1;
+        ld.Usage = D3D11_USAGE_DEFAULT;
+        ld.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        if (SUCCEEDED(dev->CreateTexture2D(&ld, nullptr, &lumaTex_)))
+            dev->CreateRenderTargetView(lumaTex_, nullptr, &lumaRtv_);
+        ld.Usage = D3D11_USAGE_STAGING;
+        ld.BindFlags = 0;
+        ld.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+        if (SUCCEEDED(dev->CreateTexture2D(&ld, nullptr, &lumaStaging_))) {
+            D3D11_QUERY_DESC qd = {};
+            qd.Query = D3D11_QUERY_EVENT;
+            if (FAILED(dev->CreateQuery(&qd, &histEvent_)))
+                histEvent_ = nullptr;
+        }
+    }
+
+    return vs_ && psFinalVariant_[0] && psLuma_ && psBright_ && psBlurH_ && psBlurV_ && psComposite_ && cb_ &&
+           sampler_ && rs_ && dss_ && bs_ && whiteSrv_ && depthDummy_ && blackDummySrv_ && lumaTex_ &&
+           lumaRtv_ && lumaStaging_;
 }
 
 void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
@@ -464,56 +535,28 @@ void D3D11Renderer::EnsureTimingQueries(ID3D11Device* dev)
         return;
     }
     d.Query = D3D11_QUERY_TIMESTAMP;
-    if (FAILED(dev->CreateQuery(&d, &timestampStart_)) ||
-        FAILED(dev->CreateQuery(&d, &timestampEnd_))) {
-        ReleaseIf(timestampDisjoint_);
-        ReleaseIf(timestampStart_);
-        ReleaseIf(timestampEnd_);
-        filter::SetGpuTimingSupported(false);
+    ID3D11Query** qs[] = { &timestampStart_, &timestampPass1_, &timestampBloom_, &timestampComposite_, &timestampEnd_ };
+    for (auto* q : qs) {
+        if (FAILED(dev->CreateQuery(&d, q))) {
+            ReleaseIf(timestampEnd_);
+            ReleaseIf(timestampComposite_);
+            ReleaseIf(timestampBloom_);
+            ReleaseIf(timestampPass1_);
+            ReleaseIf(timestampStart_);
+            ReleaseIf(timestampDisjoint_);
+            filter::SetGpuTimingSupported(false);
+            return;
+        }
     }
-}
-
-bool D3D11Renderer::EnsureHistStaging(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& bd)
-{
-    if (histStaging_ && histDesc_.Width == bd.Width && histDesc_.Height == bd.Height &&
-        histDesc_.Format == bd.Format)
-        return true;
-    // Never destroy/reuse a staging texture while a queued copy still targets
-    // it. Wait for the existing query on a later Present instead.
-    if (histPending_)
-        return false;
-    ReleaseIf(histStaging_);
-    D3D11_TEXTURE2D_DESC hd = bd;
-    hd.Usage = D3D11_USAGE_STAGING;
-    hd.BindFlags = 0;
-    hd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-    hd.MiscFlags = 0;
-    hd.MipLevels = 1;
-    hd.ArraySize = 1;
-    hd.SampleDesc.Count = 1;
-    hd.SampleDesc.Quality = 0;
-    if (FAILED(dev->CreateTexture2D(&hd, nullptr, &histStaging_)))
-        return false;
-    histDesc_ = hd;
-    if (!histEvent_) {
-        D3D11_QUERY_DESC qd = {};
-        qd.Query = D3D11_QUERY_EVENT;
-        if (FAILED(dev->CreateQuery(&qd, &histEvent_)))
-            histEvent_ = nullptr;
-    }
-    return true;
 }
 
 bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC* bd,
-                                  const Settings& frameSettings)
+                                   const Settings& frameSettings)
 {
-    const bool bloomNeeded = frameSettings.bloomEnabled && frameSettings.bloomIntensity > 0.001f;
-    if (srcTex_ && srcSrv_ && rt1Tex_ && rt1Srv_ && rt1Rtv_ && bloomSrv_[0] && bloomSrv_[1] &&
-        (!bloomNeeded || (bloomTex_[0] && bloomTex_[1] && bloomRtv_[0] && bloomRtv_[1])) &&
-        fullDesc_.Width == bd->Width &&
+    if (srcTex_ && srcSrv_ && rt1Tex_ && rt1Srv_ && rt1Rtv_ && fullDesc_.Width == bd->Width &&
         fullDesc_.Height == bd->Height && fullDesc_.Format == bd->Format &&
         fullDesc_.SampleDesc.Count == bd->SampleDesc.Count &&
-        internalFp16Requested_ == frameSettings.internalFp16 && bloomAllocated_ == bloomNeeded)
+        internalFp16Requested_ == frameSettings.internalFp16)
         return true;
 
     ReleaseIf(srcSrv_);
@@ -521,14 +564,11 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
     ReleaseIf(rt1Srv_);
     ReleaseIf(rt1Rtv_);
     ReleaseIf(rt1Tex_);
-    for (int i = 0; i < 2; ++i) {
-        ReleaseIf(bloomSrv_[i]);
-        ReleaseIf(bloomRtv_[i]);
-        ReleaseIf(bloomTex_[i]);
-    }
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbSrv_);
     ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
+    memset(&fullDesc_, 0, sizeof(fullDesc_));
 
     D3D11_TEXTURE2D_DESC d = *bd;
     d.BindFlags = D3D11_BIND_SHADER_RESOURCE;
@@ -543,15 +583,10 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
                     (int)d.Format);
         return false;
     }
-    HRESULT sh = dev->CreateShaderResourceView(srcTex_, nullptr, &srcSrv_);
-    if (FAILED(sh)) {
-        logg::Write("D3D11 EnsureTextures: srcSrv failed hr=0x%X", (unsigned)sh);
+    if (FAILED(dev->CreateShaderResourceView(srcTex_, nullptr, &srcSrv_)))
         return false;
-    }
     fullDesc_ = *bd;
 
-    // Graded full-res render target. Typeless U16 gives typed FLOAT views and
-    // the shader does not need to know which backing format is used.
     internalFp16Requested_ = frameSettings.internalFp16;
     internalFp16_ = internalFp16Requested_;
     if (internalFp16_) {
@@ -567,7 +602,7 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
             fp16SupportChecked_ = true;
         }
         if (!fp16Supported_)
-            internalFp16_ = false; // fall back to the swap-chain format
+            internalFp16_ = false;
     }
     const DXGI_FORMAT internalFmt = internalFp16_ ? DXGI_FORMAT_R16G16B16A16_TYPELESS : bd->Format;
     const DXGI_FORMAT viewFmt = internalFp16_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : bd->Format;
@@ -586,27 +621,58 @@ bool D3D11Renderer::EnsureTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC
         FAILED(dev->CreateShaderResourceView(rt1Tex_, sdp, &rt1Srv_)) ||
         FAILED(dev->CreateRenderTargetView(rt1Tex_, rdp, &rt1Rtv_)))
         return false;
+    TrackVram(static_cast<int64_t>(d.Width) * d.Height * FormatBytesPerPixel(viewFmt) * 2);
+    // The bloom target depends on the internal format; recreate lazily.
+    ReleaseBloom();
+    return true;
+}
 
-    // Half-res bloom ping-pong is allocated only when the effective render
-    // plan consumes bloom. Otherwise bind a tiny initialized black SRV.
-    D3D11_TEXTURE2D_DESC hd = d;
-    hd.Width = bd->Width > 1 ? bd->Width / 2 : 1;
-    hd.Height = bd->Height > 1 ? bd->Height / 2 : 1;
-    if (bloomNeeded) {
-        for (int i = 0; i < 2; ++i) {
-            if (FAILED(dev->CreateTexture2D(&hd, nullptr, &bloomTex_[i])) ||
-                FAILED(dev->CreateShaderResourceView(bloomTex_[i], sdp, &bloomSrv_[i])) ||
-                FAILED(dev->CreateRenderTargetView(bloomTex_[i], rdp, &bloomRtv_[i])))
-                return false;
-        }
-    } else {
-        for (int i = 0; i < 2; ++i) {
-            bloomSrv_[i] = blackDummySrv_;
-            bloomSrv_[i]->AddRef();
+bool D3D11Renderer::EnsureBloomTextures(ID3D11Device* dev, const D3D11_TEXTURE2D_DESC& bd, const Settings& s)
+{
+    UINT bw = 1, bh = 1;
+    shaders::ComputeBloomExtent(bd.Width, bd.Height, s.bloomDownscale, bw, bh);
+    if (r11Device_ != dev) {
+        r11Device_ = dev;
+        r11Checked_ = false;
+    }
+    if (!r11Checked_) {
+        UINT support = 0;
+        const UINT needed = D3D11_FORMAT_SUPPORT_RENDER_TARGET | D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+        r11Supported_ = SUCCEEDED(dev->CheckFormatSupport(DXGI_FORMAT_R11G11B10_FLOAT, &support)) &&
+                        (support & needed) == needed;
+        r11Checked_ = true;
+    }
+    const bool compact = s.bloomCompact && internalFp16_ && r11Supported_;
+    const DXGI_FORMAT fmt = compact ? DXGI_FORMAT_R11G11B10_FLOAT
+                                    : (internalFp16_ ? DXGI_FORMAT_R16G16B16A16_FLOAT : bd.Format);
+    if (bloomAllocated_ && bloomW_ == bw && bloomH_ == bh && bloomFmt_ == fmt)
+        return true;
+    ReleaseBloom();
+
+    D3D11_TEXTURE2D_DESC hd = {};
+    hd.Width = bw;
+    hd.Height = bh;
+    hd.MipLevels = 1;
+    hd.ArraySize = 1;
+    hd.Format = fmt;
+    hd.SampleDesc.Count = 1;
+    hd.Usage = D3D11_USAGE_DEFAULT;
+    hd.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
+    for (int i = 0; i < 2; ++i) {
+        if (FAILED(dev->CreateTexture2D(&hd, nullptr, &bloomTex_[i])) ||
+            FAILED(dev->CreateShaderResourceView(bloomTex_[i], nullptr, &bloomSrv_[i])) ||
+            FAILED(dev->CreateRenderTargetView(bloomTex_[i], nullptr, &bloomRtv_[i]))) {
+            ReleaseBloom();
+            return false;
         }
     }
-    bloomAllocated_ = bloomNeeded;
+    bloomW_ = bw;
+    bloomH_ = bh;
+    bloomFmt_ = fmt;
+    bloomAllocated_ = true;
+    bloomLastUseMs_ = GetTickCount64();
     halfDesc_ = hd;
+    TrackVram(static_cast<int64_t>(bw) * bh * FormatBytesPerPixel(fmt) * 2);
     return true;
 }
 
@@ -627,9 +693,53 @@ void D3D11Renderer::EnsureImGui(ID3D11Device* dev, ID3D11DeviceContext* ctx)
 }
 
 void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapChain, ID3D11RenderTargetView* bbRtv,
-                               const D3D11_TEXTURE2D_DESC& bd, const Settings& frameSettings)
+                               ID3D11ShaderResourceView* bbSrv, ID3D11Texture2D* bbTex, const D3D11_TEXTURE2D_DESC& bd,
+                               const Settings& s, bool filterPass, int lumaCapture, bool lumaExposure, bool timing)
 {
-    // --- LUT refresh (generation-tracked, multi-swapchain safe) --------------
+    // --- format flags / HDR container ---------------------------------------
+    const auto& dinfo = display_info::Refresh(swapChain);
+    auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
+    fmtFlags.autoHdrLumaAlpha = internalFp16_;
+    const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
+    if (!filterPass) {
+        // Histogram-only / menu-only: never switch the swap-chain colour space.
+        outputPq_ = false;
+        fmtFlags.outputPq = false;
+    } else {
+        const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
+                            (hdrMode == 1 || hdrMode == 2 || ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+        if (fmtFlags.isScRgb) {
+            outputPq_ = false;
+            outputColorSpaceInit_ = true;
+        } else if (!outputColorSpaceInit_ || wantPq != outputPq_) {
+            bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
+            if (ok) {
+                outputPq_ = wantPq;
+            } else {
+                outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
+                logg::Write("HDR output: request %s unavailable; keeping current %s output",
+                            wantPq ? "HDR10 PQ" : "SDR", outputPq_ ? "HDR10 PQ" : "SDR");
+            }
+            outputColorSpaceInit_ = true;
+            logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
+                        fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
+        }
+        fmtFlags.outputPq = outputPq_;
+        if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
+            colorSpaceTick_ = 0;
+            if (!hooks::ColorSpaceMatches(outputPq_) && !hooks::SetAllSwapChainsColorSpace(outputPq_)) {
+                outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
+                fmtFlags.outputPq = outputPq_;
+            }
+        }
+        hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
+                                    fmtFlags.displayHdr, fmtFlags.isScRgb);
+    }
+
+    // --- baked static grade LUT + user LUT refresh ---------------------------
+    const bool linearSpaceShader = outputPq_ || fmtFlags.isScRgb || (fmtFlags.isSrgbUnorm && s.srgbInput);
+    const bool hdrContent = fmtFlags.isScRgb || (outputPq_ && fmtFlags.isPq && hdrMode != 3);
+    filter::UpdateInternalLut(s, linearSpaceShader, hdrContent);
     if (filter::detail::LutGeneration() != lutGen_) {
         std::vector<float> data;
         int size = 0;
@@ -637,6 +747,10 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
         filter::detail::GetLutSnapshot(data, size, gen);
         ReleaseIf(lutSrv_);
         ReleaseIf(lutTex_);
+        if (lutTexBytes_) {
+            TrackVram(-static_cast<int64_t>(lutTexBytes_));
+            lutTexBytes_ = 0;
+        }
         lutSize_ = 0;
         if (size >= 2 && !data.empty()) {
             D3D11_TEXTURE3D_DESC td = {};
@@ -657,82 +771,62 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
             init.SysMemPitch = static_cast<UINT>(size * 4 * sizeof(float));
             init.SysMemSlicePitch = static_cast<UINT>(size * size * 4 * sizeof(float));
             if (SUCCEEDED(dev_->CreateTexture3D(&td, &init, &lutTex_)) &&
-                SUCCEEDED(dev_->CreateShaderResourceView(lutTex_, nullptr, &lutSrv_)))
+                SUCCEEDED(dev_->CreateShaderResourceView(lutTex_, nullptr, &lutSrv_))) {
                 lutSize_ = size;
+                lutTexBytes_ = static_cast<uint64_t>(size) * size * size * 16;
+                TrackVram(static_cast<int64_t>(lutTexBytes_));
+            }
         }
         lutGen_ = gen;
     }
+    fmtFlags.bakedGrade = filter::BakedGradeActive() && lutSize_ >= 2;
     ID3D11ShaderResourceView* lutSrv = lutSrv_ ? lutSrv_ : whiteSrv_;
 
-    // --- constants -----------------------------------------------------------
-    shaders::CB cb = {};
-    // Refresh before resolving the format flags so the HDR-container fallback
-    // sees the display state on the first filtered frame.
-    const auto& dinfo = display_info::Refresh(swapChain);
-    auto fmtFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
-    fmtFlags.autoHdrLumaAlpha = internalFp16_;
     depth::SetTargetSize(bd.Width, bd.Height);
     ID3D11ShaderResourceView* depthSrv = nullptr;
     depth::Info depthInfo = {};
-    const bool depthConsumer = frameSettings.debugView == 3 ||
-                               (frameSettings.depthEnabled &&
-                                (frameSettings.depthFog > 0.001f || frameSettings.depthSkyTint > 0.001f ||
-                                 frameSettings.depthDofEnabled));
-    const bool depthOk = depthConsumer && depth::GetD3D11(&depthSrv, &depthInfo);
+    const bool depthConsumer = s.debugView == 3 ||
+                               (s.depthEnabled &&
+                                (s.depthFog > 0.001f || s.depthSkyTint > 0.001f || s.depthDofEnabled));
+    const bool depthOk = filterPass && depthConsumer && depth::GetD3D11(&depthSrv, &depthInfo);
     if (!depthOk) {
         depthSrv = depthDummy_;
         if (depthSrv)
             depthSrv->AddRef();
     }
     fmtFlags.depthAvailable = depthOk && depthSrv != nullptr;
-    const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
-    const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
-                        (hdrMode == 1 || hdrMode == 2 ||
-                         ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
-    if (fmtFlags.isScRgb) {
-        // A float scRGB swap chain is already linear HDR; never rewrite its
-        // colour space to G22/PQ.
-        outputPq_ = false;
-        outputColorSpaceInit_ = true;
-    } else if (!outputColorSpaceInit_ || wantPq != outputPq_) {
-        bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
-        if (ok) {
-            outputPq_ = wantPq;
-        } else {
-            // SetAllSwapChainsColorSpace is transactional. Match the shader to
-            // the primary chain's retained colour space instead of assuming
-            // that a partial PQ switch succeeded.
-            outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
-            logg::Write("HDR output: request %s unavailable; keeping current %s output",
-                        wantPq ? "HDR10 PQ" : "SDR", outputPq_ ? "HDR10 PQ" : "SDR");
-        }
-        outputColorSpaceInit_ = true;
-        logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
-                    fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
-    }
-    fmtFlags.outputPq = outputPq_;
-    if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
-        colorSpaceTick_ = 0;
-        // Skip the call when every chain already uses the desired space:
-        // redundant SetColorSpace1 calls make some displays re-sync (flash).
-        if (!hooks::ColorSpaceMatches(outputPq_) && !hooks::SetAllSwapChainsColorSpace(outputPq_)) {
-            outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
-            fmtFlags.outputPq = outputPq_;
-        }
-    }
-    hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
-                                fmtFlags.displayHdr, fmtFlags.isScRgb);
+
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
     const float effectivePeak = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : autoPeak;
-    shaders::FillCB(cb, frameSettings, frame_++, bd.Width, bd.Height, lutSize_, effectivePeak, fmtFlags, true);
-    const bool bloomOn = (cb.flags & shaders::FLAG_BLOOM) != 0;
+    shaders::CB cb = {};
+    shaders::FillCB(cb, s, frame_++, bd.Width, bd.Height, lutSize_, effectivePeak, fmtFlags, true);
+    bool bloomOn = filterPass && (cb.flags & shaders::FLAG_BLOOM) != 0;
     const bool merged = (cb.flags & shaders::FLAG_MERGED) != 0;
-    static bool loggedPath = false;
-    if (!loggedPath) {
-        loggedPath = true;
-        logg::Write("D3D11 path: %s (pq=%d known=%d displayHdr=%d)", merged ? "single-pass (merged)" : "two-pass",
-                    shaders::IsPqOutput(g_settings, fmtFlags) ? 1 : 0, fmtFlags.colorSpaceKnown ? 1 : 0,
-                    fmtFlags.displayHdr ? 1 : 0);
+    if (bloomOn && !EnsureBloomTextures(dev_, bd, s)) {
+        bloomOn = false;
+        cb.flags &= ~shaders::FLAG_BLOOM;
+    }
+    if (!bloomOn)
+        cb.flags &= ~shaders::FLAG_BLOOM;
+
+    shaders::ShaderVariant variant = shaders::ShaderVariant::Full;
+    if (filterPass) {
+        variant = merged ? shaders::SelectShaderVariant(cb, s) : shaders::ShaderVariant::Full;
+        const int passCount = 1 + (bloomOn ? 3 : 0) + (merged ? 0 : 1);
+        lastPath_ = merged ? "Single-pass (merged)" : "Two-pass";
+        lastVariant_ = shaders::ShaderVariantName(variant);
+        lastPasses_ = passCount;
+        lastCopies_ = 1; // D3D11 copies the back buffer to srcTex_ before reading it
+    } else if (lumaCapture != 0) {
+        lastPath_ = "Histogram only";
+        lastVariant_ = "";
+        lastPasses_ = 0;
+        lastCopies_ = 0;
+    } else {
+        lastPath_ = "Menu only";
+        lastVariant_ = "";
+        lastPasses_ = 0;
+        lastCopies_ = 0;
     }
 
     // --- save state ----------------------------------------------------------
@@ -756,8 +850,6 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ID3D11GeometryShader* gs0 = nullptr;
     ID3D11HullShader* hs0 = nullptr;
     ID3D11DomainShader* ds0 = nullptr;
-    // Dynamic linkage (class instances) is part of the shader state; restoring
-    // with a count of 0 would silently break the game's shader pipeline.
     ID3D11ClassInstance* vsI[256] = {};
     ID3D11ClassInstance* psI[256] = {};
     ID3D11ClassInstance* gsI[256] = {};
@@ -791,10 +883,14 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     fullVp.Width = static_cast<float>(bd.Width);
     fullVp.Height = static_cast<float>(bd.Height);
     fullVp.MaxDepth = 1.0f;
-    D3D11_VIEWPORT halfVp = {};
-    halfVp.Width = static_cast<float>(halfDesc_.Width);
-    halfVp.Height = static_cast<float>(halfDesc_.Height);
-    halfVp.MaxDepth = 1.0f;
+    D3D11_VIEWPORT bloomVp = {};
+    bloomVp.Width = static_cast<float>(bloomW_);
+    bloomVp.Height = static_cast<float>(bloomH_);
+    bloomVp.MaxDepth = 1.0f;
+    D3D11_VIEWPORT lumaVp = {};
+    lumaVp.Width = static_cast<float>(luminance_readback::kLumaGrid);
+    lumaVp.Height = static_cast<float>(luminance_readback::kLumaGrid);
+    lumaVp.MaxDepth = 1.0f;
 
     ctx->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     ctx->IASetInputLayout(nullptr);
@@ -810,65 +906,136 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ctx->OMSetDepthStencilState(dss_, 0);
     ctx->RSSetScissorRects(0, nullptr);
 
-    // pass 1: grade -> rt1
-    ctx->UpdateSubresource(cb_, 0, nullptr, &cb, 0, 0);
-    // Merged: write the back buffer directly (srcSrv_ is a copy, so this is safe).
-    ctx->OMSetRenderTargets(1, merged ? &bbRtv : &rt1Rtv_, nullptr);
-    ctx->RSSetViewports(1, &fullVp);
-    ctx->PSSetShader(psFinal_, nullptr, 0);
-    ctx->PSSetShaderResources(10, 1, &srcSrv_);
-    ctx->PSSetShaderResources(11, 1, &lutSrv);
-    if (depthSrv)
-        ctx->PSSetShaderResources(13, 1, &depthSrv);
-    ctx->Draw(3, 0);
-
-    if (!merged) {
-    if (bloomOn) {
-        // pass 2: brightpass rt1 -> bloom[0] (half res)
-        ctx->OMSetRenderTargets(1, &bloomRtv_[0], nullptr);
-        ctx->RSSetViewports(1, &halfVp);
-        ctx->PSSetShader(psBright_, nullptr, 0);
-        ctx->PSSetShaderResources(10, 1, &rt1Srv_);
+    // 64x64 luminance reduction pass. The source SRV is in slot 10.
+    auto drawLuma = [&](ID3D11ShaderResourceView* source, bool exposure, bool outputSpace) {
+        shaders::CB cbLuma = {};
+        bool pq = false, scrgb = false;
+        if (outputSpace) {
+            pq = outputPq_;
+            scrgb = fmtFlags.isScRgb;
+        } else {
+            pq = fmtFlags.isPq;
+            scrgb = fmtFlags.isScRgb;
+        }
+        // Matches the legacy CPU decode: PQ, scRGB, else sRGB transfer for all
+        // 8/10-bit containers and linear pass-through for FP16 scRGB.
+        if (pq)
+            cbLuma.flags |= shaders::FLAG_PQ;
+        else if (scrgb)
+            cbLuma.flags |= shaders::FLAG_SCRGB;
+        else
+            cbLuma.flags |= shaders::FLAG_SRGB;
+        cbLuma.tsX = bd.Width > 0 ? 1.0f / static_cast<float>(bd.Width) : 0.0f;
+        cbLuma.tsY = bd.Height > 0 ? 1.0f / static_cast<float>(bd.Height) : 0.0f;
+        cbLuma.hdrPaperWhite = s.hdrPaperWhite;
+        ctx->UpdateSubresource(cb_, 0, nullptr, &cbLuma, 0, 0);
+        ctx->OMSetRenderTargets(1, &lumaRtv_, nullptr);
+        ctx->RSSetViewports(1, &lumaVp);
+        ctx->PSSetShader(psLuma_, nullptr, 0);
+        ctx->PSSetShaderResources(10, 1, &source);
         ctx->Draw(3, 0);
+        ctx->CopySubresourceRegion(lumaStaging_, 0, 0, 0, 0, lumaTex_, 0, nullptr);
+        if (histEvent_) {
+            ctx->End(histEvent_);
+            histPending_ = true;
+            histForExposure_ = exposure;
+        }
+    };
 
-        // pass 3/4: separable blur with half-res texel size
-        cb.tsX = halfDesc_.Width > 0 ? 1.0f / static_cast<float>(halfDesc_.Width) : 0.0f;
-        cb.tsY = halfDesc_.Height > 0 ? 1.0f / static_cast<float>(halfDesc_.Height) : 0.0f;
+    if (timing)
+        ctx->End(timestampStart_);
+
+    // Input histogram sample reads the raw back-buffer copy before filtering.
+    if (lumaCapture == 1 && srcSrv_)
+        drawLuma(srcSrv_, lumaExposure, false);
+
+    if (filterPass) {
+        // pass 1: grade -> rt1 (two-pass) or directly to the back buffer (merged)
         ctx->UpdateSubresource(cb_, 0, nullptr, &cb, 0, 0);
-        ctx->OMSetRenderTargets(1, &bloomRtv_[1], nullptr);
-        ctx->PSSetShader(psBlurH_, nullptr, 0);
-        ctx->PSSetShaderResources(10, 1, &bloomSrv_[0]);
+        ctx->OMSetRenderTargets(1, merged ? &bbRtv : &rt1Rtv_, nullptr);
+        ctx->RSSetViewports(1, &fullVp);
+        ctx->PSSetShader(psFinalVariant_[static_cast<int>(variant)], nullptr, 0);
+        ctx->PSSetShaderResources(10, 1, &srcSrv_);
+        ctx->PSSetShaderResources(11, 1, &lutSrv);
+        if (depthSrv)
+            ctx->PSSetShaderResources(13, 1, &depthSrv);
         ctx->Draw(3, 0);
-        ctx->OMSetRenderTargets(1, &bloomRtv_[0], nullptr);
-        ctx->PSSetShader(psBlurV_, nullptr, 0);
-        ctx->PSSetShaderResources(10, 1, &bloomSrv_[1]);
-        ctx->Draw(3, 0);
+        if (timing)
+            ctx->End(timestampPass1_);
 
-        cb.tsX = fullDesc_.Width > 0 ? 1.0f / static_cast<float>(fullDesc_.Width) : 0.0f;
-        cb.tsY = fullDesc_.Height > 0 ? 1.0f / static_cast<float>(fullDesc_.Height) : 0.0f;
-        ctx->UpdateSubresource(cb_, 0, nullptr, &cb, 0, 0);
+        if (!merged) {
+            if (bloomOn) {
+                // pass 2: brightpass rt1 -> bloom[0]
+                ctx->OMSetRenderTargets(1, &bloomRtv_[0], nullptr);
+                ctx->RSSetViewports(1, &bloomVp);
+                ctx->PSSetShader(psBright_, nullptr, 0);
+                ctx->PSSetShaderResources(10, 1, &rt1Srv_);
+                ctx->Draw(3, 0);
+
+                // pass 3/4: separable blur at the bloom working resolution
+                cb.tsX = bloomW_ > 0 ? 1.0f / static_cast<float>(bloomW_) : 0.0f;
+                cb.tsY = bloomH_ > 0 ? 1.0f / static_cast<float>(bloomH_) : 0.0f;
+                ctx->UpdateSubresource(cb_, 0, nullptr, &cb, 0, 0);
+                ctx->OMSetRenderTargets(1, &bloomRtv_[1], nullptr);
+                ctx->PSSetShader(psBlurH_, nullptr, 0);
+                ctx->PSSetShaderResources(10, 1, &bloomSrv_[0]);
+                ctx->Draw(3, 0);
+                ctx->OMSetRenderTargets(1, &bloomRtv_[0], nullptr);
+                ctx->PSSetShader(psBlurV_, nullptr, 0);
+                ctx->PSSetShaderResources(10, 1, &bloomSrv_[1]);
+                ctx->Draw(3, 0);
+
+                cb.tsX = bd.Width > 0 ? 1.0f / static_cast<float>(bd.Width) : 0.0f;
+                cb.tsY = bd.Height > 0 ? 1.0f / static_cast<float>(bd.Height) : 0.0f;
+                ctx->UpdateSubresource(cb_, 0, nullptr, &cb, 0, 0);
+            }
+            if (timing)
+                ctx->End(timestampBloom_);
+
+            // pass 5: composite rt1 (+ bloom) -> back buffer
+            ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
+            ctx->RSSetViewports(1, &fullVp);
+            ctx->PSSetShader(psComposite_, nullptr, 0);
+            ctx->PSSetShaderResources(10, 1, &rt1Srv_);
+            ID3D11ShaderResourceView* bloomInput = (bloomOn && bloomSrv_[0]) ? bloomSrv_[0] : blackDummySrv_;
+            ctx->PSSetShaderResources(12, 1, &bloomInput);
+            if (depthSrv)
+                ctx->PSSetShaderResources(13, 1, &depthSrv);
+            ctx->Draw(3, 0);
+            if (timing)
+                ctx->End(timestampComposite_);
+        } else if (timing) {
+            ctx->End(timestampBloom_);
+            ctx->End(timestampComposite_);
+        }
+    } else if (timing) {
+        ctx->End(timestampBloom_);
+        ctx->End(timestampComposite_);
     }
 
-    // pass 5: composite rt1 (+ bloom) -> back buffer
-    ctx->OMSetRenderTargets(1, &bbRtv, nullptr);
-    ctx->RSSetViewports(1, &fullVp);
-    ctx->PSSetShader(psComposite_, nullptr, 0);
-    ctx->PSSetShaderResources(10, 1, &rt1Srv_);
-    // tBloom is a Texture2D; bloom0 is always a valid 2D view (unused when
-    // bloom is off). Never bind the 3D white dummy here.
-    ctx->PSSetShaderResources(12, 1, &bloomSrv_[0]);
-    if (depthSrv)
-        ctx->PSSetShaderResources(13, 1, &depthSrv);
-    ctx->Draw(3, 0);
-    } // !merged
+    // Output histogram sample reads the filtered back buffer. D3D11 swap-chain
+    // back buffers are normally not SRV-bindable, so the fallback copies the
+    // finished frame into srcTex_ (only on the rare output sample, ~4 Hz) and
+    // reduces that copy to 64x64 on the GPU. Auto exposure never takes this
+    // path: it samples the pre-filter srcTex_ copy.
+    if (lumaCapture == 2 && filterPass) {
+        ID3D11ShaderResourceView* nulls = nullptr;
+        ctx->PSSetShaderResources(13, 1, &nulls);
+        if (bbSrv_) {
+            drawLuma(bbSrv_, lumaExposure, true);
+        } else if (bbTex && srcTex_) {
+            ID3D11RenderTargetView* noRtv = nullptr;
+            ctx->OMSetRenderTargets(1, &noRtv, nullptr);
+            ctx->CopyResource(srcTex_, bbTex);
+            drawLuma(srcSrv_, lumaExposure, true);
+        }
+    }
 
     // Clear our SRV bindings before restoring to prevent D3D11 RTV/SRV hazards.
-    ID3D11ShaderResourceView* nullSrvs[3] = {};
-    ctx->PSSetShaderResources(10, 3, nullSrvs);
+    ID3D11ShaderResourceView* nullSrvs[4] = {};
+    ctx->PSSetShaderResources(10, 4, nullSrvs);
 
     // --- restore state ------------------------------------------------------------
-    // Restore the full RTV + UAV set together; OMSetRenderTargets alone would
-    // unbind pixel-shader UAVs the game had bound through the combined call.
     ctx->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, rtvs, dsv, 0,
                                                    D3D11_PS_CS_UAV_REGISTER_COUNT, uavs, nullptr);
     ctx->RSSetViewports(nv, vps);
@@ -911,16 +1078,16 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
     ReleaseIf(ds0);
     ReleaseIf(cb0[0]);
     ReleaseIf(cb0[1]);
-    ReleaseIf(srv0[0]);
-    ReleaseIf(srv0[1]);
-    ReleaseIf(srv0[2]);
-    ReleaseIf(srv0[3]);
+    for (auto* p : srv0)
+        ReleaseIf(p);
     if (depthSrv)
         depthSrv->Release();
     ReleaseIf(smp0);
     ReleaseIf(rs0);
     ReleaseIf(bs0);
     ReleaseIf(ds0State);
+
+    bloomUsedThisFrame_ = bloomOn;
 }
 
 void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
@@ -928,36 +1095,48 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (!swapChain)
         return;
+    LARGE_INTEGER qpcFreq = {}, qpcStart = {};
+    QueryPerformanceFrequency(&qpcFreq);
+    QueryPerformanceCounter(&qpcStart);
+    const ULONGLONG nowMs = GetTickCount64();
+
+    if (nowMs - lastWindowCheck_ >= 500) {
+        lastWindowCheck_ = nowMs;
+        DXGI_SWAP_CHAIN_DESC scd = {};
+        if (SUCCEEDED(swapChain->GetDesc(&scd)) && scd.OutputWindow)
+            cachedWindow_ = scd.OutputWindow;
+        windowMinimized_ = cachedWindow_ && IsWindow(cachedWindow_) && IsIconic(cachedWindow_);
+    }
 
     const bool wantMenu = menu::IsOpen();
-    const bool histVisible = (g_settings.autoExposure ||
-                              (g_settings.hdrHistogram && (g_settings.hdrMode == 1 || g_settings.hdrMode == 2))) &&
-                             (g_settings.autoExposure || wantMenu || opti_menu::Visible() ||
-                              g_settings.forceFilter);
     const bool uiVisible = wantMenu || opti_menu::Visible();
-    const bool wantFilter = g_settings.enabled && !filter::CompareActive() &&
-                            (shaders::NeedsFilter(g_settings) || histVisible);
-    // Refresh for HDR container detection even when only the filter is active
-    // with no menu open. The query itself is throttled to one every 2 s.
-    if (wantFilter || uiVisible)
+    const int hdrMode = (g_settings.hdrMode >= 0 && g_settings.hdrMode <= 3) ? g_settings.hdrMode : 0;
+    const bool autoExposureOn = g_settings.autoExposure && g_settings.autoExposureStrength > 0.001f;
+    const bool histSetting = autoExposureOn || (g_settings.hdrHistogram && (hdrMode == 1 || hdrMode == 2));
+    const bool histVisible = histSetting && (autoExposureOn || wantMenu || opti_menu::Visible() ||
+                                             g_settings.forceFilter);
+    const Settings frameSettings = shaders::EffectiveSettings(g_settings);
+    const bool enabledNow = g_settings.enabled && !filter::CompareActive();
+    const bool filterNeeded = enabledNow && shaders::NeedsFilter(frameSettings);
+    const bool histSampling = enabledNow && histVisible && !windowMinimized_;
+    const bool wantWork = filterNeeded || (enabledNow && histVisible && !filterNeeded);
+    const bool needPipeline = wantWork || wantMenu;
+
+    if (wantWork || uiVisible)
         display_info::Refresh(swapChain);
-    // Turning the filter off is not a crash: clear the guard so the next launch
-    // does not start disabled.
-    if (!wantFilter && g_guardArmed) {
+    if (!wantWork && g_guardArmed) {
         g_guardArmed = false;
         g_guardStable = false;
         g_guardFrames = 0;
         settings::SetInt("FilterGuard", 0);
     }
-    if (!wantFilter) {
-        // HDR10 PQ is only ours while the filter is active. Restore the game's
-        // declared (or default SDR) space before the unfiltered frame is shown.
+    if (!filterNeeded) {
         hooks::RestoreGameSwapChainsColorSpace();
         outputColorSpaceInit_ = false;
         outputPq_ = false;
         colorSpaceTick_ = 0;
     }
-    if (!wantFilter && !wantMenu)
+    if (!needPipeline)
         return;
 
     shader_tools::Poll();
@@ -965,7 +1144,7 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     if (!presentDev_) {
         if (FAILED(swapChain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&presentDev_))) ||
             !presentDev_)
-            return; // not a D3D11 swapchain
+            return;
         presentDev_->GetImmediateContext(&presentCtx_);
         if (!presentCtx_) {
             ReleaseIf(presentDev_);
@@ -978,23 +1157,21 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
     ctx->AddRef();
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
-    // Read the previous histogram copy only after its GPU event has completed.
-    // The old code mapped the staging texture immediately, which forced the
-    // present thread to wait for the copy every 60 frames.
-    if (histPending_ && histEvent_ &&
+    // Non-blocking histogram poll: the 64x64 R32F staging texture is mapped
+    // only after its event query completed.
+    if (histPending_ && histEvent_ && lumaStaging_ &&
         ctx->GetData(histEvent_, nullptr, 0, D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
         histPending_ = false;
         D3D11_MAPPED_SUBRESOURCE mapped = {};
-        if (SUCCEEDED(ctx->Map(histStaging_, 0, D3D11_MAP_READ, 0, &mapped))) {
-            luminance_readback::SubmitTexture(mapped.pData, mapped.RowPitch, histDesc_.Width, histDesc_.Height,
-                                               ReadbackFormatFromDxgi(histDesc_.Format),
-                                              histPq_, histScRgb_, histSrgb_, histPaperWhite_,
-                                              histForExposure_);
+        if (SUCCEEDED(ctx->Map(lumaStaging_, 0, D3D11_MAP_READ, 0, &mapped)) && mapped.pData) {
+            luminance_readback::SubmitLumaGrid(static_cast<const float*>(mapped.pData),
+                                               luminance_readback::kLumaGrid * luminance_readback::kLumaGrid,
+                                               histForExposure_);
             float avgLog2 = 0.0f;
             if (histForExposure_ && histogram::PercentileLog2Input(0.50f, &avgLog2))
                 filter::SubmitAutoExposure(avgLog2, g_settings.autoExposureTarget,
                                            g_settings.autoExposureStrength);
-            ctx->Unmap(histStaging_, 0);
+            ctx->Unmap(lumaStaging_, 0);
         }
     }
 
@@ -1003,18 +1180,25 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         if (ctx->GetData(timestampDisjoint_, &dj, sizeof(dj), D3D11_ASYNC_GETDATA_DONOTFLUSH) == S_OK) {
             timestampPending_ = false;
             if (!dj.Disjoint && dj.Frequency) {
-                UINT64 t0 = 0, t1 = 0;
-                if (ctx->GetData(timestampStart_, &t0, sizeof(t0), 0) == S_OK &&
-                    ctx->GetData(timestampEnd_, &t1, sizeof(t1), 0) == S_OK && t1 > t0) {
-                    filter::SetGpuTimingMs(static_cast<float>((t1 - t0) * 1000.0 / static_cast<double>(dj.Frequency)));
+                UINT64 t[5] = {};
+                if (ctx->GetData(timestampStart_, &t[0], sizeof(UINT64), 0) == S_OK &&
+                    ctx->GetData(timestampPass1_, &t[1], sizeof(UINT64), 0) == S_OK &&
+                    ctx->GetData(timestampBloom_, &t[2], sizeof(UINT64), 0) == S_OK &&
+                    ctx->GetData(timestampComposite_, &t[3], sizeof(UINT64), 0) == S_OK &&
+                    ctx->GetData(timestampEnd_, &t[4], sizeof(UINT64), 0) == S_OK && t[4] > t[0]) {
+                    const double scale = 1000.0 / static_cast<double>(dj.Frequency);
+                    const float total = static_cast<float>((t[4] - t[0]) * scale);
+                    filter::SetGpuTimingMs(total);
+                    perf::SetGpuStages(total,
+                                       t[1] > t[0] ? static_cast<float>((t[1] - t[0]) * scale) : 0.0f,
+                                       t[2] > t[1] ? static_cast<float>((t[2] - t[1]) * scale) : 0.0f,
+                                       t[3] > t[2] ? static_cast<float>((t[3] - t[2]) * scale) : 0.0f,
+                                       t[4] > t[3] ? static_cast<float>((t[4] - t[3]) * scale) : 0.0f);
                 }
             }
         }
     }
 
-    // On D3D11 (including flip-model swap chains), buffer 0 is always the
-    // current writable back buffer. Cache it so Present does not call
-    // GetBuffer/AddRef/Release every frame.
     ID3D11Texture2D* bb = bbCache_;
     if (!bb) {
         HRESULT hr = swapChain->GetBuffer(0, __uuidof(ID3D11Texture2D), reinterpret_cast<void**>(&bb));
@@ -1025,112 +1209,133 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
         }
         bbCache_ = bb;
     }
-    bb->AddRef(); // caller reference, released at the end of OnPresent
+    bb->AddRef();
     if (bb) {
         D3D11_TEXTURE2D_DESC bd = {};
         bb->GetDesc(&bd);
-        const Settings frameSettings = wantFilter ? shaders::EffectiveSettings(g_settings) : g_settings;
 
         if (g_settings.fgDedup) {
             FILETIME ft = {};
             GetSystemTimePreciseAsFileTime(&ft);
             const unsigned long long now =
                 (static_cast<unsigned long long>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime;
-            if (now - lastPresentTime_ < 10000ULL) {
+            if (swapChain == lastChain_ && now - lastPresentTime_ < 15000ULL) {
                 bb->Release();
                 ctx->Release();
                 dev->Release();
                 return;
             }
             lastPresentTime_ = now;
+            lastChain_ = swapChain;
         }
 
-        if (bbForRtv_ != bb) {
+        if (bbForRtv_ != bb || !bbRtv_ || !bbSrv_) {
             ReleaseIf(bbRtv_);
+            ReleaseIf(bbSrv_);
             bbForRtv_ = nullptr;
             HRESULT rh = dev->CreateRenderTargetView(bb, nullptr, &bbRtv_);
-            if (SUCCEEDED(rh))
+            HRESULT sh = SUCCEEDED(rh) ? dev->CreateShaderResourceView(bb, nullptr, &bbSrv_) : rh;
+            if (SUCCEEDED(rh) && SUCCEEDED(sh)) {
                 bbForRtv_ = bb;
-            else
-                logg::Write("D3D11 CreateRenderTargetView failed hr=0x%X fmt=%d", (unsigned)rh, (int)bd.Format);
+            } else {
+                logg::Write("D3D11 back-buffer views failed hr=0x%X/0x%X fmt=%d", (unsigned)rh, (unsigned)sh,
+                            (int)bd.Format);
+                bbSrv_ = nullptr;
+            }
         }
 
-        if (wantFilter && bd.SampleDesc.Count == 1 && EnsureStatic(dev) &&
-            EnsureTextures(dev, &bd, frameSettings) &&
-            bbRtv_) {
-            if (!g_guardArmed) {
-                settings::SetInt("FilterGuard", 1);
-                g_guardArmed = true;
-            }
+        if (needPipeline && bd.SampleDesc.Count == 1 && EnsureStatic(dev) &&
+            EnsureTextures(dev, &bd, frameSettings) && bbRtv_) {
+            const bool timing = g_settings.gpuTiming && timestampDisjoint_ && timestampStart_ && timestampPass1_ &&
+                                timestampBloom_ && timestampComposite_ && timestampEnd_ && !timestampPending_;
             if (g_settings.gpuTiming)
                 EnsureTimingQueries(dev);
-            const bool timing = g_settings.gpuTiming && timestampDisjoint_ && !timestampPending_;
-            if (timing) {
+            if (timing)
                 ctx->Begin(timestampDisjoint_);
-                ctx->End(timestampStart_);
+
+            // Time-based luminance sampling (auto exposure ~6.7 Hz, histogram ~4 Hz).
+            int lumaCapture = 0;
+            bool lumaExposure = false;
+            if (histSampling && !histPending_ && histEvent_ &&
+                filter::LuminanceSampleDue(nowMs, lastLumSampleMs_,
+                                           filter::LuminanceSampleIntervalMs(autoExposureOn))) {
+                const bool outputHistRequested = g_settings.hdrHistogram && (hdrMode == 1 || hdrMode == 2);
+                const bool sampleForExposure =
+                    autoExposureOn && (!outputHistRequested || ((histSampleSerial_++ & 1u) == 0u));
+                lumaCapture = sampleForExposure ? 1 : 2;
+                lumaExposure = sampleForExposure;
+                if (!filterNeeded)
+                    lumaCapture = 1;
             }
-            ctx->CopyResource(srcTex_, bb);
-            DrawPasses(ctx, swapChain, bbRtv_, bd, frameSettings);
+
+            if (filterNeeded || lumaCapture != 0) {
+                ctx->CopyResource(srcTex_, bb);
+                DrawPasses(ctx, swapChain, bbRtv_, bbSrv_, bb, bd, frameSettings, filterNeeded, lumaCapture,
+                           lumaExposure, timing);
+            } else {
+                lastPath_ = "Menu only";
+                lastVariant_ = "";
+                lastPasses_ = 0;
+                lastCopies_ = 0;
+            }
+
             if (timing) {
                 ctx->End(timestampEnd_);
                 ctx->End(timestampDisjoint_);
                 timestampPending_ = true;
             }
-            filter::NotifyFilteredFrame();
-            if (histVisible && !histPending_ && ++histCounter_ % 60 == 0 && EnsureHistStaging(dev, bd)) {
-                // Auto exposure must measure the input frame, otherwise the
-                // gain feeds back into its own histogram and pumps. The
-                // histogram UI keeps measuring the filtered output. Alternate
-                // source/output samples when both controls are enabled.
-                const bool outputHistRequested =
-                    g_settings.hdrHistogram && (g_settings.hdrMode == 1 || g_settings.hdrMode == 2);
-                histForExposure_ = g_settings.autoExposure &&
-                                   (!outputHistRequested || (++histSampleSerial_ % 2u) == 0u);
-                auto inputFlags = ResolveDxgiFormatFlags(swapChain, bd.Format);
-                histPq_ = histForExposure_ ? inputFlags.isPq
-                                           : shaders::IsPqOutput(g_settings, inputFlags);
-                histScRgb_ = inputFlags.isScRgb;
-                histSrgb_ = inputFlags.isSrgbUnorm;
-                histPaperWhite_ = g_settings.hdrPaperWhite;
-                ctx->CopyResource(histStaging_, histForExposure_ ? srcTex_ : bb);
-                if (histEvent_) {
-                    ctx->End(histEvent_);
-                    histPending_ = true;
-                } else {
-                    // Fail closed rather than introducing a synchronous GPU
-                    // wait on the Present thread if event queries are missing.
-                    logg::Write("D3D11 histogram skipped: event query unavailable");
-                }
+            if (filterNeeded && !g_guardArmed) {
+                settings::SetInt("FilterGuard", 1);
+                g_guardArmed = true;
             }
-            if (!g_guardStable && ++g_guardFrames >= 60) {
+            if (filterNeeded)
+                filter::NotifyFilteredFrame();
+            if (bloomUsedThisFrame_)
+                bloomLastUseMs_ = nowMs;
+            bloomUsedThisFrame_ = false;
+            if (bloomAllocated_ && bloomLastUseMs_ && nowMs - bloomLastUseMs_ >= 8000)
+                ReleaseBloom();
+
+            perf::SetFrame(static_cast<int>(RenderApi::D3D11), static_cast<int>(bd.Width), static_cast<int>(bd.Height),
+                           lastPath_, lastVariant_, lastPasses_, lastCopies_, filterNeeded,
+                           !filterNeeded && lumaCapture != 0, timing,
+                           timestampDisjoint_ && timestampStart_ && timestampEnd_);
+            perf::SetVramBytes(vramBytes_);
+            perf::SetFrameGen(g_settings.fgMode, hooks::FrameGenerationActive());
+            perf::SetBudget(g_settings.gpuBudgetMode != 0 && filter::GpuTimingSupported(), g_settings.gpuBudgetMode,
+                            frameSettings.effectiveBudgetStep);
+            static bool loggedHistMode = false;
+            if (!loggedHistMode && lumaStaging_) {
+                loggedHistMode = true;
+                perf::SetHistogramMode("GPU 64x64 luma, 16 KiB async", true);
+            }
+            if (!g_guardStable && filterNeeded && ++g_guardFrames >= 60) {
                 g_guardStable = true;
                 settings::SetInt("FilterGuard", 0);
                 logg::Write("D3D11 filter stable after %u frames; crash guard cleared", g_guardFrames);
             }
-        } else if (wantFilter) {
-            static bool loggedMsaa = false;
-            if (bd.SampleDesc.Count != 1 && !loggedMsaa) {
-                loggedMsaa = true;
-                logg::Write("D3D11 filter skipped: MSAA swapchain (SampleDesc.Count=%u)", bd.SampleDesc.Count);
+        } else if (filterNeeded || needPipeline) {
+            if (bd.SampleDesc.Count != 1) {
+                static bool loggedMsaa = false;
+                if (!loggedMsaa) {
+                    loggedMsaa = true;
+                    logg::Write("D3D11 filter skipped: MSAA swapchain (SampleDesc.Count=%u)", bd.SampleDesc.Count);
+                }
             }
-            filter::NotifyPipelineFailed();
+            if (filterNeeded)
+                filter::NotifyPipelineFailed();
         }
         bb->Release();
     }
 
     // Menu overlay (drawn above the filtered frame, before the real Present).
     if (wantMenu && bbRtv_) {
-        // Bind the current back buffer explicitly so the menu renders even when
-        // filters are disabled or the game unbound its RTVs before Present.
         ID3D11RenderTargetView* savedRtvs[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT] = {};
         ID3D11DepthStencilView* savedDsv = nullptr;
         ID3D11UnorderedAccessView* savedUavs[D3D11_PS_CS_UAV_REGISTER_COUNT] = {};
         ctx->OMGetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, &savedDsv,
                                                        0, D3D11_PS_CS_UAV_REGISTER_COUNT, savedUavs);
         ctx->OMSetRenderTargets(1, &bbRtv_, nullptr);
-
-        // OptiScaler owns its own ImGui context on this thread; switch to ours
-        // and restore theirs afterwards.
         ImGuiContext* prevCtx = ImGui::GetCurrentContext();
         menu::MakeCurrent();
         EnsureImGui(dev, ctx);
@@ -1139,7 +1344,6 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
         }
         ImGui::SetCurrentContext(prevCtx);
-
         ctx->OMSetRenderTargetsAndUnorderedAccessViews(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, savedRtvs, savedDsv, 0,
                                                        D3D11_PS_CS_UAV_REGISTER_COUNT, savedUavs, nullptr);
         for (auto* p : savedRtvs)
@@ -1149,23 +1353,23 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             ReleaseIf(p);
     }
 
-    // Release the back-buffer RTV after each frame so we never hold a
-    // reference to the swap chain's back buffer across frames (allows DXGI
-    // swap chain teardown and recreation without E_ACCESSDENIED).
     ReleaseIf(bbRtv_);
+    ReleaseIf(bbSrv_);
     ReleaseIf(bbCache_);
     bbForRtv_ = nullptr;
 
+    LARGE_INTEGER qpcEnd = {};
+    QueryPerformanceCounter(&qpcEnd);
+    if (qpcFreq.QuadPart > 0)
+        perf::SetCpuSubmitMs(static_cast<float>((qpcEnd.QuadPart - qpcStart.QuadPart) * 1000.0 /
+                                                static_cast<double>(qpcFreq.QuadPart)));
     ctx->Release();
     dev->Release();
 }
 
 } // namespace
 
-// ---------------------------------------------------------------------------
-// Factory used by CreateForSwapChain (render.cpp)
-// ---------------------------------------------------------------------------
-Renderer* CreateD3D11Renderer(IDXGISwapChain* swapChain, ID3D11Device*)
+Renderer* CreateD3D11Renderer(IDXGISwapChain*, ID3D11Device*)
 {
     filter::SetGpuTimingSupported(true);
     return new D3D11Renderer();

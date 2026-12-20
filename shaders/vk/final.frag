@@ -30,21 +30,29 @@ vec3 GradeWork(vec3 rawCol, float hud)
     // Ungraded reference for HUD/UI pixels (still in the correct primaries).
     vec3 base = c;
 
-    if ((ubo.flags & FLAG_LGG) != 0)
-        c = ApplyLGG(c);
-    if ((ubo.flags & FLAG_LEVELS) != 0)
-        c = ApplyLevels(c);
-
-    c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
-    if ((ubo.flags & FLAG_GRADE_EXT) != 0)
+    if ((ubo.flags & FLAG_BAKED_GRADE) != 0)
     {
-        if (linearSpace)
-            c = ApplyMidtoneContrast(c, ubo.midtoneContrast);
-        else if (abs(ubo.midtoneContrast - 1.0) > 1e-3)
-            c = pow(max(c, vec3(0.0)), vec3(ubo.midtoneContrast));
-        if (ubo.toneCurve < 7.5)
-            c = ApplyHighlightShadow(c, ubo.highlights, ubo.shadows);
-        c = ApplyHueShift(c, ubo.hueShift);
+        // Static grading baked into an internal 3D LUT (work-linear domain).
+        c = SampleLut(clamp(c, vec3(0.0), vec3(1.0)));
+    }
+    else
+    {
+        if ((ubo.flags & FLAG_LGG) != 0)
+            c = ApplyLGG(c);
+        if ((ubo.flags & FLAG_LEVELS) != 0)
+            c = ApplyLevels(c);
+
+        c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
+        if ((ubo.flags & FLAG_GRADE_EXT) != 0)
+        {
+            if (linearSpace)
+                c = ApplyMidtoneContrast(c, ubo.midtoneContrast);
+            else if (abs(ubo.midtoneContrast - 1.0) > 1e-3)
+                c = pow(max(c, vec3(0.0)), vec3(ubo.midtoneContrast));
+            if (ubo.toneCurve < 7.5)
+                c = ApplyHighlightShadow(c, ubo.highlights, ubo.shadows);
+            c = ApplyHueShift(c, ubo.hueShift);
+        }
     }
     // SDR -> HDR inverse tone map (same curve as the HLSL final pass).
     float hdrPeakRel = ((ubo.flags & FLAG_HDR) != 0)
@@ -132,7 +140,7 @@ vec3 ApplyDoF(vec2 uv, vec3 rawCenter, float hudGrade, float hudSpatial)
 void main()
 {
     vec3 raw = textureLod(tColor, vUv, 0.0).rgb;
-    float thin = HudThin(vUv);
+    float thin = (((ubo.flags & FLAG_HUD_EDGE_ONLY) != 0) && ((ubo.flags & FLAG_HUD_DEBUG) == 0)) ? 0.0 : HudThin(vUv);
     float hudSpatial = HudSpatialLevel(thin, vUv);
     float hudGrade = ((ubo.flags & FLAG_HUD_GRADE_EDGES) != 0) ? hudSpatial : HudGradeLevel(thin);
 

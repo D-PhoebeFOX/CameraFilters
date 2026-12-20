@@ -74,18 +74,24 @@ int main()
     filter::ResetAutoExposure();
     filter::SubmitAutoExposure(std::log2(0.02f), 0.18f, 1.0f);
     float gain = 1.0f;
-    for (int i = 0; i < 120; ++i)
+    for (int i = 0; i < 120; ++i) {
+        filter::AutoExposureAdvance(1.0f / 60.0f);
         gain = filter::AutoExposureGain();
+    }
     check("auto-exposure-lift", gain > 1.5f);
     filter::ResetAutoExposure();
     filter::SubmitAutoExposure(std::log2(0.02f), 0.18f, 0.0f);
-    for (int i = 0; i < 120; ++i)
+    for (int i = 0; i < 120; ++i) {
+        filter::AutoExposureAdvance(1.0f / 60.0f);
         gain = filter::AutoExposureGain();
+    }
     check("auto-exposure-strength-off", std::fabs(gain - 1.0f) < 0.01f);
     filter::ResetAutoExposure();
     filter::SubmitAutoExposure(std::log2(0.18f), 0.18f, 1.0f);
-    for (int i = 0; i < 120; ++i)
+    for (int i = 0; i < 120; ++i) {
+        filter::AutoExposureAdvance(1.0f / 60.0f);
         gain = filter::AutoExposureGain();
+    }
     check("auto-exposure-neutral", std::fabs(gain - 1.0f) < 0.01f);
 
     // Image quality boost: tier 1 stays single-pass, tier 2/3 add bloom and

@@ -17,12 +17,12 @@ if not exist "%GLSLANG%" (
     echo         https://github.com/KhronosGroup/glslang/releases
     exit /b 1
 )
-for %%s in (vs.vert final.frag bright.frag blurh.frag blurv.frag composite.frag) do (
+for %%s in (vs.vert final.frag bright.frag blurh.frag blurv.frag composite.frag luma.frag) do (
     "%GLSLANG%" -V "%VK%\%%s" -o "%VK%\%%s.spv" "-I%VK%"
     if errorlevel 1 exit /b 1
 )
 pushd "%VK%"
-for %%s in (vs.vert final.frag bright.frag blurh.frag blurv.frag composite.frag) do (
+for %%s in (vs.vert final.frag bright.frag blurh.frag blurv.frag composite.frag luma.frag) do (
     ld -r -b binary -o "%%s.o" "%%s.spv"
     if errorlevel 1 exit /b 1
 )

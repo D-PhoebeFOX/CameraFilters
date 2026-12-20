@@ -1,6 +1,7 @@
 // CameraFilters - shared HLSL sources (D3D11 and D3D12 use the same code,
 // compiled as vs_4_0/ps_4_0 for D3D11 and vs_5_0/ps_5_0 for D3D12).
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <string>
 
@@ -28,7 +29,9 @@ SamplerState sLinear : register(s10);
 
 cbuffer CBFilters : register(b10)
 {
-    int   flags;
+    // Named flagsRaw so specialized variants can redefine `flags` below as a
+    // masked expression and let the compiler fold unused feature blocks.
+    int   flagsRaw;
     float frame;
     float exposure;
     float temperature;
@@ -112,6 +115,13 @@ cbuffer CBFilters : register(b10)
 #define FLAG_HUD_EDGE_ONLY 268435456
 #define FLAG_CHROMA 536870912
 #define FLAG_HDR_SUN 1073741824
+#define FLAG_BAKED_GRADE 0x80000000
+
+#ifdef CFX_FLAG_MASK
+#define flags (flagsRaw & (int)(CFX_FLAG_MASK))
+#else
+#define flags flagsRaw
+#endif
 
 // --- Cinematic helpers ------------------------------------------------------
 float2 LensDistortUV(float2 uv)
@@ -1275,7 +1285,7 @@ float HudSpatialLevel(float thin, float2 uv)
 )HLSL";
 
 // Final grade pass (full res) -----------------------------------------------
-static const std::string s_psFinal = std::string(kPsHeader) + R"HLSL(
+static const std::string s_finalBody = R"HLSL(
 // Grade one raw (output-encoded) colour. The centre pixel and the DoF blur
 // use the same function, so both take exactly the same colour path.
 float3 GradeWork(float3 raw, float hud)
@@ -1303,32 +1313,39 @@ float3 GradeWork(float3 raw, float hud)
     // Ungraded reference for HUD/UI pixels (still in the correct primaries).
     float3 base = c;
 
-    if (flags & FLAG_LGG)
-        c = ApplyLGG(c);
-    if (flags & FLAG_LEVELS)
-        c = ApplyLevels(c);
+    if (flags & FLAG_BAKED_GRADE) {
+        // Static grading was baked into a 3D LUT on the CPU (work-linear
+        // domain, clamped to [0,1]). Tone curves, HDR boost, gamut mapping and
+        // the HUD protection blend still run below.
+        c = SampleLut(clamp(c, 0.0, 1.0));
+    } else {
+        if (flags & FLAG_LGG)
+            c = ApplyLGG(c);
+        if (flags & FLAG_LEVELS)
+            c = ApplyLevels(c);
 
-    // Skip the whole grading chain when every control is neutral. This is the
-    // common case for a pure HDR/AutoHDR or sharpen preset, and the uniforms
-    // are coherent so the branch costs nothing at runtime.
-    const bool gradeActive = abs(vignetteColor.a - 1.0) > 1e-4 ||
-                             abs(tempGainR - 1.0) > 1e-4 || abs(tintGainG - 1.0) > 1e-4 ||
-                             abs(tempGainB - 1.0) > 1e-4 ||
-                             abs(brightness) > 1e-4 || abs(contrast - 1.0) > 1e-4 ||
-                             abs(saturation - 1.0) > 1e-4 || abs(gamma - 1.0) > 1e-4;
-    if (gradeActive)
-        c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
-    if (flags & FLAG_GRADE_EXT)
-    {
-        if (linearSpace)
-            c = ApplyMidtoneContrast(c, midtoneContrast);
-        else if (abs(midtoneContrast - 1.0) > 1e-3)
-            c = pow(max(c, 0.0), midtoneContrast);
-        // RenoDRT applies its own highlight/shadow stage; the simple zone
-        // controls would otherwise double-apply them.
-        if (toneCurve < 7.5)
-            c = ApplyHighlightShadow(c, highlights, shadows);
-        c = ApplyHueShift(c, hueShift);
+        // Skip the whole grading chain when every control is neutral. This is
+        // the common case for a pure HDR/AutoHDR or sharpen preset, and the
+        // uniforms are coherent so the branch costs nothing at runtime.
+        const bool gradeActive = abs(vignetteColor.a - 1.0) > 1e-4 ||
+                                 abs(tempGainR - 1.0) > 1e-4 || abs(tintGainG - 1.0) > 1e-4 ||
+                                 abs(tempGainB - 1.0) > 1e-4 || abs(brightness) > 1e-4 ||
+                                 abs(contrast - 1.0) > 1e-4 || abs(saturation - 1.0) > 1e-4 ||
+                                 abs(gamma - 1.0) > 1e-4;
+        if (gradeActive)
+            c = linearSpace ? ApplyColorGradingLinear(c) : ApplyColorGrading(c);
+        if (flags & FLAG_GRADE_EXT)
+        {
+            if (linearSpace)
+                c = ApplyMidtoneContrast(c, midtoneContrast);
+            else if (abs(midtoneContrast - 1.0) > 1e-3)
+                c = pow(max(c, 0.0), midtoneContrast);
+            // RenoDRT applies its own highlight/shadow stage; the simple zone
+            // controls would otherwise double-apply them.
+            if (toneCurve < 7.5)
+                c = ApplyHighlightShadow(c, highlights, shadows);
+            c = ApplyHueShift(c, hueShift);
+        }
     }
     // SDR -> HDR inverse tone map. Keep shadows/midtones close to the source,
     // expand the upper range toward the display peak. This is what makes an SDR
@@ -1469,12 +1486,10 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     // With only AutoHDR active, its legacy composite uses the inexpensive
     // screen-edge guard rather than the 9-tap text mask. Preserve that behavior
     // and avoid computing a mask that cannot affect any other active effect.
-    // FillCB only marks edge-only when AutoHDR is the sole mask consumer, so
-    // grading, sharpen, bloom, DoF or grain still get the full text mask.
-    const bool autoHdrEdgeOnly = (flags & (FLAG_AUTOHDR | FLAG_HUD_EDGE_ONLY)) ==
-                                 (FLAG_AUTOHDR | FLAG_HUD_EDGE_ONLY) &&
-                                 !(flags & FLAG_HUD_DEBUG);
-    float thin = autoHdrEdgeOnly ? 0.0 : HudThin(uv);
+    // FillCB also sets FLAG_HUD_EDGE_ONLY when the GPU budget step asks for
+    // the cheap edge band, or AutoHDR is the sole mask consumer.
+    const bool edgeOnlyHud = (flags & FLAG_HUD_EDGE_ONLY) != 0 && (flags & FLAG_HUD_DEBUG) == 0;
+    float thin = edgeOnlyHud ? 0.0 : HudThin(uv);
     float hudSpatial = HudSpatialLevel(thin, uv);
     float hudGrade = (flags & FLAG_HUD_GRADE_EDGES) ? hudSpatial : HudGradeLevel(thin);
 
@@ -1628,7 +1643,72 @@ float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
     return float4(output, alpha);
 }
 )HLSL";
+static const std::string s_psFinal = std::string(kPsHeader) + s_finalBody;
 const char* kPsFinal = s_psFinal.c_str();
+
+// Specialized single-pass variants. The flag mask is folded to a constant so
+// the HLSL compiler removes every feature that the variant never uses; the
+// full variant keeps the runtime flag word unchanged.
+static std::string MakeFinalVariant(const std::string& body, unsigned mask)
+{
+    char prefix[64];
+    std::snprintf(prefix, sizeof(prefix), "#define CFX_FLAG_MASK 0x%08Xu\n", mask);
+    return std::string(prefix) + kPsHeader + body;
+}
+static const std::string s_psFinalColor = MakeFinalVariant(s_finalBody, static_cast<unsigned>(kShaderVariantMaskColor));
+static const std::string s_psFinalColorLut = MakeFinalVariant(s_finalBody, static_cast<unsigned>(kShaderVariantMaskColorLut));
+static const std::string s_psFinalDetail = MakeFinalVariant(s_finalBody, static_cast<unsigned>(kShaderVariantMaskDetail));
+static const std::string s_psFinalHdr = MakeFinalVariant(s_finalBody, static_cast<unsigned>(kShaderVariantMaskHdr));
+const char* kPsFinalColor = s_psFinalColor.c_str();
+const char* kPsFinalColorLut = s_psFinalColorLut.c_str();
+const char* kPsFinalDetail = s_psFinalDetail.c_str();
+const char* kPsFinalHdr = s_psFinalHdr.c_str();
+
+const char* FinalShaderSource(ShaderVariant variant)
+{
+    switch (variant) {
+    case ShaderVariant::Color:
+        return kPsFinalColor;
+    case ShaderVariant::ColorLut:
+        return kPsFinalColorLut;
+    case ShaderVariant::Detail:
+        return kPsFinalDetail;
+    case ShaderVariant::Hdr:
+        return kPsFinalHdr;
+    default:
+        return kPsFinal;
+    }
+}
+
+// GPU luminance reduction (64x64 R32F): converts one grid sample per output
+// texel to paper-white-relative linear luminance. The histogram readback then
+// moves 16 KiB instead of a full 4K frame (31-63 MiB). The grid matches the
+// old CPU sampler exactly (integer source pixels at floor(i * size / 64)).
+static const std::string s_psLuma = std::string(kPsHeader) + R"HLSL(
+float4 PSMain(float4 pos : SV_Position, float2 uv : TEXCOORD0) : SV_Target
+{
+    const float srcW = texelSize.x > 0.0 ? 1.0 / texelSize.x : 1.0;
+    const float srcH = texelSize.y > 0.0 ? 1.0 / texelSize.y : 1.0;
+    const float gx = floor(pos.x);
+    const float gy = floor(pos.y);
+    const float px = min(srcW - 1.0, floor(gx * srcW / 64.0));
+    const float py = min(srcH - 1.0, floor(gy * srcH / 64.0));
+    const float2 suv = (float2(px, py) + 0.5) * texelSize;
+    float3 c = tColor.SampleLevel(sLinear, suv, 0.0).rgb;
+    float3 lin;
+    if (flags & FLAG_PQ)
+        lin = PQToLinear(max(c, 0.0)) * (10000.0 / max(hdrPaperWhite, 1.0));
+    else if (flags & FLAG_SCRGB)
+        lin = max(c, 0.0) * (80.0 / max(hdrPaperWhite, 1.0));
+    else if (flags & FLAG_SRGB)
+        lin = SRGBToLinear(c);
+    else
+        lin = max(c, 0.0);
+    const float l = max(dot(lin, float3(0.2126, 0.7152, 0.0722)), 0.0);
+    return float4(l, 0.0, 0.0, 1.0);
+}
+)HLSL";
+const char* kPsLuma = s_psLuma.c_str();
 
 // Bloom brightpass (writes half-res RT) --------------------------------------
 static const std::string s_psBright = std::string(kPsHeader) + R"HLSL(
@@ -1915,7 +1995,7 @@ bool NeedsFilter(const Settings& s)
         return false;
     if (s.forceFilter)
         return true;
-    if (s.autoExposure || s.imageQuality > 0)
+    if ((s.autoExposure && s.autoExposureStrength > 0.001f) || s.imageQuality > 0)
         return true;
 
     // Color / grade
@@ -1985,11 +2065,98 @@ bool CanMergeAutoHdr(const Settings& s)
     return true;
 }
 
+void ApplyGpuBudget(Settings& s, int step)
+{
+    if (step <= 0)
+        return;
+    step = std::min(step, 5);
+    s.effectiveBudgetStep = step;
+    // Degrade order from the GPU-budget design: bloom resolution first, then
+    // local HDR sampling, then detail taps, then the HUD text mask. The base
+    // grade/tone-map parameters are never touched so the look stays stable.
+    if (step >= 1 && s.bloomDownscale < 4)
+        s.bloomDownscale = 4;
+    if (step >= 2)
+        s.bloomDownscale = 8;
+    if (step >= 3 && s.hdrLocal > 0.001f)
+        s.hdrLocalRadius = std::max(1.0f, s.hdrLocalRadius * 0.5f);
+    if (step >= 4) {
+        s.clarity = 0.0f;
+        s.debandEnabled = false;
+    }
+    if (step >= 5)
+        s.effectiveLowHudMask = true;
+}
+
 Settings EffectiveSettings(const Settings& raw)
 {
     Settings effective = raw;
+    effective.effectiveLowHudMask = false;
+    effective.effectiveBudgetStep = 0;
+    effective.effectiveBakedGrade = false;
     ApplyImageQuality(effective, filter::AdaptiveQualityTier(raw.imageQuality, raw.adaptiveQuality));
+    const int step = filter::GpuBudgetStep(raw.gpuBudgetMode, filter::GpuTimingSupported());
+    ApplyGpuBudget(effective, step);
     return effective;
+}
+
+void ComputeBloomExtent(uint32_t width, uint32_t height, int downscale, uint32_t& outW, uint32_t& outH)
+{
+    int d = (downscale == 4 || downscale == 8) ? downscale : 2;
+    outW = width > 1 ? std::max(1u, width / static_cast<uint32_t>(d)) : 1u;
+    outH = height > 1 ? std::max(1u, height / static_cast<uint32_t>(d)) : 1u;
+}
+
+const char* ShaderVariantName(ShaderVariant variant)
+{
+    switch (variant) {
+    case ShaderVariant::Color:
+        return "Color Fast";
+    case ShaderVariant::ColorLut:
+        return "Color LUT";
+    case ShaderVariant::Detail:
+        return "Detail";
+    case ShaderVariant::Hdr:
+        return "HDR";
+    default:
+        return "Full";
+    }
+}
+
+ShaderVariant SelectShaderVariant(const CB& cb, const Settings& s)
+{
+    const int f = cb.flags;
+    if (!s.lightweightShaders)
+        return ShaderVariant::Full;
+    if ((f & FLAG_MERGED) == 0)
+        return ShaderVariant::Full;
+    // Numeric uniform gates: a lightweight variant compiles out the cinematic,
+    // depth, DoF, debug and two-pass-only blocks, so it may only be selected
+    // when those controls are inactive.
+    if (cb.debugView > 0.5f || (f & (FLAG_HUD_DEBUG | FLAG_BLOOM | FLAG_DOF | FLAG_CHROMA | FLAG_HDR_SUN)) != 0)
+        return ShaderVariant::Full;
+    if (std::fabs(cb.lensDistortion) > 1e-4f || cb.anamorphic > 0.001f || cb.halation > 0.001f ||
+        cb.hdrSun > 0.001f || cb.chromaAmount > 0.001f || cb.ditherAmount > 1e-6f)
+        return ShaderVariant::Full;
+    if (cb.dofStrength > 0.001f || cb.hdrLocal > 0.001f || cb.hdrBlack > 0.001f)
+        return ShaderVariant::Full;
+    if (cb.depthAvailable > 0.5f || cb.depthFog > 0.001f || cb.depthSkyTint > 0.001f || cb.depthDof > 0.5f)
+        return ShaderVariant::Full;
+
+    const bool hasLutBits = (f & FLAG_LUT) != 0;
+    const bool hasBaked = (f & FLAG_BAKED_GRADE) != 0;
+    if ((f & ~kShaderVariantMaskColor) == 0 && !hasLutBits && !hasBaked)
+        return ShaderVariant::Color;
+    if ((f & ~kShaderVariantMaskColorLut) == 0 && (hasLutBits || hasBaked) &&
+        (f & (FLAG_RENODRT | FLAG_CAS | FLAG_SHARPEN | FLAG_CLARITY | FLAG_DEBAND)) == 0)
+        return ShaderVariant::ColorLut;
+    if ((f & ~kShaderVariantMaskDetail) == 0 &&
+        (f & (FLAG_CAS | FLAG_SHARPEN | FLAG_CLARITY | FLAG_DEBAND)) != 0 &&
+        (f & (FLAG_RENODRT | FLAG_AUTOHDR | FLAG_LUT)) == 0)
+        return ShaderVariant::Detail;
+    if ((f & ~kShaderVariantMaskHdr) == 0 && (f & (FLAG_RENODRT | FLAG_AUTOHDR)) != 0 && !hasLutBits)
+        return ShaderVariant::Hdr;
+    return ShaderVariant::Full;
 }
 
 void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_t height,
@@ -2012,9 +2179,15 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
         cb.flags |= FLAG_HDR_SUN;
     if (s.dofEnabled && s.dofStrength > 0.001f)
         cb.flags |= FLAG_DOF;
-    const bool lutActive = lutSize > 0 && s.lutStrength > 0.001f;
+    // The bound LUT slot either holds the user's .cube table or the internally
+    // baked static-grade table (never both). Baked grade is sampled inside
+    // GradeWork in work-linear space; the user LUT stays a display-space pass.
+    const bool bakedActive = fmtFlags.bakedGrade && s.internalLutMode > 0 && lutSize >= 2;
+    const bool lutActive = lutSize > 0 && s.lutStrength > 0.001f && !bakedActive;
     if (lutActive)
         cb.flags |= FLAG_LUT;
+    if (bakedActive)
+        cb.flags |= FLAG_BAKED_GRADE | FLAG_LUT_TETRA;
     if (s.bloomEnabled && s.bloomIntensity > 0.001f)
         cb.flags |= FLAG_BLOOM;
     const int hdrMode = (s.hdrMode >= 0 && s.hdrMode <= 3) ? s.hdrMode : 0;
@@ -2070,7 +2243,7 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
                          : s.temperature;
     const bool anyGrade = s.exposure != 0.0f || whiteBalance != 0.0f || s.tint != 0.0f ||
                           s.brightness != 0.0f || s.contrast != 1.0f || s.saturation != 1.0f ||
-                          s.gamma != 1.0f || s.advancedColor || lutActive || s.toneCurve != 0 ||
+                          s.gamma != 1.0f || s.advancedColor || lutActive || bakedActive || s.toneCurve != 0 ||
                           anyGradeExt;
     const bool anySpatialExceptAutoHdr =
         s.sharpenAmount > 0.001f || s.clarity > 0.001f ||
@@ -2083,10 +2256,9 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
         cb.flags |= FLAG_HUD_PROTECT;
         if (debugActive)
             cb.flags |= FLAG_HUD_DEBUG;
-        else if (!anyGrade && !anySpatialExceptAutoHdr)
-            // Only AutoHDR consumes the mask: its local gain is smooth, so the
-            // cheap screen-edge band is enough and the 9-tap text detector can
-            // be skipped entirely.
+        else if (s.effectiveLowHudMask || (!anyGrade && !anySpatialExceptAutoHdr))
+            // GPU budget step 5 (or AutoHDR alone): use the inexpensive screen
+            // edge band instead of the HudThin text detector.
             cb.flags |= FLAG_HUD_EDGE_ONLY;
         if (s.hudHalfRes)
             cb.flags |= FLAG_HUD_HALF;

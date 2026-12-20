@@ -29,6 +29,7 @@
 #include "depth_capture.h"
 #include "filter.h"
 #include "histogram.h"
+#include "perf_stats.h"
 #include "hooks.h"
 #include "i18n.h"
 #include "logg.h"
@@ -1016,6 +1017,30 @@ void DrawBloomSection()
                 i18n::Tr3("Adds wider bloom taps in the composite for a softer, film-like glow.",
                           "在合成阶段增加更宽的泛光采样，形成更柔和、胶片感的光晕。",
                           "合成時に広いブルームタップを追加し、より柔らかなフィルム風のグローにします。"));
+    {
+        const char* br[] = {
+            i18n::Tr3("Half (1/2) - high quality", "半分辨率 (1/2) - 高质量", "半分 (1/2) - 高画質"),
+            i18n::Tr3("Quarter (1/4) - balanced", "四分之一 (1/4) - 均衡", "1/4 - バランス"),
+            i18n::Tr3("Eighth (1/8) - performance", "八分之一 (1/8) - 性能", "1/8 - パフォーマンス"),
+        };
+        int bi = g_settings.bloomDownscale == 4 ? 1 : (g_settings.bloomDownscale == 8 ? 2 : 0);
+        if (g_api->Combo && g_api->Combo(i18n::Tr3("Bloom resolution##BloomDownscale", "泛光分辨率##BloomDownscale",
+                                                   "ブルーム解像度##BloomDownscale"), &bi, br, 3, nullptr)) {
+            const int ds = bi == 1 ? 4 : (bi == 2 ? 8 : 2);
+            g_settings.bloomDownscale = ds;
+            settings::SetInt("BloomDownscale", ds);
+        }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        HelpMarker(i18n::Tr3("Bloom working resolution. Quarter/eighth cut bloom bandwidth and pixel work 4x/16x.",
+                             "泛光工作分辨率。1/4 与 1/8 把泛光带宽和像素开销降到 1/4、1/16。",
+                             "ブルームの作業解像度。1/4 と 1/8 で帯域と画素負荷を 4 倍/16 倍削減します。"));
+    }
+    CheckboxRow(i18n::Tr3("Compact R11G11B10 bloom targets", "R11G11B10 紧凑泛光目标", "R11G11B10 コンパクトブルーム"),
+                &g_settings.bloomCompact, "BloomCompact", true,
+                i18n::Tr3("Half the VRAM/bandwidth of RGBA16F for bloom targets when supported.",
+                          "在支持时泛光目标改用 R11G11B10，显存/带宽为 RGBA16F 的一半。",
+                          "対応環境でブルームターゲットを R11G11B10 にし、VRAM/帯域を半分にします。"));
 }
 
 void DrawCinematicSection()
@@ -1243,6 +1268,26 @@ void DrawLutSection()
                    "在混合回图像前缩放 LUT 采样结果。1 = 不变。",
                    "ブレンド前に LUT のサンプル結果をスケールします。1 = 変更なし。"));
 
+    {
+        const char* bl[] = {
+            i18n::Tr3("Baked 3D LUT: Off", "内部 3D LUT 烘焙：关闭", "ベイク 3D LUT：オフ"),
+            "33^3 (fast)", "65^3 (high)",
+        };
+        int lm = g_settings.internalLutMode;
+        if (lm < 0 || lm > 2)
+            lm = 0;
+        if (g_api->Combo && g_api->Combo(i18n::Tr3("Bake static grade to 3D LUT##InternalLut",
+                                                   "静态调色烘焙为 3D LUT##InternalLut",
+                                                   "静的グレードを 3D LUT にベイク##InternalLut"), &lm, bl, 3, nullptr)) {
+            g_settings.internalLutMode = lm;
+            settings::SetInt("InternalLutMode", lm);
+        }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        HelpMarker(i18n::Tr3("Bakes static grade math into an internal 3D LUT (SDR inputs, no external .cube LUT / auto exposure).",
+                             "把静态调色数学烘焙进内部 3D LUT（仅 SDR 输入，不与外部 .cube LUT / 自动曝光同时启用）。",
+                             "静的グレード計算を内部 3D LUT にベイクします（SDR 入力専用、外部 .cube LUT や自動露出とは併用不可）。"));
+    }
     if (g_status[0])
         TextDisabled(g_status);
 }
@@ -1707,11 +1752,55 @@ void DrawOtherSection()
                           "跳过 1 毫秒内对同一后台缓冲区的重复 Present。避免帧生成重复支付滤镜开销。",
                           "1ms 以内に同じバックバッファが再 Present された場合にスキップします。フレーム生成でフィルタコストを二重に払わないようにします。"));
 
-    CheckboxRow(i18n::Tr3("Filter frame-generation output", "过滤帧生成输出", "フレーム生成出力もフィルタ"),
-                &g_settings.filterFgOutput, "FilterFgOutput", false,
-                i18n::Tr3("Off by default. With FG, only the real frames are filtered; generated frames inherit the look. Enable only if your FG output bypasses the primary filter.",
-                          "默认关闭。开启帧生成时只过滤真实帧，生成帧继承画面。仅在帧生成输出绕过主滤镜时开启。",
-                          "既定ではオフ。FG 有効時は実フレームのみフィルタし、生成フレームは見た目を継承します。FG 出力がメインフィルタを迂回する場合のみオンにしてください。"));
+    {
+        const char* fgItems[] = {
+            i18n::Tr3("Auto (legacy rule)", "自动（沿用旧规则）", "自動（旧ルール）"),
+            i18n::Tr3("Before FG - real frames only", "帧生成前 - 只处理真实帧", "FG 前 - 実フレームのみ"),
+            i18n::Tr3("After FG - filter final output", "帧生成后 - 过滤最终输出", "FG 後 - 最終出力をフィルタ"),
+        };
+        int fm = g_settings.fgMode;
+        if (fm < 0 || fm > 2)
+            fm = 0;
+        if (g_api->Combo && g_api->Combo(i18n::Tr3("Frame-generation filtering##FgMode", "帧生成滤镜策略##FgMode",
+                                                   "フレーム生成フィルタ方針##FgMode"), &fm, fgItems, 3, nullptr)) {
+            g_settings.fgMode = fm;
+            g_settings.filterFgOutput = (fm == 2);
+            settings::SetInt("FgMode", fm);
+            settings::SetBool("FilterFgOutput", g_settings.filterFgOutput);
+        }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        HelpMarker(i18n::Tr3("Before FG filters real frames once; After FG filters every final frame; Auto follows FilterFgOutput.",
+                             "帧生成前只处理真实帧；帧生成后处理每个最终输出帧；自动沿用 FilterFgOutput。",
+                             "FG 前は実フレームのみ、FG 後は全最終フレームを処理。自動は FilterFgOutput に従います。"));
+    }
+    {
+        const char* budgets[] = {
+            i18n::Tr3("GPU budget: Off", "GPU 毫秒预算：关闭", "GPU 予算：オフ"),
+            i18n::Tr3("0.2 ms (Esports)", "0.2 ms（电竞）", "0.2 ms（eスポーツ）"),
+            i18n::Tr3("0.5 ms (Performance)", "0.5 ms（性能）", "0.5 ms（パフォーマンス）"),
+            i18n::Tr3("1.0 ms (Balanced)", "1.0 ms（均衡）", "1.0 ms（バランス）"),
+            i18n::Tr3("2.0 ms (Quality)", "2.0 ms（画质）", "2.0 ms（画質）"),
+            i18n::Tr3("Unlimited", "不限制", "無制限"),
+        };
+        int bm = g_settings.gpuBudgetMode;
+        if (bm < 0 || bm > 5)
+            bm = 0;
+        if (g_api->Combo && g_api->Combo("##GpuBudgetMode", &bm, budgets, 6, nullptr)) {
+            g_settings.gpuBudgetMode = bm;
+            settings::SetInt("GpuBudgetMode", bm);
+        }
+        if (g_api->SameLine)
+            g_api->SameLine();
+        HelpMarker(i18n::Tr3("Caps filter GPU time. Over budget: bloom 1/4->1/8, HDR local radius, clarity/deband, HUD text mask; base grade stays. Needs GPU timing.",
+                             "限制滤镜 GPU 耗时。超预算依次降级：泛光 1/4->1/8、局部 HDR 半径、清晰度/去色带、HUD 文字遮罩；基础调色保持不变。需要 GPU 计时。",
+                             "フィルターの GPU 時間を上限内に抑えます。超過時はブルーム 1/4→1/8、ローカル HDR 半径、クラリティ/デバンド、HUD 文字マスクの順で下げます。GPU タイミングが必要です。"));
+    }
+    CheckboxRow(i18n::Tr3("Lightweight shader variants", "轻量着色器变体", "軽量シェーダーバリアント"),
+                &g_settings.lightweightShaders, "LightweightShaders", true,
+                i18n::Tr3("Compiles specialized Color / Color+LUT / Detail / HDR single-pass shaders with unused features removed.",
+                          "编译 Color / Color+LUT / Detail / HDR 专用单 Pass 着色器，移除未使用功能块。",
+                          "Color / Color+LUT / Detail / HDR 専用の単一パスシェーダーを未使用機能を削って生成します。"));
     CheckboxRow(i18n::Tr3("Adaptive quality (GPU timing)", "自适应画质（GPU 计时）",
                           "適応画質（GPU タイミング）"),
                 &g_settings.adaptiveQuality, "AdaptiveQuality", false,
@@ -1805,6 +1894,68 @@ void DrawOtherSection()
         "このポストプロセスには含まれません。"));
     snprintf(buf, sizeof(buf), "%s: %s", i18n::Tr3("INI", "INI", "INI"), settings::IniPath());
     TextDisabled(buf);
+}
+
+void DrawPerformanceSection()
+{
+    Section(i18n::Tr3("Performance monitor", "性能监视器", "パフォーマンスモニター"));
+    const perf::Snapshot ps = perf::Get();
+    static const char* kApiNames[] = { "None", "D3D11", "D3D12", "Vulkan" };
+    const int apiIdx = (ps.api >= 0 && ps.api <= 3) ? ps.api : 0;
+    char buf[320];
+    snprintf(buf, sizeof(buf), "API: %s  |  %dx%d  |  %s", kApiNames[apiIdx], ps.width, ps.height,
+             ps.filterActive ? i18n::Tr3("filtering", "滤镜中", "フィルター中")
+                             : (ps.histogramOnly ? i18n::Tr3("histogram only", "仅亮度统计", "輝度統計のみ")
+                                                 : i18n::Tr3("bypass", "直通", "パススルー")));
+    TextDisabled(buf);
+    snprintf(buf, sizeof(buf), "%s: %s  |  %s: %s", i18n::Tr3("Render path", "渲染路径", "描画パス"),
+             ps.renderPath[0] ? ps.renderPath : "-", i18n::Tr3("Variant", "着色器变体", "バリアント"),
+             ps.shaderVariant[0] ? ps.shaderVariant : "-");
+    TextDisabled(buf);
+    snprintf(buf, sizeof(buf), "%s: %d  |  %s: %d", i18n::Tr3("Shader passes", "着色器 Pass", "シェーダーパス"),
+             ps.shaderPasses, i18n::Tr3("Full-screen copies", "全屏复制", "全画面コピー"), ps.fullscreenCopies);
+    TextDisabled(buf);
+    if (ps.timingAvailable && ps.timingEnabled) {
+        if (ps.gpuTotalMs > 0.0f) {
+            snprintf(buf, sizeof(buf), "GPU: %.3f ms  (%s %.3f | %s %.3f | %s %.3f | %s %.3f)", ps.gpuTotalMs,
+                     i18n::Tr3("grade", "调色", "グレード"), ps.gpuGradeMs,
+                     i18n::Tr3("bloom", "泛光", "ブルーム"), ps.gpuBloomMs,
+                     i18n::Tr3("comp/copy", "合成/复制", "合成/コピー"), ps.gpuCompositeMs,
+                     i18n::Tr3("extra", "其他", "その他"), ps.gpuExtraMs);
+        } else {
+            snprintf(buf, sizeof(buf), "%s", i18n::Tr3("GPU: waiting for a filtered frame", "GPU：等待滤镜帧",
+                                                       "GPU：フィルターフレーム待機中"));
+        }
+        TextDisabled(buf);
+    } else if (!ps.timingAvailable) {
+        TextDisabled(i18n::Tr3("GPU timing: N/A on this backend", "GPU 计时：此渲染后端不支持",
+                               "GPU タイミング：このバックエンドでは未対応"));
+    } else {
+        TextDisabled(i18n::Tr3("GPU timing: enable GPU timing to measure stages", "GPU 计时：开启后显示分阶段耗时",
+                               "GPU タイミング：有効にするとステージ別に計測します"));
+    }
+    snprintf(buf, sizeof(buf), "%s: %.3f ms  |  %s: %.1f MiB", i18n::Tr3("CPU submit", "CPU 提交", "CPU 投入"),
+             ps.cpuSubmitMs, i18n::Tr3("VRAM allocated", "显存占用", "VRAM 使用量"),
+             static_cast<double>(ps.vramBytes) / (1024.0 * 1024.0));
+    TextDisabled(buf);
+    snprintf(buf, sizeof(buf), "%s: %s%s", i18n::Tr3("Histogram readback", "亮度回读", "輝度読み戻し"),
+             ps.histogramMode[0] ? ps.histogramMode : i18n::Tr3("legacy 64x64 sample", "旧版 64x64 采样", "旧 64x64 サンプル"),
+             ps.gpuReadbackAsync ? " (async)" : "");
+    TextDisabled(buf);
+    {
+        const char* fgMod = ps.frameGenMode == 1 ? i18n::Tr3("before FG", "帧生成前", "FG 前")
+                           : ps.frameGenMode == 2 ? i18n::Tr3("after FG", "帧生成后", "FG 後")
+                                                  : i18n::Tr3("Auto", "自动", "自動");
+        snprintf(buf, sizeof(buf), "%s: %s (%s)", i18n::Tr3("Frame generation", "帧生成", "フレーム生成"),
+                 ps.frameGenActive ? i18n::Tr3("active", "运行中", "動作中")
+                                   : i18n::Tr3("inactive", "未运行", "停止中"), fgMod);
+        TextDisabled(buf);
+    }
+    if (ps.budgetActive) {
+        snprintf(buf, sizeof(buf), "%s: %d/5 (%.1f ms target)", i18n::Tr3("GPU budget step", "GPU 预算降级档位", "GPU 予算ステップ"),
+                 ps.budgetStep, static_cast<double>(filter::GpuBudgetMs(ps.budgetMode)));
+        TextDisabled(buf);
+    }
 }
 
 void DrawSimpleTab()
@@ -2155,6 +2306,7 @@ void DrawTab(void*)
         DrawHudSection();
         DrawLutSection();
         DrawOtherSection();
+        DrawPerformanceSection();
     } catch (...) {
         // A widget must never take the game down.
     }

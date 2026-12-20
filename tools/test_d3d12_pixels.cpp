@@ -67,7 +67,11 @@ void WriteTestIni(const char* mode)
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=0\nDofEnable=0\n"
                 "HdrHistogram=0\nLutPath=\n");
-    } else if (strcmp(mode, "bloom") == 0) {
+    } else if (strcmp(mode, "bloom") == 0 || strncmp(mode, "bloom-", 6) == 0) {
+        const int ds = (strcmp(mode, "bloom-quarter") == 0 || strcmp(mode, "bloom-compact") == 0)
+                           ? 4
+                           : (strcmp(mode, "bloom-eighth") == 0 ? 8 : 2);
+        const int compact = strcmp(mode, "bloom-compact") == 0 ? 1 : 0;
         fprintf(f,
                 "[CameraFilters]\n"
                 "Enable=1\n"
@@ -75,7 +79,34 @@ void WriteTestIni(const char* mode)
                 "Contrast=1\nSaturation=1\nGamma=1\n"
                 "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
                 "BloomEnable=1\nBloomThreshold=0.2\nBloomIntensity=1\nBloomRadius=2\n"
-                "DofEnable=0\nLutPath=\n");
+                "BloomDownscale=%d\nBloomCompact=%d\n"
+                "DofEnable=0\nLutPath=\n",
+                ds, compact);
+    } else if (strcmp(mode, "detail") == 0) {
+        // Static grey + CAS sharpen: a uniform frame must stay at ~82 grey and
+        // exercise the lightweight Detail single-pass shader variant.
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=1\nSharpenRadius=1\nCasEnable=1\n"
+                "VignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HudProtectEnable=0\nHdrMode=0\nHdrHistogram=0\nLutPath=\n");
+    } else if (strcmp(mode, "baked-lut") == 0 || strcmp(mode, "baked-lut-65") == 0) {
+        // Neutral static grade math baked into the internal LUT: saturation 0
+        // must give the same Rec.709 grey as the direct path (~82).
+        fprintf(f,
+                "[CameraFilters]\n"
+                "Enable=1\n"
+                "Exposure=0\nTemperature=0\nTint=0\nBrightness=0\n"
+                "Contrast=1\nSaturation=0\nGamma=1\n"
+                "SharpenAmount=0\nVignetteStrength=0\nGrainAmount=0\n"
+                "BloomEnable=0\nDofEnable=0\n"
+                "HudProtectEnable=0\nHdrMode=0\nHdrHistogram=0\n"
+                "InternalLutMode=%d\nLutPath=\n",
+                strcmp(mode, "baked-lut-65") == 0 ? 2 : 1);
     } else if (strcmp(mode, "cinematic-sun") == 0) {
         // White left half, black right half. The glow must bleed into the
         // black half; without the HDR-sun shader that pixel stays at 0.
@@ -417,7 +448,7 @@ int main(int argc, char** argv)
 {
     const char* mode = argc > 1 ? argv[1] : "gray";
     const bool neutral = strcmp(mode, "neutral") == 0;
-    const bool bloom = strcmp(mode, "bloom") == 0;
+    const bool bloom = strcmp(mode, "bloom") == 0 || strncmp(mode, "bloom-", 6) == 0;
     const bool cinematicSun = strcmp(mode, "cinematic-sun") == 0;
     const bool depthFog = strcmp(mode, "depth-fog") == 0;
     const bool depthNear = strcmp(mode, "depth-fog-near") == 0;
@@ -1137,8 +1168,13 @@ int main(int argc, char** argv)
         printf("square centre = %d, glow(4px out) = (%d,%d,%d), far = (%d,%d,%d)\n", centre, gr, gg, gb, fr, fg,
                fb);
         // The brightpass/blur/composite chain must light up pixels outside the
-        // square while leaving distant pixels untouched.
-        const bool ok = centre > 240 && gr > 10 && fr < 8 && fg < 8 && fb < 8;
+        // square while leaving distant pixels untouched. At 1/8 resolution the
+        // wider screen-space kernel reaches the corner of this tiny test frame.
+        const bool eighth = strcmp(mode, "bloom-eighth") == 0;
+        const int glowMin = eighth ? 3 : 10;
+        const int farMax = eighth ? 40 : 8;
+        const bool ok = centre > 240 && gr > glowMin && gg > glowMin && gb > glowMin &&
+                        fr < farMax && fg < farMax && fb < farMax;
         printf("RESULT: %s\n", ok ? "PASS" : "FAIL");
         return ok ? 0 : 16;
     }

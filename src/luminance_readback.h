@@ -19,6 +19,13 @@ enum class Format {
     RGBA16F,
 };
 
+// GPU luminance reduction path (v4.1.0): the renderers convert the frame to a
+// 64x64 R32F luminance target on the GPU and read back only that 16 KiB grid.
+// The values are already paper-white-relative linear luminance.
+constexpr int kLumaGrid = 64;
+void SubmitLumaGrid(const float* luma, int count, bool exposureInput = false);
+
+// Legacy CPU-side extraction (kept for tests and as a fallback).
 void SubmitTexture(const void* data, uint32_t rowPitch, uint32_t width, uint32_t height, Format format,
                    bool pq, bool scrgb, bool srgb, float paperWhite, bool exposureInput = false);
 

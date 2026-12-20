@@ -10,7 +10,12 @@ struct Settings;
 namespace shaders {
 
 extern const char* kVsSrc;     // fullscreen triangle
-extern const char* kPsFinal;   // color grade + DoF + LUT + vignette
+extern const char* kPsFinal;   // color grade + DoF + LUT + vignette (full variant)
+extern const char* kPsFinalColor;
+extern const char* kPsFinalColorLut;
+extern const char* kPsFinalDetail;
+extern const char* kPsFinalHdr;
+extern const char* kPsLuma;    // 64x64 GPU luminance reduction for histograms
 extern const char* kPsBright;  // bloom brightpass (writes half-res)
 extern const char* kPsBlurH;   // separable gaussian, horizontal
 extern const char* kPsBlurV;   // separable gaussian, vertical
@@ -51,6 +56,34 @@ enum {
     FLAG_CHROMA = 536870912, // radial chromatic aberration
     FLAG_HDR_SUN = 1073741824, // screen-space highlight glow
 };
+// Sign bit of the 32-bit flags word: a baked static-grade 3D LUT is bound to
+// tLut and replaces the direct grading chain inside GradeWork.
+constexpr int FLAG_BAKED_GRADE = static_cast<int>(0x80000000u);
+
+// Specialized single-pass shader variants (v4.1.0). Each variant compiles the
+// same final shader with the feature flag mask folded to a constant, so the
+// compiler removes every unused feature block and its register pressure.
+enum class ShaderVariant : int {
+    Full = 0,
+    Color,    // static grade + vignette/grain, no LUT/detail/HDR/RenoDRT/cinematic
+    ColorLut, // Color + user/baked 3D LUT
+    Detail,   // Color + CAS/sharpen/clarity/deband
+    Hdr,      // Color + RenoDRT/AutoHDR/tone-map path (and baked grade LUT)
+    Count
+};
+
+constexpr int kShaderVariantMaskColor =
+    FLAG_MERGED | FLAG_PQ | FLAG_SCRGB | FLAG_SRGB | FLAG_HDR | FLAG_SDR_IN_HDR | FLAG_LGG | FLAG_LEVELS |
+    FLAG_GRADE_EXT | FLAG_VIBRANCE | FLAG_VIGNETTE | FLAG_GRAIN | FLAG_GRAIN_FILM | FLAG_HUD_PROTECT |
+    FLAG_HUD_GRADE_EDGES | FLAG_HUD_HALF | FLAG_HUD_EDGE_ONLY;
+constexpr int kShaderVariantMaskColorLut = kShaderVariantMaskColor | FLAG_LUT | FLAG_LUT_TETRA | FLAG_BAKED_GRADE;
+constexpr int kShaderVariantMaskDetail =
+    kShaderVariantMaskColor | FLAG_CAS | FLAG_SHARPEN | FLAG_CLARITY | FLAG_DEBAND;
+constexpr int kShaderVariantMaskHdr =
+    kShaderVariantMaskColor | FLAG_RENODRT | FLAG_AUTOHDR | FLAG_BAKED_GRADE | FLAG_LUT_TETRA;
+
+// Returns the source for a specialized final-pass variant (kPsFinal*).
+const char* FinalShaderSource(ShaderVariant variant);
 
 // Matches the HLSL cbuffer CBFilters layout exactly (352 bytes).
 struct CB {
@@ -195,11 +228,26 @@ struct CBFormatFlags {
     bool autoHdrLumaAlpha = false;
     // True when the renderer has a real depth SRV for this frame.
     bool depthAvailable = false;
+    // True when filter::detail::UpdateInternalLut() selected the baked static
+    // grade table for this frame and the renderer uploaded it to the LUT slot.
+    bool bakedGrade = false;
 };
 
 // Shared constant-buffer builder used by D3D11, D3D12, and Vulkan renderers.
 void FillCB(CB& cb, const Settings& s, uint32_t frame, uint32_t width, uint32_t height,
             int lutSize, float peakNits, const CBFormatFlags& fmtFlags, bool alreadyEffective = false);
+
+// Chooses the specialized final-pass variant for the current frame. Returns
+// Full whenever the settings need features outside every lightweight variant
+// or use the two-pass path.
+ShaderVariant SelectShaderVariant(const CB& cb, const Settings& s);
+const char* ShaderVariantName(ShaderVariant variant);
+
+// GPU budget degradation applied to the effective settings (step 0..5).
+void ApplyGpuBudget(Settings& s, int step);
+
+// Bloom working-resolution helper shared by the renderers.
+void ComputeBloomExtent(uint32_t width, uint32_t height, int downscale, uint32_t& outW, uint32_t& outH);
 
 // True when at least one effect would change the image. When false the
 // renderers bypass the filter completely (zero extra GPU passes).

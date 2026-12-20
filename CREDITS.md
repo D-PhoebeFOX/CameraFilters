@@ -30,6 +30,18 @@ two-pass effect ownership, auto-exposure input/output separation, unit/clamp
 mismatches and the low-cost performance list. Every item is tracked in
 `docs/REVIEW_RESPONSE_4.0.0.md`. Thank you for another unusually careful review.
 
+TheAutomatic's 3.1.2 review also shaped the 4.0.x correctness and depth-safety
+work that 4.1.0 builds on; credit for that review stays here with the project.
+
+## v4.1.0 performance review
+
+The 4.1.0 performance work (GPU 64x64 luminance reduction, asynchronous readback
+audit, on-demand bloom and pipeline scope split, time-based exposure, shader
+variants, baked static-grade LUT, GPU millisecond budget and the performance
+monitor panel) is based on a static performance and architecture review by
+**Codex (OpenAI)**. The GPU frame-time figures remain estimates until measured
+in-game with the new monitor.
+
 TheAutomatic also contributed the **v1.1.3 review/hardening PR (#1)** to
 CameraFilters: Vulkan fence/UBO ring synchronization, D3D12/D3D11 resource
 lifetimes and resize safety, loader-lock-safe hooks, HDR/bloom/sharpen/grain/DoF

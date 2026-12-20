@@ -67,12 +67,19 @@ void Decode(const float rgb[3], Format format, bool pq, bool scrgb, bool srgb, f
 
 } // namespace
 
+void SubmitLumaGrid(const float* luma, int count, bool exposureInput)
+{
+    if (!luma || count <= 0)
+        return;
+    histogram::SubmitLuma(luma, count, exposureInput);
+}
+
 void SubmitTexture(const void* data, uint32_t rowPitch, uint32_t width, uint32_t height, Format format,
                    bool pq, bool scrgb, bool srgb, float paperWhite, bool exposureInput)
 {
     if (!data || width == 0 || height == 0 || rowPitch == 0)
         return;
-    constexpr int kGrid = 64;
+    constexpr int kGrid = kLumaGrid;
     float luma[kGrid * kGrid];
     const auto* base = static_cast<const uint8_t*>(data);
 

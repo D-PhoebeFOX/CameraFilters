@@ -219,8 +219,14 @@ render::Renderer* GetRendererFor(IDXGISwapChain* sc)
         if (oldPrimary != g_primarySwapChain || oldFilter != g_filterSwapChain)
             g_colorSpaceDirty.store(true, std::memory_order_release);
 
+        // Frame-generation strategy (v4.1.0): 0 = Auto (legacy
+        // FilterFgOutput rule), 1 = Before FG (filter real/primary frames
+        // only; generated frames inherit the look), 2 = After FG (filter the
+        // FG output chain when one is active, else the primary chain).
+        const int fgMode = g_settings.fgMode;
+        const bool useFgChain = fgMode == 2 || (fgMode == 0 && g_settings.filterFgOutput);
         const IDXGISwapChain* active = g_primarySwapChain;
-        if (g_settings.filterFgOutput && g_filterSwapChain)
+        if (useFgChain && g_filterSwapChain)
             active = g_filterSwapChain;
         skip = sc != active;
         if (!skip) {
