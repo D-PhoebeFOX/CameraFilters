@@ -45,6 +45,45 @@ int main()
     fmt.allowMerged = true;
     fmt.allowAutoHdrMerged = true;
 
+    // Windows HDR desktop: the desktop and input transfer are independent.
+    {
+        Settings s;
+        s.hdrMode = 1;
+        CBFormatFlags f{};
+        f.displayHdr = true;
+        f.desktopWhiteNits = 320.0f;
+        f.isTenBit = f.outputPq = f.isPq = true;
+        CB c{};
+        auto fill = [&]() { FillCB(c, s, 0, 1920, 1080, 0, 1000.0f, f); };
+        fill();
+        Check("desktop-native-pq", (c.flags & FLAG_PQ) && !(c.flags & FLAG_RENODRT) &&
+              !(c.flags & FLAG_SDR_IN_HDR) && c.toneCurve == 0 && c.hdrPaperWhite == 203);
+        s.renoDrtToneMap = 1;
+        fill();
+        Check("desktop-custom-curve", (c.flags & FLAG_RENODRT) != 0);
+        s.renoDrtToneMap = 0;
+        f.isPq = false;
+        fill();
+        Check("desktop-sdr-to-pq", (c.flags & FLAG_SDR_IN_HDR) && (c.flags & FLAG_RENODRT) &&
+              c.hdrPaperWhite == 320);
+        s.hdrPaperWhite = 160;
+        fill();
+        Check("desktop-manual-white", c.hdrPaperWhite == 160);
+        s.hdrPaperWhite = 203;
+        f.displayHdr = false;
+        fill();
+        Check("desktop-sdr-no-override", c.hdrPaperWhite == 203);
+        f.displayHdr = true;
+        f.outputPq = f.isTenBit = false;
+        f.isScRgb = true;
+        s.hdrMode = 2;
+        fill();
+        Check("desktop-native-scrgb", (c.flags & FLAG_SCRGB) && !(c.flags & FLAG_RENODRT));
+        s.hdrMode = 3;
+        fill();
+        Check("desktop-explicit-sdr", (c.flags & FLAG_SDR_IN_HDR) && (c.flags & FLAG_RENODRT));
+    }
+
     // ---------------- Shader variants ----------------
     {
         Settings s;

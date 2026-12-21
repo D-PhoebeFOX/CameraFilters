@@ -1,3 +1,17 @@
+## CameraFilters v4.1.2 (2026-12-21)
+
+- On an HDR desktop, native HDR10 and scRGB inputs skip the stock RenoDRT curve in automatic container mode. Customized RenoDRT settings and explicit SDR-in-HDR mode remain available.
+- When promoting SDR to HDR10 on DX11/DX12, the default 203-nit paper white now follows a brighter Windows SDR white level up to 500 nits, limited by the configured peak. Other paper-white values stay manual.
+- The desktop HDR setting alone never marks an SDR input as PQ.
+
+Replace CameraFilters.asi and keep CameraFilters.ini. Tested offline. Physical HDR display validation is still pending.
+
+### 中文更新说明
+
+- 缓解 Windows HDR 与插件 HDR 同时启用时画面偏暗的问题。自动识别容器时，原生 HDR10 和 scRGB 不再重复应用默认 RenoDRT 曲线，保留自定义曲线和显式 SDR 内容模式。
+- DX11、DX12 将 SDR 转为 HDR10 时，默认 203 尼特纸白会跟随更亮的系统 SDR 白点，最高 500 尼特并受峰值限制。其他手动纸白值保持不变。
+- 升级只需替换 CameraFilters.asi，保留原有配置。已进行离线测试，尚未在实体 HDR 屏幕上验证。
+
 ## CameraFilters v4.1.1 (2026-12-21)
 
 - Zero auto exposure strength now removes residual gain immediately and allows internal LUT baking again.

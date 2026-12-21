@@ -2163,6 +2163,16 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
             int lutSize, float peakNits, const CBFormatFlags& fmtFlags, bool alreadyEffective)
 {
     Settings tuned = alreadyEffective ? raw : EffectiveSettings(raw);
+    // An HDR desktop alone says nothing about the input transfer function.
+    // Preserve already display-referred HDR when the stock DRT is untouched.
+    const bool nativeHdr = fmtFlags.isScRgb || (fmtFlags.isPq && fmtFlags.outputPq);
+    if (fmtFlags.displayHdr && nativeHdr && tuned.hdrMode != 3 && tuned.hdrContainer == 0 &&
+        tuned.toneCurve == 8 && tuned.curveStrength == 1.0f &&
+        tuned.renoDrtMidGray == 0.18f && tuned.renoDrtDechroma == 0.0f &&
+        tuned.renoDrtFlare == 0.0f && tuned.renoDrtHueCorrection == 1.0f &&
+        tuned.renoDrtScaling == 0 && tuned.renoDrtWhiteClip == 0.0f &&
+        tuned.renoDrtToneMap == 0 && tuned.renoDrtHueMethod == 0)
+        tuned.toneCurve = 0;
     const Settings& s = tuned;
 
     cb = {};
@@ -2318,6 +2328,11 @@ void FillCB(CB& cb, const Settings& raw, uint32_t frame, uint32_t width, uint32_
     // fall back to 1000 nits.
     const float effectivePeak = s.hdrPeakNits > 0.0f ? s.hdrPeakNits : peakNits;
     cb.hdrPeakNits = effectivePeak >= 100.0f ? effectivePeak : 1000.0f;
+    // SDR promoted to PQ bypasses Windows' SDR brightness scaling. At the
+    // factory setting match brighter desktops without overriding custom whites.
+    if (fmtFlags.displayHdr && outputPq && !inputPq && s.hdrPaperWhite == 203.0f &&
+        fmtFlags.desktopWhiteNits > 203.0f && fmtFlags.desktopWhiteNits <= 500.0f)
+        cb.hdrPaperWhite = std::max(203.0f, std::min(fmtFlags.desktopWhiteNits, cb.hdrPeakNits));
     cb.hdrBlack = TuneHdrBlack(s.hdrBlack);
     cb.hdrLocal = s.hdrLocal;
     cb.hdrLocalRadius = s.hdrLocalRadius;

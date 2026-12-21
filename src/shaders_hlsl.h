@@ -214,6 +214,7 @@ struct CBFormatFlags {
     bool colorSpaceKnown = false;
     // Display HDR state, used only for diagnostics / the UI readout.
     bool displayHdr = false;
+    float desktopWhiteNits = 0.0f;
     // The output container we encode into. True = HDR10 PQ (the renderer has
     // switched the swap chain with SetColorSpace1), false = SDR/G22.
     bool outputPq = false;

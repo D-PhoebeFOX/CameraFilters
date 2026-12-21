@@ -146,6 +146,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     shaders::CBFormatFlags f;
     const auto& dinfo = display_info::Get();
     f.displayHdr = dinfo.valid && dinfo.hdrEnabled;
+    f.desktopWhiteNits = dinfo.sdrWhiteNits;
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
         f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -1327,7 +1328,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     cbLuma.flags = lumaFlags;
     cbLuma.tsX = w > 0 ? 1.0f / static_cast<float>(w) : 0.0f;
     cbLuma.tsY = h > 0 ? 1.0f / static_cast<float>(h) : 0.0f;
-    cbLuma.hdrPaperWhite = s.hdrPaperWhite;
+    cbLuma.hdrPaperWhite = cbFull.hdrPaperWhite;
     memcpy(cbMap_ + static_cast<size_t>(lumaSlice) * kCbSliceBytes, &cbLuma, sizeof(cbLuma));
 
     const D3D12_GPU_VIRTUAL_ADDRESS cbFullGpu = cbGpuBase_ + static_cast<UINT64>(fullSlice) * kCbSliceBytes;

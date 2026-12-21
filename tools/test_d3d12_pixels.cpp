@@ -184,7 +184,11 @@ void WriteTestIni(const char* mode)
                                      ? 0
                                      : 1;
         const int legacyAutoHdr = hdrMode == 2 ? 1 : 0;
-        const int paperWhite = strcmp(mode, "hdr-paper") == 0 ? 400 : 203;
+        // SDR promotion fixtures need a fixed paper white on every desktop.
+        // 202 is within 0.001 PQ of the old 203-nit reference but explicitly
+        // manual. test_perf separately checks the desktop-following default.
+        const int paperWhite = strcmp(mode, "hdr-paper") == 0 ? 400 :
+                               (hdrContainer == 0 && hdrMode != 0 ? 202 : 203);
         const float hdrBlack = strcmp(mode, "hdr-reno-black") == 0 ? 0.1f : 0.0f;
         const float hdrLocal = strcmp(mode, "hdr-reno-local") == 0 ? 1.0f : 0.0f;
         const int hdrLocalRadius = strcmp(mode, "autohdr-radius") == 0 ? 1 : 16;

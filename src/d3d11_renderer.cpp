@@ -87,6 +87,7 @@ shaders::CBFormatFlags ResolveDxgiFormatFlags(IDXGISwapChain* sc, DXGI_FORMAT fm
     shaders::CBFormatFlags f;
     const auto& dinfo = display_info::Get();
     f.displayHdr = dinfo.valid && dinfo.hdrEnabled;
+    f.desktopWhiteNits = dinfo.sdrWhiteNits;
     if (fmt == DXGI_FORMAT_R10G10B10A2_UNORM) {
         f.isTenBit = true;
         DXGI_COLOR_SPACE_TYPE cs = DXGI_COLOR_SPACE_RGB_FULL_G22_NONE_P709;
@@ -929,7 +930,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
             cbLuma.flags |= shaders::FLAG_SRGB;
         cbLuma.tsX = bd.Width > 0 ? 1.0f / static_cast<float>(bd.Width) : 0.0f;
         cbLuma.tsY = bd.Height > 0 ? 1.0f / static_cast<float>(bd.Height) : 0.0f;
-        cbLuma.hdrPaperWhite = s.hdrPaperWhite;
+        cbLuma.hdrPaperWhite = cb.hdrPaperWhite;
         ctx->UpdateSubresource(cb_, 0, nullptr, &cbLuma, 0, 0);
         ctx->OMSetRenderTargets(1, &lumaRtv_, nullptr);
         ctx->RSSetViewports(1, &lumaVp);
