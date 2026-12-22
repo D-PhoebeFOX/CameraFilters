@@ -40,6 +40,12 @@ jobs:
           set "PATH=C:\msys64\mingw64\bin;%PATH%"
           tools\run_tests.bat
 
+      - name: Self-sign CameraFilters.asi (ephemeral)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\tools\sign_pe.ps1 -Path CameraFilters.asi
+
       # MinHook's BSD-2-Clause requires its notice in binary distributions, and
       # the MIT/BSD/Apache texts must travel with the ASI. Upload all of them
       # together so a release built from this artifact is compliant.

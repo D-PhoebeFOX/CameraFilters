@@ -61,6 +61,12 @@ docs/ARCHITECTURE.md
 docs/PERFORMANCE.md
 ```
 
+Then optionally self-sign `dist\CameraFilters.asi` before zipping (ephemeral certificate, no trust-store changes):
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\sign_pe.ps1 -Path dist
+```
+
 Then zip it as `CameraFilters-v4.1.2-win64.zip` (the `dist/` folder is git-ignored).
 
 Also create a source zip for the release page if desired (exclude `build_tmp/`,
