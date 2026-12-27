@@ -2669,8 +2669,13 @@ void DrawTab(void*)
         }
         auto control=reinterpret_cast<CFControls82>(GetProcAddress(h.m,"CFControls"));
         if(!control){TextDisabled(i18n::Tr3("No bridged controls","无可桥接参数","設定なし"));return;}
+        static int32_t group=0;
+        const char* groups[]={i18n::Tr3("Common","常用","基本"),"HDR",i18n::Tr3("Color","调色","色調"),
+                              i18n::Tr3("Filters","滤镜","フィルター"),i18n::Tr3("Game","游戏专用","ゲーム固有"),i18n::Tr3("All","全部","すべて")};
+        if(g_api->Combo)g_api->Combo(i18n::Tr3("Category","分类","分類"),&group,groups,6,nullptr);
+        else group=5;
         static bool all=false;
-        if(g_api->Checkbox)g_api->Checkbox(i18n::Tr3("Advanced","高级选项","詳細"),&all);
+        if(g_api->Checkbox)g_api->Checkbox(i18n::Tr3("Exact input","精确输入","数値入力"),&all);
         bool reset=g_api->Button && g_api->Button(i18n::Tr3("Reset displayed controls","重置当前显示项","表示項目リセット"));
         static char query[96]{};
         if(g_api->InputText)g_api->InputText(i18n::Tr3("Search controls","搜索参数","設定を検索"),query,sizeof(query));
@@ -2681,20 +2686,43 @@ void DrawTab(void*)
             int result=control(i,&r,0);
             if(!result)break;
             if(result<0||!r.enabled)continue;
-            if(resetAll&&r.reset){control(i,&r,2);continue;}
+            if(resetAll&&r.reset){control(i,&r,2);control(i,&r,0);}
             ++available;
-            struct Field{const char* key;const char* zh;};
-            static constexpr Field names[]={{"ToneMapPeakNits","峰值亮度"},{"ToneMapGameNits","游戏亮度"},{"ToneMapUINits","UI 亮度"},
-                {"ToneMapType","色调映射"},{"ColorGradeExposure","曝光"},{"ColorGradeContrast","对比度"},{"ColorGradeSaturation","饱和度"},
-                {"ColorGradeShadows","阴影"},{"ColorGradeHighlights","高光"},{"ColorGradeStrength","调色强度"},{"SettingsMode","设置模式"},
-                {"CF86_color","滤镜 · 降低饱和度"},{"CF86_lut","滤镜 · 暖色 LUT"},{"CF86_sharp","滤镜 · 锐化"},{"CF86_bloom","滤镜 · 局部辉光"}};
-            const char* translated=nullptr;
-            for(auto& f:names)if(!_stricmp(f.key,r.key)){translated=f.zh;break;}
+            struct Field{const char *key,*zh,*ja;};
+            static constexpr Field names[]={
+                {"ToneMapPeakNits","峰值亮度","ピーク輝度"},
+                {"ToneMapGameNits","游戏亮度","ゲーム輝度"},
+                {"ToneMapUINits","UI亮度","UI輝度"},
+                {"ToneMapType","色调映射","トーンマッピング"},
+                {"ColorGradeExposure","曝光","露出"},
+                {"ColorGradeContrast","对比度","コントラスト"},
+                {"ColorGradeSaturation","饱和度","彩度"},
+                {"ColorGradeShadows","阴影","シャドウ"},
+                {"ColorGradeHighlights","高光","ハイライト"},
+                {"ColorGradeStrength","调色强度","色調補正強度"},
+                {"SettingsMode","设置模式","設定モード"},
+                {"CF86_color","降低饱和度","彩度低減"},
+                {"CF86_lut","暖色LUT","暖色LUT"},
+                {"CF86_sharp","锐化","シャープ"},
+                {"CF86_bloom","局部辉光","局所ブルーム"},
+                {"ColorGradeHighlightSaturation","高光饱和度","ハイライト彩度"},
+                {"ColorGradeFlare","镜头光晕","フレア"},
+                {"ColorGradeBlowout","高光褪色","ハイライト脱色"},
+                {"ToneMapGammaCorrection","伽马校正","ガンマ補正"},
+                {"FilmGrain","胶片颗粒","フィルム粒子"},
+                {"Vignette","暗角","周辺減光"},
+                {"Sharpness","锐度","鮮鋭度"},
+            };
+            const Field* match=nullptr;
+            for(auto& f:names)if(!_stricmp(f.key,r.key)){match=&f;break;}
+            const int category=!_strnicmp(r.key,"ToneMap",7)?1:!_strnicmp(r.key,"ColorGrade",10)?2:
+                               !_strnicmp(r.key,"CF86_",5)?3:4;
             if(query[0]){
-                if(!strstr(r.label,query)&&!strstr(r.key,query)&&(!translated||!strstr(translated,query)))continue;
-            }else if(!translated&&!all)continue;
+                if(!strstr(r.label,query)&&!strstr(r.key,query)&&
+                    (!match||(!strstr(match->zh,query)&&!strstr(match->ja,query))))continue;
+            }else if(group==0?!match:(group!=5&&category!=group))continue;
             ++displayed;
-            char label[240];snprintf(label,sizeof label,"%s##native%u",translated?i18n::Tr3(r.label,translated,r.label):r.label,i);
+            char label[240];snprintf(label,sizeof label,"%s##native%u",match?i18n::Tr3(r.label,match->zh,match->ja):r.label,i);
             bool changed=false;
             if(r.kind==1&&g_api->Checkbox){
                 bool b=r.value!=0;changed=g_api->Checkbox(label,&b);r.value=b?1.f:0.f;
@@ -2710,7 +2738,7 @@ void DrawTab(void*)
                 int32_t x=r.value>=0&&r.value<float(count)?int32_t(r.value):0;
                 changed=g_api->Combo(label,&x,options,count,nullptr);r.value=float(x);
             }else if(g_api->SliderFloat)changed=g_api->SliderFloat(label,&r.value,r.lo,r.hi,r.kind==2?"%.0f":"%.2f");
-            if(all&&r.kind==0&&g_api->InputText){
+            if(all&&r.kind==0&&g_api->InputText&&g_api->Button){
                 static int editing=-1;
                 static char value[48]{};
                 if(g_api->SameLine)g_api->SameLine();
@@ -2733,7 +2761,7 @@ void DrawTab(void*)
         }
         if(!available)TextDisabled(i18n::Tr3("No adjustable settings in this mode","当前模式没有可调参数","調整可能な項目なし"));
         else if(!displayed&&query[0])TextDisabled(i18n::Tr3("No matching settings","未找到匹配参数","該当する項目なし"));
-        else if(!displayed)TextDisabled(i18n::Tr3("Show advanced settings to see game controls","展开高级设置查看游戏专用参数","詳細設定を表示してください"));
+        else if(!displayed)TextDisabled(i18n::Tr3("No controls here. Select All.","此分类无可调参数，请选择全部","項目なし。すべてを選択してください"));
         return;
     }
     // Advance the preset crossfade before the sliders read g_settings.
