@@ -29,8 +29,10 @@
 #include "depth_settings.h"
 #include "filter.h"
 #include "histogram.h"
+#include "game_hdr.h"
 #include "perf_stats.h"
 #include "i18n.h"
+#include "hdr_labels.h"
 #include "opti_menu.h"
 #include "preset_store.h"
 #include "presets.h"
@@ -336,6 +338,7 @@ void DrawRuntimeStatusLine()
         ImGui::TextColored(color, "%s", text);
 }
 
+void DrawGameHdrPanel();
 void DrawSimpleBody()
 {
     using i18n::Key;
@@ -391,9 +394,7 @@ void DrawSimpleBody()
     ImGui::SameLine();
     if (ImGui::Button(i18n::Tr3("HDR style", "HDR 风格", "HDR スタイル")))
         filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
-    ImGui::SameLine();
-    if (ImGui::Button(i18n::Tr3("Cinematic", "电影感", "シネマティック")))
-        filter::ApplyStylePreset(filter::StylePreset::Cinematic);
+
     ImGui::TextDisabled("%s", i18n::Tr3(
         "Original bypasses the filter; Enhanced keeps the game's HDR mode; HDR style forces HDR10 PQ + AutoHDR.",
         "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
@@ -406,7 +407,27 @@ void DrawSimpleBody()
     Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
 
     // HDR mode.
-    ImGui::Separator();
+    ImGui::SeparatorText("HDR");
+    DrawGameHdrPanel();
+    const gamehdr::HdrDiagnostics shd = gamehdr::Diagnostics();
+    const bool simpleUniversal = std::strcmp(shd.activeMode, "Universal HDR") == 0;
+    const bool simpleNative = std::strcmp(shd.activeMode, "Native HDR") == 0;
+    if (simpleNative)
+        ImGui::TextDisabled("%s", i18n::Tr3(
+                "Native HDR/SDR: keeps the game's own output. HDR is used only when the game itself supports and enables HDR; otherwise the game stays SDR (this mode never forces HDR). Color, LUT and effect filters still apply.",
+                "原生 HDR/SDR：保留游戏自身输出。仅当游戏本身支持并开启 HDR 时才按 HDR 输出，否则保持 SDR（本模式不会强制开启 HDR）。色彩、LUT 和特效滤镜仍然生效。",
+                "ネイティブ HDR/SDR: ゲーム自身の出力を保持します。ゲーム本体が HDR 対応かつ HDR 有効な場合のみ HDR となり、それ以外は SDR のままです（HDR を強制しません）。カラー/LUT/エフェクトは有効です。"));
+    else if (gamehdr::UeRequested(g_settings.hdrWorkMode))
+        ImGui::TextDisabled("%s", i18n::Tr3(
+                "RenoDX HDR (UE Extended): Display controls remain available while waiting for a matching LUT draw. Check the current path above.",
+                "RenoDX HDR（UE 扩展版）等待游戏绘制匹配的 LUT 时，显示级调节仍然有效。请以上方当前路径为准。",
+                "RenoDX HDR（UE 拡張版）対応する LUT の描画を待つ間も表示調整は有効です。現在の経路は上記で確認できます。"));
+    else if (gamehdr::WuwaRequested(g_settings.hdrWorkMode))
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "RenoDX HDR (WuWa experimental): tone mapping and 203/1000 nits are fixed by the replacement shader, so the generic HDR controls are hidden. Color, LUT and effect filters still apply.",
+            "RenoDX HDR（鸣潮实验版）：色调映射与 203/1000 尼特由替换着色器固定，通用 HDR 控件已隐藏；色彩、LUT 和特效滤镜仍然生效。",
+            "RenoDX HDR（鳴潮実験版）: トーンマップと 203/1000 nit は置換シェーダーで固定され、汎用 HDR 設定は非表示です。カラー/LUT/エフェクトは有効です。"));
+    if (simpleUniversal) {
     const char* hdrModes[] = {
         i18n::Tr3("Auto (recommended)", "自动（推荐）", "自動（推奨）"),
         i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ"),
@@ -416,7 +437,7 @@ void DrawSimpleBody()
     int hdrMode = g_settings.hdrMode;
     if (hdrMode < 0 || hdrMode > 3)
         hdrMode = 0;
-    if (ImGui::Combo(i18n::Tr3("HDR mode##SimpleHdr", "HDR 模式##SimpleHdr", "HDR モード##SimpleHdr"),
+    if (ImGui::Combo(i18n::Tr3("Output##SimpleHdr", "输出编码##SimpleHdr", "HDR モード##SimpleHdr"),
                      &hdrMode, hdrModes, 4)) {
         g_settings.hdrMode = hdrMode;
         settings::SetInt("HdrMode", hdrMode);
@@ -433,9 +454,9 @@ void DrawSimpleBody()
         Slider(i18n::Tr3("Peak brightness (0 = auto)", "峰值亮度（0 = 自动）", "ピークの明るさ（0 = 自動）"),
                &g_settings.hdrPeakNits, 0.0f, 4000.0f, "%.0f", "HdrPeakNits");
     }
-
+    }
     // Sharpen / bloom.
-    ImGui::Separator();
+    ImGui::SeparatorText(i18n::Tr3("Detail","画面细节","ディテール"));
     Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
     if (ImGui::Checkbox(i18n::Tr3("CAS sharpening", "CAS 锐化", "CAS シャープ"), &g_settings.casEnabled))
         settings::SetBool("CasEnable", g_settings.casEnabled);
@@ -448,11 +469,485 @@ void DrawSimpleBody()
     if (ImGui::Button(i18n::Tr3("Reset all settings", "全部重置", "すべてリセット")))
         filter::ResetToDefaults();
     ImGui::TextDisabled("%s", i18n::Tr3(
-        "Advanced settings (LUT, HDR tuning, HUD, cinematic details, debug and shader tools) are one click away.",
-        "高级选项（LUT、HDR 细调、HUD、电影感细节、调试和着色器工具）在上面的 Advanced settings 里。",
-        "詳細設定（LUT、HDR 調整、HUD、シネマティック、デバッグ、シェーダーツール）は上の Advanced settings にあります。"));
+        "Advanced settings (LUT, HDR tuning, HUD, debug and shader tools) are one click away.",
+        "高级选项（LUT、HDR 细调、HUD、调试和着色器工具）在上面的 Advanced settings 里。",
+        "詳細設定（LUT、HDR 調整、HUD、デバッグ、シェーダーツール）は上の Advanced settings にあります。"));
     ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
                                         "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+}
+
+const char* LocalizedWorkModeName(const char* mode)
+{
+    if (!mode || !mode[0])
+        return "";
+    if (std::strcmp(mode, "Auto") == 0)
+        return i18n::Tr3("Auto", "自动", "自動");
+    if (std::strcmp(mode, "Universal HDR") == 0)
+        return i18n::Tr3("Universal HDR", "通用 HDR", "汎用 HDR");
+    if (std::strcmp(mode, "Game HDR") == 0)
+        return i18n::Tr3("RenoDX HDR", "RenoDX HDR", "RenoDX HDR");
+    if (std::strcmp(mode, "Native HDR") == 0)
+        return i18n::Tr3("Native HDR/SDR", "原生 HDR/SDR", "ネイティブ HDR/SDR");
+    return mode;
+}
+
+const char* LocalizedProfileTitle(const std::string& id, const std::string& title)
+{
+    if (id == "ue_nte")
+        return i18n::Tr3("Neverness to Everness / UE Extended","异环 / UE 扩展版","異環 / UE Extended");
+    if (id == "ue_waves")
+        return i18n::Tr3("Wuthering Waves / RenoDX UE Extended", "鸣潮 / RenoDX UE 扩展版", "鳴潮 / RenoDX UE Extended");
+    if (id == "silverpalace")
+        return i18n::Tr3("Silver Palace / RenoDX UE Extended (experimental)",
+                         "白银之城 / RenoDX UE Extended（实验版）",
+                         "シルバーパレス / RenoDX UE Extended（実験版）");
+    if (id == "wutheringwaves")
+        return i18n::Tr3("Wuthering Waves / DX12 experimental", "鸣潮 / DX12 实验版", "鳴潮 / DX12 実験版");
+    return title.c_str();
+}
+
+const char* LocalizedSettingLabel(const std::string& key, const std::string& fallback)
+{
+    if (key == "toneMapPeakNits")
+        return i18n::Tr3("Peak Brightness (nits)", "峰值亮度（尼特）", "ピーク輝度 (nit)");
+    if (key == "toneMapGameNits")
+        return i18n::Tr3("Game Brightness (nits)", "游戏亮度（尼特）", "ゲーム輝度 (nit)");
+    if (key == "ueAutoPeak")
+        return i18n::Tr3("Auto peak (0/1)", "自动峰值（0 关 / 1 开）", "自動ピーク (0/1)");
+    if (key == "toneMapGammaCorrection")
+        return i18n::Tr3("Gamma (0 off / 1 2.2 / 2 BT.1886)", "伽马（0 关闭 / 1 2.2 / 2 BT.1886）", "ガンマ (0 オフ / 1 2.2 / 2 BT.1886)");
+    if (key == "toneMapHueProcessor")
+        return i18n::Tr3("Hue (0 OKLab / 1 ICtCp / 2 UCS)", "色相算法（0 OKLab / 1 ICtCp / 2 UCS）", "色相 (0 OKLab / 1 ICtCp / 2 UCS)");
+    if (key == "colorGradeColorSpace")
+        return i18n::Tr3("Color space (0 US / 1 JP / 2 US CRT / 3 JP CRT)", "色彩空间（0 美标 / 1 日标 / 2 美标 CRT / 3 日标 CRT）", "色空間 (0 US / 1 JP / 2 US CRT / 3 JP CRT)");
+    if (key == "colorGradeSaturationCorrection")
+        return i18n::Tr3("Saturation correction", "饱和度校正", "彩度補正");
+    if (key == "colorGradeBlowoutRestoration")
+        return i18n::Tr3("Highlight color recovery", "高光色彩恢复", "ハイライト色復元");
+    if (key == "colorGradeHueShift")
+        return i18n::Tr3("Hue shift", "色相偏移", "色相シフト");
+    if (key == "colorGradeHighlightSaturation")
+        return i18n::Tr3("Highlight saturation", "高光饱和度", "ハイライト彩度");
+    if (key == "colorGradeBlowout")
+        return i18n::Tr3("Highlight desaturation", "高光去色", "ハイライト脱色");
+    if (key == "colorGradeFlare")
+        return i18n::Tr3("Flare", "黑位眩光", "フレア");
+    if (key == "renoDrtWhiteClip")
+        return i18n::Tr3("White clip (0 = auto)", "白点裁剪（0 自动）", "白点（0 自動）");
+    if (key == "colorGradeStrength")
+        return i18n::Tr3("Grading strength", "调色强度", "調整の強さ");
+    if (key == "hudGain")
+        return i18n::Tr3("HUD gain (estimated)", "界面亮度（估算）", "HUD 輝度（推定）");
+    if (key == "subtitleOffset")
+        return i18n::Tr3("Subtitle mask offset", "字幕识别区域偏移", "字幕マスクの位置");
+    if (key == "subtitleGain")
+        return i18n::Tr3("Subtitle gain (estimated)", "字幕亮度（估算）", "字幕輝度（推定）");
+    if (key == "toneMapUINits")
+        return i18n::Tr3("UI Brightness (nits)", "UI 亮度（尼特）", "UI 輝度 (nit)");
+    if (key == "toneMapHueCorrection")
+        return i18n::Tr3("Highlight Preservation (%)", "高光保留（%）", "ハイライト保持 (%)");
+    if (key == "colorGradeExposure")
+        return i18n::Tr3("Exposure (x, 1 = neutral)", "曝光（倍率，1 = 中性）", "露出（倍率、1 = ニュートラル）");
+    if (key == "colorGradeContrast")
+        return i18n::Tr3("Contrast (0-2, 1 = neutral)", "对比度（0-2，1 = 中性）", "コントラスト（0-2、1 = ニュートラル）");
+    if (key == "colorGradeSaturation")
+        return i18n::Tr3("Saturation (0-2, 1 = neutral)", "饱和度（0-2，1 = 中性）", "彩度（0-2、1 = ニュートラル）");
+    if (key == "colorGradeHighlights")
+        return i18n::Tr3("Highlights (0-2, 1 = neutral)", "高光（0-2，1 = 中性）", "ハイライト（0-2、1 = ニュートラル）");
+    if (key == "colorGradeShadows")
+        return i18n::Tr3("Shadows (0-2, 1 = neutral)", "阴影（0-2，1 = 中性）", "シャドウ（0-2、1 = ニュートラル）");
+    return hdrstats::translate(key,fallback);
+}
+
+const char* LocalizedCaptureStatus(const char* status)
+{
+    if (!status || !status[0])
+        return "";
+    if (std::strcmp(status, "No DX12 PSO captured after hook install") == 0)
+        return i18n::Tr3("No DX12 PSO captured after hook install", "安装 Hook 后尚未捕获 DX12 PSO", "フック後に DX12 PSO を未検出");
+    if (std::strcmp(status, "Waiting for next UE LUT draw") == 0)
+        return i18n::Tr3("Waiting for next UE LUT draw", "等待下次 UE LUT 绘制", "次の UE LUT 描画を待機中");
+    if (std::strcmp(status, "Replacement active (draws redirected)") == 0)
+        return i18n::Tr3("Replacement active (draws redirected)", "替换已生效（已重定向绘制）", "置換が有効（描画をリダイレクト）");
+    if (std::strcmp(status, "Replacement inactive (mode or conflict)") == 0)
+        return i18n::Tr3("Replacement inactive (mode or conflict)", "替换未生效（模式或冲突）", "置換は無効（モードまたは競合）");
+    if (std::strcmp(status, "PSO replaced; no redirected draw recorded") == 0)
+        return i18n::Tr3("PSO replaced; no redirected draw recorded", "PSO 已替换，但尚未记录到重定向绘制", "PSO は置換済み、リダイレクト描画は未記録");
+    if (std::strcmp(status, "Format incompatible") == 0)
+        return i18n::Tr3("Format incompatible", "目标格式不兼容", "フォーマット非対応");
+    if (std::strcmp(status, "Hash matched; PSO replacement failed") == 0)
+        return i18n::Tr3("Hash matched; PSO replacement failed", "哈希命中，但替换 PSO 创建失败", "ハッシュ一致、置換 PSO の作成に失敗");
+    if (std::strcmp(status, "No shader hash match") == 0)
+        return i18n::Tr3("No shader hash match", "没有着色器哈希命中", "シェーダーハッシュ不一致");
+    if (std::strcmp(status, "DX12 runtime not initialized (restart required)") == 0)
+        return i18n::Tr3("DX12 runtime not initialized (restart required)", "DX12 运行时未初始化（需要重启游戏）", "DX12 ランタイム未初期化（再起動が必要）");
+    if (std::strcmp(status, "DX12 runtime not initialized") == 0)
+        return i18n::Tr3("DX12 runtime not initialized", "DX12 运行时未初始化", "DX12 ランタイム未初期化");
+    return status;
+}
+
+const char* LocalizedModeReason(const char* reason)
+{
+    if (!reason || !reason[0])
+        return "";
+    if (std::strcmp(reason, "Universal HDR selected") == 0)
+        return i18n::Tr3("Universal HDR selected", "已选择通用 HDR", "汎用 HDR を選択");
+    if (std::strcmp(reason, "Native HDR selected: game output preserved, user filters only") == 0)
+        return i18n::Tr3("Native HDR selected: game output preserved, user filters only",
+                         "已选择原生 HDR/SDR：保留游戏自身输出，仅应用用户滤镜",
+                         "ネイティブ HDR を選択: ゲーム出力を保持し、ユーザーフィルターのみ適用");
+    if (std::strcmp(reason, "Game HDR requested but no compatible game profile is available; using Universal HDR") == 0)
+        return i18n::Tr3("Game HDR requested but no compatible game profile is available; using Universal HDR",
+                         "请求了 RenoDX HDR，但没有兼容的游戏适配包；改用通用 HDR",
+                         "ゲーム HDR が要求されましたが対応プロファイルがありません。汎用 HDR を使用");
+    if (std::strcmp(reason, "ReShade/RenoDX module detected: Game HDR disabled to avoid double hooks; using Universal HDR") == 0)
+        return i18n::Tr3("ReShade/RenoDX module detected: Game HDR disabled to avoid double hooks; using Universal HDR",
+                         "检测到 ReShade/RenoDX 模块：为避免双重 Hook 已禁用 RenoDX HDR；改用通用 HDR",
+                         "ReShade/RenoDX を検出: 二重フックを避けるためゲーム HDR を無効化し汎用 HDR を使用");
+    if (std::strncmp(reason, "External HDR tool detected (", 28) == 0)
+        return i18n::Tr3("External HDR tool detected; Game HDR disabled; using Universal HDR",
+                         "检测到外部 HDR 工具：已禁用 RenoDX HDR；改用通用 HDR",
+                         "外部 HDR ツールを検出: ゲーム HDR を無効化し汎用 HDR を使用");
+    if (std::strcmp(reason, "Game HDR active") == 0)
+        return i18n::Tr3("Game HDR active", "RenoDX HDR 已生效", "ゲーム HDR が有効");
+    if (std::strcmp(reason, "Waiting for matching DX11 draw") == 0)
+        return i18n::Tr3("Waiting for matching DX11 draw", "等待匹配的 DX11 绘制", "一致する DX11 描画を待機中");
+    if (std::strcmp(reason, "Waiting for matching DX12 draw") == 0)
+        return i18n::Tr3("Waiting for matching DX12 draw", "等待匹配的 DX12 绘制", "一致する DX12 描画を待機中");
+    if (std::strcmp(reason, "Game HDR active (settings-only: shaders not verified/converted for this backend yet)") == 0)
+        return i18n::Tr3("Game HDR active (settings-only: shaders not verified/converted for this backend yet)",
+                         "RenoDX HDR 已启用（仅设置回退：此前端着色器尚未验证/转换）",
+                         "ゲーム HDR 有効（設定のみ: このバックエンド向けシェーダーは未検証/未変換）");
+    if (std::strcmp(reason, "Auto: detected game profile -> Game HDR") == 0)
+        return i18n::Tr3("Auto: detected game profile -> Game HDR", "自动：检测到游戏适配包 → RenoDX HDR",
+                         "自動: プロファイルを検出 → ゲーム HDR");
+    if (std::strcmp(reason, "Auto: detected game profile -> Game HDR (settings-only fallback; shaders pending conversion/verification)") == 0)
+        return i18n::Tr3("Auto: detected game profile -> Game HDR (settings-only fallback; shaders pending conversion/verification)",
+                         "自动：检测到游戏适配包 → RenoDX HDR（仅设置回退；着色器待转换/验证）",
+                         "自動: プロファイルを検出 → ゲーム HDR（設定のみのフォールバック、シェーダーは変換/検証待ち）");
+    if (std::strcmp(reason, "Auto: ReShade/RenoDX module detected; using Universal HDR") == 0)
+        return i18n::Tr3("Auto: ReShade/RenoDX module detected; using Universal HDR",
+                         "自动：检测到 ReShade/RenoDX 模块；改用通用 HDR", "自動: ReShade/RenoDX を検出。汎用 HDR を使用");
+    if (std::strcmp(reason, "Auto: no game profile; using Universal HDR") == 0)
+        return i18n::Tr3("Auto: no game profile; using Universal HDR", "自动：没有游戏适配包；改用通用 HDR",
+                         "自動: プロファイルなし。汎用 HDR を使用");
+    if (std::strcmp(reason, "Auto: profile has no Game HDR capability; using Universal HDR") == 0)
+        return i18n::Tr3("Auto: profile has no Game HDR capability; using Universal HDR",
+                         "自动：适配包不支持 RenoDX HDR；改用通用 HDR", "自動: プロファイルはゲーム HDR 非対応。汎用 HDR を使用");
+    if (std::strcmp(reason, "Auto: profile unavailable; using Universal HDR") == 0)
+        return i18n::Tr3("Auto: profile unavailable; using Universal HDR", "自动：适配包不可用；改用通用 HDR",
+                         "自動: プロファイル利用不可。汎用 HDR を使用");
+    return reason;
+}
+
+const char* LocalizedProfileHelp(const std::string& key, const profile::SettingDef& def)
+{
+    if (key == "toneMapType")
+        return i18n::Tr3("Tone mapper used by the profile. RenoDRT is the RenoDX default; Reset restores the profile default.",
+                         "适配包使用的色调映射器。RenoDRT 为 RenoDX 默认值；重置恢复适配包默认。",
+                         "プロファイルが使うトーンマッパー。RenoDRT が RenoDX の既定値です。");
+    if (key == "toneMapPeakNits")
+        return i18n::Tr3("Tone-map peak brightness in nits (48-4000). 1000 is the default HDR target.",
+                         "色调映射峰值亮度（尼特，48-4000）。1000 为默认 HDR 目标。",
+                         "トーンマップのピーク輝度 (nit、48-4000)。1000 が既定の HDR ターゲットです。");
+    if (key == "toneMapGameNits")
+        return i18n::Tr3("Game / paper-white brightness in nits. 203 is neutral; raise or lower to taste.",
+                         "游戏纸白亮度（尼特）。203 为中性；可按喜好调整。",
+                         "ゲーム（ペーパーホワイト）輝度 (nit)。203 がニュートラルです。");
+    if (key == "subtitleOffset")
+        return i18n::Tr3("Move the brightness mask, not the text. Negative values move it up.",
+                         "调整亮度识别区域，不移动字幕。负值上移，正值下移。0.1 表示屏幕高度的 10%。",
+                         "輝度マスクのみ調整します。負の値で上に移動します。");
+    if (key == "hudGain" || key == "subtitleGain")
+        return i18n::Tr3("Thin detail mask, lower center reserved for subtitles. 1 = off.",
+                         "通过细节遮罩识别，下方中央视为字幕。可能影响场景细节，1 为原亮度。",
+                         "細線を推定。下部中央は字幕。1 で無効。");
+    if (key == "toneMapUINits")
+        return i18n::Tr3("UI / HUD brightness in nits.", "UI / HUD 亮度（尼特）。", "UI / HUD 輝度 (nit)。");
+    if (key == "toneMapHueCorrection")
+        return i18n::Tr3("Highlight preservation / hue correction strength (0-100%). 100% keeps highlight hue.",
+                         "高光保留 / 色相校正强度（0-100%）。100% 保留高光色相。",
+                         "ハイライト保持 / 色相補正の強さ (0-100%)。100% で色相を保ちます。");
+    if (key == "colorGradeExposure")
+        return i18n::Tr3("Exposure multiplier (0.25-4). 1 = neutral; applied as log2 stops.",
+                         "曝光倍率（0.25-4）。1 = 中性；按 log2 档位应用。",
+                         "露出倍率 (0.25-4)。1 = ニュートラル（log2 段として適用）。");
+    if (key == "colorGradeContrast")
+        return i18n::Tr3("Contrast panel is 0-2 (1 = neutral). The applied value is smoothed to 0-1.5: above 1 moves at half speed for a gentler response.",
+                         "对比度面板为 0-2（1 = 中性）。实际应用值平滑到 0-1.5：大于 1 的部分以半速变化，手感更柔和。",
+                         "コントラストのパネルは 0-2（1 = ニュートラル）。実効値は 0-1.5 に滑らかに変換され、1 を超えると半分の速度で変化します。");
+    if (key == "colorGradeSaturation")
+        return i18n::Tr3("Saturation multiplier (0-2). 1 = neutral; 0 = grayscale, 2 = double.",
+                         "饱和度倍率（0-2）。1 = 中性；0 = 灰度，2 = 两倍。",
+                         "彩度倍率 (0-2)。1 = ニュートラル、0 = グレースケール、2 = 2 倍。");
+    if (key == "colorGradeHighlights")
+        return i18n::Tr3("Highlights multiplier (0-2). 1 = neutral; lower darkens, higher brightens highlights.",
+                         "高光倍率（0-2）。1 = 中性；更小压暗高光，更大提亮高光。",
+                         "ハイライト倍率 (0-2)。1 = ニュートラル。");
+    if (key == "colorGradeShadows")
+        return i18n::Tr3("Shadows multiplier (0-2). 1 = neutral; lower darkens, higher lifts shadows.",
+                         "阴影倍率（0-2）。1 = 中性；更小压暗阴影，更大提亮阴影。",
+                         "シャドウ倍率 (0-2)。1 = ニュートラル。");
+    if(hdrstats::chinese()){
+        thread_local char tip[384];
+        snprintf(tip,sizeof(tip),"%s（范围 %g 至 %g，重置为 %g）%s",LocalizedSettingLabel(def.key,def.label),
+                 double(def.minValue),double(def.maxValue),double(def.defaultValue),def.tooltip.c_str());
+        return tip;
+    }
+    if (!def.tooltip.empty())
+        return def.tooltip.c_str();
+    return i18n::Tr3("Profile setting. Reset restores the default baked into the profile.",
+                     "适配包参数。重置可恢复适配包内置默认值。",
+                     "プロファイル設定。リセットで既定値に戻ります。");
+}
+
+void DrawProfileSettingSlider(const cfx::profile::SettingDef& def)
+{
+    using namespace cfx;
+    const auto& values = gamehdr::ProfileValues();
+    auto it = values.find(def.key);
+    float v = static_cast<float>(it != values.end() ? it->second : def.defaultValue);
+    const float lo = static_cast<float>(def.minValue);
+    const float hi = static_cast<float>(def.maxValue);
+    const char* fmt = def.step >= 1.0 ? "%.0f" : "%.2f";
+    char label[200];
+    snprintf(label, sizeof(label), "%s##%s", LocalizedSettingLabel(def.key, def.label), def.key.c_str());
+    if (ImGui::SliderFloat(label, &v, lo, hi, fmt))
+        gamehdr::SetProfileValue(def.key, static_cast<double>(v), false);
+    if (ImGui::IsItemDeactivatedAfterEdit())
+        gamehdr::SaveActiveProfileValues();
+    ImGui::SameLine();
+    {
+        char rlabel[128];
+        snprintf(rlabel, sizeof(rlabel), "%s##%s", i18n::Tr3("Reset", "重置", "リセット"), def.key.c_str());
+        if (ImGui::Button(rlabel)) {
+            gamehdr::SetProfileValue(def.key, def.defaultValue, true);
+            gamehdr::SaveActiveProfileValues();
+        }
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("?");
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s", LocalizedProfileHelp(def.key, def));
+}
+
+void DrawGameHdrPanel()
+{
+    using namespace cfx;
+
+    const gamehdr::HdrDiagnostics d = gamehdr::Diagnostics();
+    const profile::Profile* prof = gamehdr::ActiveProfile();
+    char buf[480];
+
+    const char* kWorkModes[] = {
+        i18n::Tr3("Auto (profile default; WuWa needs RenoDX HDR)", "自动（按适配包默认；鸣潮需选 RenoDX HDR）",
+                  "自動（プロファイル既定。鳴潮は RenoDX HDR を選択）"),
+        i18n::Tr3("Universal HDR", "通用 HDR", "汎用 HDR"),
+        i18n::Tr3("RenoDX HDR", "RenoDX HDR", "RenoDX HDR"),
+        i18n::Tr3("Native HDR/SDR (preserve game output)", "原生 HDR/SDR（保留游戏自身输出）", "ネイティブ HDR/SDR（ゲーム出力を保持）"),
+    };
+    int wm = g_settings.hdrWorkMode;
+    if (wm < 0 || wm > 3)
+        wm = 0;
+    if (ImGui::Combo(i18n::Tr3("Processing##HdrWorkMode", "处理方式##HdrWorkMode", "HDR モード##HdrWorkMode"), &wm,
+                     kWorkModes, 4)) {
+        g_settings.hdrWorkMode = wm;
+        settings::SetInt("HdrWorkMode", wm);
+        gamehdr::ResolveWorkMode(wm);
+    }
+    ImGui::TextDisabled("%s",hdrstats::metrics());
+    const auto pilot=gamehdr::TrialStatus();
+    if(!pilot.id.empty()){
+        char summary[256];
+        snprintf(summary,sizeof(summary),"%s | %s | %s%s",pilot.id.c_str(),pilot.api.c_str(),
+            pilot.level==3?"L3":pilot.level==4?"L4":i18n::Tr3("Bundled","内置","同梱"),
+            pilot.pilot?i18n::Tr3(" · Experimental"," · 实验适配"," · 試験版"):"");
+        ImGui::TextWrapped("%s",summary);
+    }
+    if(pilot.pilot){
+        if(pilot.id=="seaofthieves")
+            ImGui::TextWrapped("%s",i18n::Tr3("UI pass only. Scene HDR not included.","仅测试 UI 双目标，未包含场景 HDR。","UI のみ。シーン HDR は対象外です。"));
+        if(pilot.id=="dmc5")
+            ImGui::TextWrapped("%s",i18n::Tr3("DX11 PQ output only. Requires HDR10.","仅测试 DX11 PQ 输出，需要 HDR10。","DX11 PQ 出力のみ。HDR10 が必要です。"));
+        if(pilot.recovered || pilot.failed)
+            ImGui::TextWrapped("%s",i18n::Tr3("Interrupted or failed trial. Original path restored.","上次运行中断或替换失败，已停用实验适配。","中断または失敗のため試験版を停止しました。"));
+        if(pilot.writeError)
+            ImGui::TextWrapped("%s",i18n::Tr3("Check write permissions or another game instance.","请检查写入权限或其他游戏实例。","書き込み権限を確認してください。"));
+        if(pilot.enabled && !pilot.running)
+            ImGui::TextWrapped("%s",i18n::Tr3("Select RenoDX HDR and restart. Check conflicts.","请选择 RenoDX HDR 并重启游戏，检查冲突。","RenoDX HDR を選び再起動してください。"));
+        if(ImGui::Button(pilot.enabled?i18n::Tr3("Disable experiment","停用实验适配","試験版を停止"):
+                   i18n::Tr3("Enable unverified trial (restart)","开启未实机验证的适配（需重启）","未検証の試験版を有効化（再起動）")))
+            gamehdr::SetTrialEnabled(!pilot.enabled);
+    }
+    static int exportResult=0;
+    if(ImGui::Button(i18n::Tr3("Export HDR diagnostics","导出 HDR 诊断","HDR 診断を保存")))
+        exportResult=gamehdr::ExportDiagnostics()?1:-1;
+    if(exportResult>0) ImGui::TextWrapped("%s",i18n::Tr3("Game folder / CameraFilters-HDR.txt","游戏程序目录 / CameraFilters-HDR.txt","ゲームフォルダー / CameraFilters-HDR.txt"));
+    if(exportResult<0) ImGui::TextWrapped("%s",i18n::Tr3("Export failed","导出失败，请检查目录权限","保存できません"));
+    const char* pathLabel = nullptr;
+    if (!g_settings.enabled)
+        pathLabel = i18n::Tr3("Disabled","已关闭","無効");
+    else if (d.replayActive)
+        pathLabel = i18n::Tr3("Game HDR / FP16 replay","完整游戏级 HDR · FP16 动态 LUT","ゲーム HDR / FP16 LUT");
+    else if (prof && prof->UsesUeLut() && d.settingsOnlyFallback)
+        pathLabel = i18n::Tr3("UE display / waiting for LUT", "显示级 HDR · 等待 LUT 绘制", "UE 表示 / LUT 待機中");
+    else if (d.settingsOnlyDesign)
+        pathLabel = i18n::Tr3("RenoDX HDR (settings-only)", "RenoDX HDR（仅设置回退）", "RenoDX HDR（設定のみ）");
+    else if (d.settingsOnlyFallback)
+        pathLabel = i18n::Tr3("Fallback / no draw", "回退中，暂无替换绘制", "フォールバック");
+    else if (d.gameHdrActive)
+        pathLabel = i18n::Tr3("Game HDR / shader", "游戏级 HDR · 已命中着色器", "ゲーム HDR / シェーダー");
+    else
+        pathLabel = LocalizedWorkModeName(d.activeMode[0] ? d.activeMode : "Universal HDR");
+    ImGui::TextDisabled("%s: %s", i18n::Tr3("Active path", "当前路径", "現在のパス"), pathLabel);
+
+    if (prof) {
+        const char* state = d.settingsOnlyDesign
+            ? i18n::Tr3("Settings-only HDR", "仅设置回退的 HDR", "設定のみの HDR")
+            : d.gameHdrActive && !d.settingsOnlyFallback
+            ? i18n::Tr3("Shader draw detected","已检测到替换绘制","描画を検出")
+            : i18n::Tr3("No replacement draw","尚无替换绘制","置換描画なし");
+        char counts[96];
+        snprintf(counts, sizeof(counts), i18n::Tr3("PSO %d / Draw %d", "PSO %d / 累计绘制 %d", "PSO %d / 描画 %d"),
+                 d.psoReplaced, d.drawsRedirected);
+        char row[480];
+        snprintf(row, sizeof(row), "%s | %s | %s", LocalizedProfileTitle(prof->id, prof->title), state, counts);
+        ImGui::TextDisabled("%s", row);
+        if (d.captureStatus[0])
+            ImGui::TextDisabled("DX12: %s%s%s", LocalizedCaptureStatus(d.captureStatus),
+                                d.detectedFormat[0] ? " | " : "",
+                                d.detectedFormat[0] ? d.detectedFormat : "");
+        if (prof->id == "wutheringwaves")
+            ImGui::TextDisabled("%s", i18n::Tr3("Experimental: choose RenoDX HDR, enable Windows HDR and restart DX12.",
+                  "实验版：开启 Windows HDR，选择 RenoDX HDR 后重启 DX12 游戏。","実験版：Windows HDR と RenoDX HDR を有効にし DX12 で再起動。"));
+        if (prof->id == "wutheringwaves" && wm == 2) {
+            const char* info = i18n::Tr3("HDR10 PQ | 203 / 1000 nits | Fixed profile",
+                                          "HDR10 PQ · 固定纸白 203 / 峰值 1000 尼特",
+                                          "HDR10 PQ | 固定 203 / 1000 nit");
+            ImGui::TextDisabled("%s", info);
+        }
+    } else if (wm == 2) {
+        ImGui::TextDisabled("%s", i18n::Tr3("No matching profile. Using Universal HDR.","未匹配游戏包，当前使用通用 HDR。","プロファイルなし。汎用 HDR を使用。"));
+    }
+    const bool renodxMode = std::strcmp(d.activeMode, "Game HDR") == 0;
+    if (prof && !prof->settings.empty() && renodxMode) {
+        if (const profile::SettingDef* tm = profile::FindSetting(*prof, "toneMapType")) {
+            const auto& values = gamehdr::ProfileValues();
+            int cur = static_cast<int>(values.count(tm->key) ? values.at(tm->key) : tm->defaultValue);
+            const int n = tm->labels.empty() ? static_cast<int>(tm->maxValue - tm->minValue + 1)
+                                             : static_cast<int>(tm->labels.size());
+            static std::vector<const char*> items;
+            items.clear();
+            for (int i = 0; i < n; ++i) {
+                if (!tm->labels.empty() && static_cast<size_t>(i) < tm->labels.size())
+                    items.push_back(tm->labels[static_cast<size_t>(i)].c_str());
+                else {
+                    static char tbuf[8][16];
+                    snprintf(tbuf[i & 7], 16, "%d", i);
+                    items.push_back(tbuf[i & 7]);
+                }
+            }
+            if (cur < 0)
+                cur = 0;
+            if (cur >= n)
+                cur = n - 1;
+            if (ImGui::Combo(i18n::Tr3("Tone Mapper##ProfileToneMap", "色调映射器##ProfileToneMap",
+                                       "トーンマッパー##ProfileToneMap"), &cur, items.data(), n)) {
+                gamehdr::SetProfileValue(tm->key, static_cast<double>(cur), true);
+            }
+            ImGui::SameLine();
+            {
+                char rlabel[128];
+                snprintf(rlabel, sizeof(rlabel), "%s##%s", i18n::Tr3("Reset", "重置", "リセット"), tm->key.c_str());
+                if (ImGui::Button(rlabel)) {
+                    gamehdr::SetProfileValue(tm->key, tm->defaultValue, true);
+                    gamehdr::SaveActiveProfileValues();
+                }
+            }
+            ImGui::SameLine();
+            ImGui::TextDisabled("?");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", LocalizedProfileHelp(tm->key, *tm));
+        }
+        if (prof->UsesUeLut() && profile::FindSetting(*prof,"ueAutoPeak")) {
+            const auto& values = gamehdr::ProfileValues();
+            const auto target = values.find("toneMapPeakNits"), mode = values.find("ueAutoPeak");
+            const auto& panel = display_info::Get();
+            if (target != values.end() && panel.hdrEnabled) {
+                const float peak = uehdr::ResolvePeak(float(target->second),mode!=values.end() && mode->second>=0.5,panel.maxLuminance);
+                char line[192];
+                snprintf(line,sizeof(line),i18n::Tr3("Target %.0f nits | editing peak selects manual",
+                    "生效目标 %.0f 尼特 · 调节峰值切换为手动","目標 %.0f nit · ピーク調整で手動に切替"),peak);
+                ImGui::TextDisabled("%s",line);
+            }
+        }
+        static const char* kCommon[] = {
+            "ueAutoPeak", "toneMapPeakNits", "toneMapGameNits", "toneMapUINits",
+            "colorGradeExposure", "colorGradeContrast", "colorGradeSaturation"
+        };
+        for (const char* key : kCommon) {
+            if (const profile::SettingDef* def = profile::FindSetting(*prof, key))
+                DrawProfileSettingSlider(*def);
+        }
+        if (ImGui::Button(i18n::Tr3("Reset profile values", "重置适配包参数", "プロファイル設定をリセット"))) {
+            gamehdr::ResetProfileValues();
+            gamehdr::SaveActiveProfileValues();
+        }
+        if (ImGui::CollapsingHeader(i18n::Tr3("Advanced HDR controls", "高级 HDR 调节（界面、字幕与色彩）", "プロファイル全設定"))) {
+            for (const auto& def : prof->settings) {
+                bool common = false;
+                for (const char* key : kCommon)
+                    if (def.key == key)
+                        common = true;
+                if (strcmp(def.key.c_str(), "toneMapType") == 0)
+                    common = true;
+                if (!common)
+                    DrawProfileSettingSlider(def);
+            }
+        }
+    }
+
+    if (d.conflictReShade || d.conflictOtherTool || d.conflictPqMismatch) {
+        ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.2f, 1.0f), "%s: %s%s%s",
+                           i18n::Tr3("HDR conflict", "HDR 冲突", "HDR 競合"), d.conflictDetail,
+                           d.conflictReShade ? " [ReShade/RenoDX]" : "",
+                           d.conflictPqMismatch ? " [PQ input -> SDR output]" : "");
+    }
+    if (ImGui::CollapsingHeader(i18n::Tr3("HDR diagnostics", "HDR 渲染路径诊断", "HDR 描画パス診断"))) {
+        ImGui::TextDisabled("%s", LocalizedModeReason(d.modeReason));
+        ImGui::TextDisabled(i18n::Tr3("Rules: %d/%d usable | PSO replaced: %d | Draws: %d | Fallbacks: %d",
+                                      "规则：%d/%d 可用 | PSO 已替换：%d | 绘制：%d | 回退：%d",
+                                      "ルール: %d/%d 有効 | PSO 置換: %d | 描画: %d | フォールバック: %d"),
+                            d.shaderRulesUsable, d.shaderRulesTotal, d.psoReplaced, d.drawsRedirected, d.fallbacks);
+        ImGui::TextDisabled(i18n::Tr3("Resource upgrades: %s (%d resources, %d views)",
+                                      "资源升级：%s（%d 个资源，%d 个视图）",
+                                      "リソース昇格: %s（%d リソース、%d ビュー）"),
+                            d.resourceUpgradeActive ? i18n::Tr3("active", "已启用", "有効")
+                                                    : i18n::Tr3("idle", "未启用", "待機"),
+                            d.resourcesUpgraded, d.viewsRemapped);
+        ImGui::TextDisabled(i18n::Tr3("Capture: PSO %d | PS %d | Hash matches %d | Format rejected %d | Stream %d | Library %d/%d",
+                                      "捕获：PSO %d | PS %d | 哈希命中 %d | 格式拒绝 %d | Stream %d | Library %d/%d",
+                                      "キャプチャ: PSO %d | PS %d | ハッシュ一致 %d | フォーマット拒否 %d | Stream %d | Library %d/%d"),
+                            d.psoCaptured, d.pixelShaders, d.hashMatches, d.formatRejected,
+                            d.streamPipelines, d.pipelineLibraries, d.libraryLoads);
+        ImGui::TextDisabled(i18n::Tr3("Status: %s | Detected format: %s", "状态：%s | 检测格式：%s", "状態: %s | 検出フォーマット: %s"),
+                            LocalizedCaptureStatus(d.captureStatus),
+                            d.detectedFormat[0] ? d.detectedFormat : "-");
+        ImGui::TextDisabled(i18n::Tr3("Profile update: %s | upstream %s", "适配包更新：%s | 上游 %s", "プロファイル更新: %s | 上流 %s"),
+                            d.profileUpdate, d.upstreamCommit[0] ? d.upstreamCommit : "-");
+        if (d.lastReplaceError[0])
+            ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.35f, 1.0f),
+                               i18n::Tr3("Last replacement error: %s", "最近替换错误：%s", "直近の置換エラー: %s"),
+                               d.lastReplaceError);
+        if (ImGui::Button(i18n::Tr3("Reload profiles", "重新加载适配包", "プロファイル再読込"))) {
+            gamehdr::ReloadProfiles();
+            gamehdr::RefreshModuleConflicts();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Log diagnostics", "写诊断到日志", "診断をログへ"))) {
+            cfx::logg::Write("%s", gamehdr::BuildDiagnosticsText().c_str());
+        }
+    }
 }
 
 void DrawPerfPanel()
@@ -517,7 +1012,7 @@ void DrawMenu()
     // The standalone atlas and OptiScaler's atlas are independent; make sure
     // Tr() reflects this overlay's glyph coverage while we draw.
     i18n::SetCjkAvailable(g_standaloneCjk);
-    ImGui::SetNextWindowSize(ImVec2(460, 560), ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize(ImVec2(560, 640), ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowPos(ImVec2(60, 60), ImGuiCond_FirstUseEver);
     const float maxH = ImGui::GetIO().DisplaySize.y > 240.0f ? ImGui::GetIO().DisplaySize.y - 120.0f : 240.0f;
     ImGui::SetNextWindowSizeConstraints(ImVec2(420, 320), ImVec2(FLT_MAX, maxH));
@@ -545,6 +1040,7 @@ void DrawMenu()
         filter::ClearGuardTripped();
     DrawRuntimeStatusLine();
 
+
     bool advanced = g_settings.advancedMode;
     if (ImGui::Checkbox(i18n::Tr3("Advanced settings##SimpleToggle", "高级选项##SimpleToggle",
                                   "詳細設定##SimpleToggle"), &advanced)) {
@@ -559,430 +1055,27 @@ void DrawMenu()
     }
 
     // Presets --------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char* presetNames[kPresetCount];
-        for (int i = 0; i < kPresetCount; ++i)
-            presetNames[i] = i18n::Tr(kPresets[i].name);
-        if (ImGui::Combo("##preset", &g_presetSel, presetNames, kPresetCount)) {
-            if (g_presetSel >= 0 && g_presetSel < kPresetCount)
-                ApplyPreset(kPresets[g_presetSel]);
-        }
-        ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
-        ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
-                                            "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
-        if (ImGui::Button(i18n::Tr3("Save current as Custom", "保存为自定义预设",
-                                    "現在の設定をカスタムに保存"))) {
-            filter::SaveCustomPreset();
-            SetStatus(i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
-        }
-
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", i18n::Tr3("Style presets (RenoDX-style)", "风格预设（RenoDX 风格）",
-                                            "スタイルプリセット（RenoDX 風）"));
-        if (ImGui::Button(i18n::Tr3("Original", "原版", "オリジナル")))
-            filter::ApplyStylePreset(filter::StylePreset::Original);
-        ImGui::SameLine();
-        if (ImGui::Button(i18n::Tr3("Enhanced", "增强", "強化")))
-            filter::ApplyStylePreset(filter::StylePreset::Enhanced);
-        ImGui::SameLine();
-        if (ImGui::Button(i18n::Tr3("HDR style", "HDR 风格", "HDR スタイル")))
-            filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
-        ImGui::SameLine();
-        if (ImGui::Button(i18n::Tr3("Cinematic", "电影感", "シネマティック")))
-            filter::ApplyStylePreset(filter::StylePreset::Cinematic);
-        ImGui::SameLine();
-        if (ImGui::Button(i18n::Tr3("Anime", "动漫", "アニメ")))
-            filter::ApplyStylePreset(filter::StylePreset::Anime);
-        ImGui::SameLine();
-        if (ImGui::Button(i18n::Tr3("Performance", "性能", "パフォーマンス")))
-            filter::ApplyStylePreset(filter::StylePreset::Performance);
-        ImGui::TextDisabled("%s", i18n::Tr3(
-            "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
-            "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
-            "オリジナルはフィルターを迂回します。強化はゲームの HDR モードを維持します。"
-            "HDR スタイルは HDR10 PQ + オート HDR を強制します。"));
-
-        ImGui::Separator();
-        ImGui::TextDisabled("%s", i18n::Tr3("Global user presets", "全局用户预设", "グローバルユーザープリセット"));
-        preset_store::LoadAll();
-        const int userCount = preset_store::Count();
-        if (userCount > 0) {
-            static std::vector<const char*> names;
-            names.clear();
-            if (names.capacity() < static_cast<size_t>(userCount))
-                names.reserve(static_cast<size_t>(userCount));
-            for (int i = 0; i < userCount; ++i) {
-                const auto* e = preset_store::Get(i);
-                names.push_back(e ? e->name.c_str() : "?");
-            }
-            if (g_userPresetSel < 0 || g_userPresetSel >= userCount)
-                g_userPresetSel = 0;
-            if (ImGui::Combo("##userpreset", &g_userPresetSel, names.data(), userCount)) {
-                const auto* e = preset_store::Get(g_userPresetSel);
-                if (e)
-                    snprintf(g_userPresetName, sizeof(g_userPresetName), "%s", e->name.c_str());
-            }
-            if (ImGui::Button(i18n::Tr3("Load user preset", "加载用户预设", "ユーザープリセットを読む"))) {
-                const auto* e = preset_store::Get(g_userPresetSel);
-                if (e) {
-                    ApplyPreset(e->values);
-                    if (g_settings.autoApplyPreset)
-                        settings::SetGameString("Preset", e->name.c_str());
-                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s",
-                             i18n::Tr3("Loaded: ", "已加载：", "読み込み："), e->name.c_str());
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button(i18n::Tr3("Delete##UserPreset", "删除##UserPreset", "削除##UserPreset"))) {
-                if (preset_store::Delete(g_userPresetSel)) {
-                    g_userPresetSel = 0;
-                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
-                             i18n::Tr3("User preset deleted.", "用户预设已删除。", "ユーザープリセットを削除しました。"));
-                }
-            }
-        } else {
-            ImGui::TextDisabled("%s", i18n::Tr3("No user presets yet.", "还没有用户预设。", "ユーザープリセットはまだありません。"));
-        }
-        ImGui::InputText(i18n::Tr3("Preset name", "预设名称", "プリセット名"),
-                         g_userPresetName, sizeof(g_userPresetName));
-        if (ImGui::Button(i18n::Tr3("Save current as user preset", "保存为全局用户预设",
-                                    "グローバルユーザープリセットとして保存"))) {
-            Preset captured;
-            filter::CapturePreset(captured);
-            if (preset_store::Save(g_userPresetName, captured)) {
-                g_userPresetSel = preset_store::Find(g_userPresetName);
-                if (g_settings.autoApplyPreset)
-                    settings::SetGameString("Preset", g_userPresetName);
-                snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s",
-                         i18n::Tr3("Saved: ", "已保存：", "保存："), g_userPresetName);
-            } else {
-                snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
-                         i18n::Tr3("Enter a preset name first.", "请先输入预设名称。", "先にプリセット名を入力してください。"));
-            }
-        }
-        if (ImGui::Checkbox(i18n::Tr3("Auto-apply for this game", "本游戏自动应用", "このゲームで自動適用"),
-                            &g_settings.autoApplyPreset)) {
-            settings::SetBool("AutoApplyPreset", g_settings.autoApplyPreset);
-            if (g_settings.autoApplyPreset && g_userPresetName[0])
-                settings::SetGameString("Preset", g_userPresetName);
-        }
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::Tr3(
-                "Stores the selected user preset name in CameraFilters.ini [Games] and applies it at launch.",
-                "把当前用户预设名写入 CameraFilters.ini 的 [Games]，启动时自动应用。",
-                "選択中のユーザープリセット名を CameraFilters.ini の [Games] に保存し、起動時に適用します。"));
-        ImGui::TextDisabled("%s", preset_store::PathUtf8());
-    }
-
-    // Image quality boost ------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr3("Image quality boost", "画面质感提升", "画質ブースト"),
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char* quality[] = {
-            i18n::Tr3("Off", "关闭", "オフ"),
-            i18n::Tr3("Performance", "性能", "パフォーマンス"),
-            i18n::Tr3("Balanced", "平衡", "バランス"),
-            i18n::Tr3("Quality", "质量", "品質"),
-        };
-        int q = g_settings.imageQuality;
-        if (q < 0 || q > 3)
-            q = 0;
-        if (ImGui::Combo(i18n::Tr3("Quality preset##ImageQuality", "质感档位##ImageQuality", "画質プリセット##ImageQuality"),
-                         &q, quality, 4)) {
-            g_settings.imageQuality = q;
-            settings::SetInt("ImageQuality", q);
-        }
-        ImGui::TextDisabled("%s", i18n::Tr3(
-            "Raises effect minimums without overwriting your sliders. Performance = CAS + deband; "
-            "Balanced adds light bloom/grain/vignette; Quality adds wider bloom, halation/anamorphic glow and gamut expansion.",
-            "在不覆盖你滑块的前提下提高效果下限。性能 = CAS + 去色带；平衡增加轻量泛光/颗粒/暗角；"
-            "质量增加更宽泛光、光晕/变形光条和色域扩展。",
-            "スライダーを上書きせずに効果の下限を上げます。パフォーマンス = CAS + デバンド、"
-            "バランスは軽いブルーム/グレイン/ビネット、品質は広いブルーム/ハレーション/アナモルフィック/色域拡張を追加。"));
-    }
-
-    // Color ----------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::ColorSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
-        if (ImGui::Checkbox(i18n::Tr3("Auto exposure (histogram)", "自动曝光（直方图）", "自動露出（ヒストグラム）"),
-                            &g_settings.autoExposure))
-            settings::SetBool("AutoExposure", g_settings.autoExposure);
-        if (g_settings.autoExposure) {
-            Slider(i18n::Tr3("Auto exposure strength", "自动曝光强度", "自動露出の強さ"),
-                   &g_settings.autoExposureStrength, 0.0f, 1.0f, "%.2f", "AutoExposureStrength");
-            Slider(i18n::Tr3("Auto exposure target", "自动曝光目标", "自動露出ターゲット"),
-                   &g_settings.autoExposureTarget, 0.05f, 0.50f, "%.2f", "AutoExposureTarget");
+    if (ImGui::CollapsingHeader("HDR", ImGuiTreeNodeFlags_DefaultOpen)) {
+        DrawGameHdrPanel();
+        const gamehdr::HdrDiagnostics hd = gamehdr::Diagnostics();
+        const bool universalMode = std::strcmp(hd.activeMode, "Universal HDR") == 0;
+        const bool nativeMode = std::strcmp(hd.activeMode, "Native HDR") == 0;
+        if (nativeMode)
             ImGui::TextDisabled("%s", i18n::Tr3(
-                "Uses the histogram readback every 60 frames; smooths over ~0.5 s. Manual Exposure adds on top.",
-                "每 60 帧读取一次直方图，约 0.5 秒平滑。手动 Exposure 会叠加。",
-                "60 フレームごとのヒストグラムを使用し、約 0.5 秒で平滑化します。手動 Exposure は加算されます。"));
-        }
-        Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
-        if (ImGui::SliderInt(i18n::Tr3("White balance (K, 0 = off)", "白平衡 (K, 0 = 关闭)", "ホワイトバランス (K, 0 = オフ)"),
-                             &g_settings.colorTempK, 0, 15000))
-            settings::SetInt("ColorTempK", g_settings.colorTempK);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::Tr3(
-                "Kelvin white balance. 0 uses the Temperature slider; 6500 K is neutral.",
-                "Kelvin 白平衡。0 使用 Temperature 滑块；6500 K 为中性。",
-                "ケルビン白平衡。0 は Temperature スライダーを使用し、6500 K がニュートラルです。"));
-        Slider(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint");
-        Slider(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness");
-        Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast");
-        Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
-        Slider(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma");
-    }
-
-    // RenoDX-inspired grading ------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr3("RenoDX-style grading", "RenoDX 风格调色", "RenoDX 風の色調整"),
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-        const char* curves[] = {
-            i18n::Tr3("Off", "关闭", "オフ"),
-            "ACES", "Reinhard", "Filmic",
-            "RenoDRT", "DICE", "Frostbite",
-            i18n::Tr3("Neutral", "中性", "ニュートラル"),
-            i18n::Tr3("RenoDRT Full", "RenoDRT 完整", "RenoDRT フル"),
-        };
-        int curve = g_settings.toneCurve;
-        if (curve < 0 || curve > 8)
-            curve = 0;
-        if (ImGui::Combo(i18n::Tr3("Tone curve / mapper", "色调曲线 / 映射", "トーンカーブ / マッパー"),
-                         &curve, curves, 9)) {
-            g_settings.toneCurve = curve;
-            settings::SetInt("ToneCurve", curve);
-        }
-        Slider(i18n::Tr3("Curve strength", "曲线强度", "カーブ強度"),
-               &g_settings.curveStrength, 0.0f, 1.0f, "%.2f", "CurveStrength");
-        Slider(i18n::Tr3("Highlights", "高光", "ハイライト"),
-               &g_settings.highlights, -1.0f, 1.0f, "%.2f", "Highlights");
-        Slider(i18n::Tr3("Shadows", "阴影", "シャドウ"),
-               &g_settings.shadows, -1.0f, 1.0f, "%.2f", "Shadows");
-        Slider(i18n::Tr3("Midtone contrast", "中间调对比", "中間調コントラスト"),
-               &g_settings.midtoneContrast, 0.5f, 1.5f, "%.2f", "MidtoneContrast");
-        Slider(i18n::Tr3("Hue shift", "色相偏移", "色相シフト"),
-               &g_settings.hueShift, -1.0f, 1.0f, "%.2f", "HueShift");
-        if (g_settings.toneCurve == 8) {
-            Slider(i18n::Tr3("RenoDRT mid grey", "RenoDRT 中灰", "RenoDRT ミドルグレー"),
-                   &g_settings.renoDrtMidGray, 0.05f, 0.35f, "%.3f", "RenoDrtMidGray");
-            Slider(i18n::Tr3("RenoDRT dechroma", "RenoDRT 去色", "RenoDRT 脱彩度"),
-                   &g_settings.renoDrtDechroma, 0.0f, 1.0f, "%.2f", "RenoDrtDechroma");
-            Slider(i18n::Tr3("RenoDRT flare", "RenoDRT 光晕", "RenoDRT フレア"),
-                   &g_settings.renoDrtFlare, 0.0f, 0.3f, "%.3f", "RenoDrtFlare");
-            Slider(i18n::Tr3("RenoDRT hue correction", "RenoDRT 色相修正", "RenoDRT 色相補正"),
-                   &g_settings.renoDrtHueCorrection, 0.0f, 1.0f, "%.2f", "RenoDrtHueCorrection");
-            Slider(i18n::Tr3("RenoDRT white clip (0 = auto)", "RenoDRT 白点裁剪 (0 = 自动)",
-                             "RenoDRT ホワイトクリップ (0 = 自動)"),
-                   &g_settings.renoDrtWhiteClip, 0.0f, 16.0f, "%.2f", "RenoDrtWhiteClip");
-            const char* scaling[] = { i18n::Tr3("Luminance", "亮度", "輝度"),
-                                      i18n::Tr3("Per channel", "逐通道", "チャンネル別") };
-            int sc = g_settings.renoDrtScaling;
-            if (sc < 0 || sc > 1)
-                sc = 0;
-            if (ImGui::Combo(i18n::Tr3("RenoDRT scaling", "RenoDRT 缩放", "RenoDRT スケーリング"),
-                             &sc, scaling, 2)) {
-                g_settings.renoDrtScaling = sc;
-                settings::SetInt("RenoDrtScaling", sc);
-            }
-            const char* toneMaps[] = { "Hermite", "Daniele", "Neutwo" };
-            int tm = g_settings.renoDrtToneMap;
-            if (tm < 0 || tm > 2)
-                tm = 0;
-            if (ImGui::Combo(i18n::Tr3("RenoDRT tone map", "RenoDRT 色调映射", "RenoDRT トーンマップ"),
-                             &tm, toneMaps, 3)) {
-                g_settings.renoDrtToneMap = tm;
-                settings::SetInt("RenoDrtToneMap", tm);
-            }
-            const char* hueMethods[] = { "OkLab", "ICtCp" };
-            int hm = g_settings.renoDrtHueMethod;
-            if (hm < 0 || hm > 1)
-                hm = 0;
-            if (ImGui::Combo(i18n::Tr3("RenoDRT hue space", "RenoDRT 色相空间", "RenoDRT 色相空間"),
-                             &hm, hueMethods, 2)) {
-                g_settings.renoDrtHueMethod = hm;
-                settings::SetInt("RenoDrtHueMethod", hm);
-            }
-        }
-        ImGui::TextDisabled("%s", i18n::Tr3(
-            "Neutral values reproduce the original CameraFilters grade. RenoDRT / DICE / Frostbite are creative tone curves.",
-            "中性值等同原 CameraFilters 调色。RenoDRT / DICE / Frostbite 是创意色调曲线。",
-            "ニュートラル値は元の CameraFilters 調色と同じです。RenoDRT / DICE / Frostbite はクリエイティブなトーンカーブです。"));
-    }
-
-    // Sharpen ----------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::SharpenSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
-        Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 0.5f, 3.0f, "%.1f", "SharpenRadius");
-        ImGui::TextDisabled("%s", i18n::Tr(Key::SharpenTooltip));
-    }
-
-    // Vignette ----------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::VignetteSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        Slider(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f", "VignetteStrength");
-        Slider(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f", "VignetteRadius");
-        ImGui::ColorEdit3(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor);
-        if (ImGui::IsItemDeactivatedAfterEdit()) {
-            settings::SetFloat("VignetteR", g_settings.vignetteColor[0]);
-            settings::SetFloat("VignetteG", g_settings.vignetteColor[1]);
-            settings::SetFloat("VignetteB", g_settings.vignetteColor[2]);
-        }
-    }
-
-    // Grain --------------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::GrainSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        Slider(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f", "GrainAmount");
-        if (ImGui::Checkbox(i18n::Tr3("Film grain model", "胶片颗粒模型", "フィルムグレインモデル"),
-                            &g_settings.grainFilm))
-            settings::SetBool("GrainFilm", g_settings.grainFilm);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::Tr3(
-                "RenoDX-style density-weighted, coloured grain that fades in highlights.",
-                "RenoDX 风格：按密度加权、带颜色，并在高光中减弱。",
-                "RenoDX 風：濃度で重み付けし、色付きで、ハイライトでは弱まります。"));
-        ImGui::TextDisabled("%s", i18n::Tr(Key::GrainTooltip));
-    }
-
-    // Bloom ---------------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::BloomSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        bool b = g_settings.bloomEnabled;
-        if (ImGui::Checkbox(i18n::Tr(Key::BloomEnable), &b)) {
-            g_settings.bloomEnabled = b;
-            settings::SetBool("BloomEnable", b);
-        }
-        Slider(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f", "BloomThreshold");
-        Slider(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity");
-        Slider(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f", "BloomRadius");
-        {
-            const char* br[] = {
-                i18n::Tr3("Half (1/2) - high quality", "半分辨率 (1/2) - 高质量", "半分 (1/2) - 高画質"),
-                i18n::Tr3("Quarter (1/4) - balanced", "四分之一 (1/4) - 均衡", "1/4 - バランス"),
-                i18n::Tr3("Eighth (1/8) - performance", "八分之一 (1/8) - 性能", "1/8 - パフォーマンス"),
-            };
-            int bi = g_settings.bloomDownscale == 4 ? 1 : (g_settings.bloomDownscale == 8 ? 2 : 0);
-            if (ImGui::Combo(i18n::Tr3("Bloom resolution##BloomDownscale", "泛光分辨率##BloomDownscale",
-                                        "ブルーム解像度##BloomDownscale"), &bi, br, 3)) {
-                const int ds = bi == 1 ? 4 : (bi == 2 ? 8 : 2);
-                g_settings.bloomDownscale = ds;
-                settings::SetInt("BloomDownscale", ds);
-            }
-            if (ImGui::IsItemHovered())
-                ImGui::SetTooltip("%s", i18n::Tr3(
-                    "Working resolution of the bloom blur/composite. Quarter and eighth cut bloom bandwidth and pixel work 4x/16x.",
-                    "泛光模糊/合成的工作分辨率。1/4 与 1/8 可把泛光带宽和像素开销降到 1/4、1/16。",
-                    "ブルームの作業解像度。1/4 と 1/8 で帯域と画素負荷を 4 倍/16 倍削減します。"));
-        }
-        if (ImGui::Checkbox(i18n::Tr3("Compact R11G11B10 bloom targets", "R11G11B10 紧凑泛光目标",
-                                       "R11G11B10 コンパクトブルーム"), &g_settings.bloomCompact))
-            settings::SetBool("BloomCompact", g_settings.bloomCompact);
-        if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("%s", i18n::Tr3(
-                "Uses half the VRAM/bandwidth of RGBA16F for bloom when supported (no alpha or negative values needed).",
-                "在支持时泛光目标改用 R11G11B10，显存/带宽为 RGBA16F 的一半（泛光不需要 alpha 或负值）。",
-                "対応環境でブルームターゲットを R11G11B10 にし、VRAM/帯域を半分にします。"));
-    }
-
-    // Cinematic ----------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr3("Cinematic", "电影感", "シネマティック"),
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
-        Slider(i18n::Tr3("Chromatic aberration", "色差", "色収差"),
-               &g_settings.chromaAmount, 0.0f, 1.0f, "%.2f", "ChromaAmount");
-        Slider(i18n::Tr3("Lens distortion", "镜头畸变", "レンズ歪み"),
-               &g_settings.lensDistortion, -1.0f, 1.0f, "%.2f", "LensDistortion");
-        Slider(i18n::Tr3("HDR sun glow", "HDR 太阳光晕", "HDR サングロー"),
-               &g_settings.hdrSun, 0.0f, 1.0f, "%.2f", "HdrSun");
-        Slider(i18n::Tr3("Sun glow radius (px)", "光晕半径 (像素)", "グロー半径 (px)"),
-               &g_settings.hdrSunRadius, 1.0f, 32.0f, "%.0f", "HdrSunRadius");
-        Slider(i18n::Tr3("Sun glow threshold", "光晕阈值", "グローしきい値"),
-               &g_settings.hdrSunThreshold, 0.05f, 1.0f, "%.2f", "HdrSunThreshold");
-        Slider(i18n::Tr3("Anamorphic streaks", "变形宽银幕光条", "アナモルフィック光条"),
-               &g_settings.anamorphic, 0.0f, 1.0f, "%.2f", "Anamorphic");
-        Slider(i18n::Tr3("Halation", "光晕扩散 (Halation)", "ハレーション"),
-               &g_settings.halation, 0.0f, 1.0f, "%.2f", "Halation");
-        Slider(i18n::Tr3("Output dithering", "输出抖动", "出力ディザ"),
-               &g_settings.ditherAmount, 0.0f, 0.004f, "%.4f", "DitherAmount");
-        ImGui::TextDisabled("%s", i18n::Tr3(
-            "Screen-space approximations. HDR sun is a highlight glow, not a game sun-shader replacement.",
-            "屏幕空间近似。HDR 太阳是亮部光晕，不是替换游戏太阳着色器。",
-            "スクリーンスペース近似です。HDR サンはハイライトグローで、ゲームの太陽シェーダー置換ではありません。"));
-    }
-
-    // Depth atmosphere ----------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"))) {
-        if (ImGui::Checkbox(i18n::Tr3("Enable depth atmosphere (experimental)##DepthMaster",
-                                      "启用景深氛围（实验性）##DepthMaster",
-                                      "深度アトモスフィアを有効化（実験的）##DepthMaster"),
-                            &g_settings.depthEnabled))
-            settings::SetBool("DepthEnable", g_settings.depthEnabled);
-        ImGui::TextDisabled("%s", i18n::Tr3(
-            "Only works when the game exposes a sampleable scene depth: D3D11/D3D12, no MSAA, and "
-            "the depth view must be created after the plugin loads. UE5 titles such as NTE usually "
-            "work; Vulkan, MSAA and games that hide their depth do not. The status line below must "
-            "show a resolution; \"no scene depth view\" means the game is not supported.",
-            "仅当游戏向 D3D11/D3D12 暴露可采样的场景深度时可用：不能用 MSAA，且深度视图必须在插件加载后创建。"
-            "UE5 游戏（如异环）通常可用；Vulkan、MSAA、以及不暴露深度的游戏不可用。"
-            "下面状态行必须显示分辨率；显示 no scene depth view 就表示当前游戏不支持。",
-            "ゲームが D3D11/D3D12 でサンプリング可能なシーン深度を公開している場合のみ動作します。"
-            "MSAA 不可、深度ビューはプラグイン読み込み後に作成される必要があります。"
-            "UE5 のゲーム（NTE など）は通常動作します。Vulkan、MSAA、深度を隠すゲームでは動作しません。"
-            "下の状態行に解像度が表示される必要があります。no scene depth view は未対応を意味します。"));
-        if (!g_settings.depthEnabled) {
-            ImGui::TextDisabled("%s", cfx::depth::Status());
-        } else {
-        ImGui::TextDisabled("%s", i18n::Tr3(
-            "Distances are in metres.",
-            "距离单位为米。",
-            "距離の単位はメートルです。"));
-        Slider(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
-               &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear");
-        Slider(i18n::Tr3("Far plane (0 = infinite)", "远裁剪面（0 = 无限远）", "ファープレーン（0 = 無限）"),
-               &g_settings.depthFar, 0.0f, 5000.0f, "%.0f", "DepthFar");
-        if (ImGui::Checkbox(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）",
-                                      "深度は逆 Z（UE5）"), &g_settings.depthReversed))
-            settings::SetBool("DepthReversed", g_settings.depthReversed);
-
-        Slider(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
-               &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog");
-        Slider(i18n::Tr3("Fog start (m)", "雾起点（米）", "フォグ開始（m）"),
-               &g_settings.depthFogStart, 0.0f, 500.0f, "%.1f", "DepthFogStart");
-        Slider(i18n::Tr3("Fog end (m)", "雾终点（米）", "フォグ終了（m）"),
-               &g_settings.depthFogEnd, 0.1f, 2000.0f, "%.1f", "DepthFogEnd");
-        Slider(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
-               &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint");
-        if (ImGui::Checkbox(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
-                            &g_settings.depthDofEnabled))
-            settings::SetBool("DepthDof", g_settings.depthDofEnabled);
-        if (g_settings.depthDofEnabled) {
-            Slider(i18n::Tr3("Focus distance (m)", "对焦距离（米）", "フォーカス距離（m）"),
-                   &g_settings.depthFocus, 0.05f, 100000.0f, "%.1f", "DepthFocus");
-            Slider(i18n::Tr3("In-focus range (m)", "清晰范围（米）", "合焦範囲（m）"),
-                   &g_settings.depthRange, 0.01f, 100000.0f, "%.1f", "DepthRange");
-            Slider(i18n::Tr3("Max blur (pixels)", "最大模糊（像素）", "最大ぼかし（px）"),
-                   &g_settings.depthBlur, 0.0f, 16.0f, "%.1f", "DepthBlur");
+                "Native HDR/SDR: keeps the game's own output. HDR is used only when the game itself supports and enables HDR; otherwise the game stays SDR (this mode never forces HDR). Color, LUT and effect filters still apply.",
+                "原生 HDR/SDR：保留游戏自身输出。仅当游戏本身支持并开启 HDR 时才按 HDR 输出，否则保持 SDR（本模式不会强制开启 HDR）。色彩、LUT 和特效滤镜仍然生效。",
+                "ネイティブ HDR/SDR: ゲーム自身の出力を保持します。ゲーム本体が HDR 対応かつ HDR 有効な場合のみ HDR となり、それ以外は SDR のままです（HDR を強制しません）。カラー/LUT/エフェクトは有効です。"));
+        else if (gamehdr::UeRequested(g_settings.hdrWorkMode))
             ImGui::TextDisabled("%s", i18n::Tr3(
-                "Background-only blur: anything in front of the focus distance stays sharp.",
-                "只模糊背景：比对焦距离更近的东西保持清晰。",
-                "背景のみぼかします。フォーカス距離より手前はシャープなままです。"));
-        }
-        ImGui::TextDisabled("%s", cfx::depth::Status());
-        }
-    }
-
-
-    // Depth of field -------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::DofSection), ImGuiTreeNodeFlags_DefaultOpen)) {
-        bool b = g_settings.dofEnabled;
-        if (ImGui::Checkbox(i18n::Tr(Key::DofEnable), &b)) {
-            g_settings.dofEnabled = b;
-            settings::SetBool("DofEnable", b);
-        }
-        Slider(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f", "DofStrength");
-        Slider(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f", "DofFocusX");
-        Slider(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f", "DofFocusY");
-        Slider(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f", "DofFocusRadius");
-        Slider(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f", "DofBlurScale");
-        ImGui::TextDisabled("%s", i18n::Tr(Key::DofTooltip));
-    }
-
-    // HDR10 (PQ) tone mapping -------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr3("HDR (PQ)", "HDR (PQ)", "HDR (PQ)"), ImGuiTreeNodeFlags_DefaultOpen)) {
+                "RenoDX HDR (UE Extended): Display controls remain available while waiting for a matching LUT draw. Check the current path above.",
+                "RenoDX HDR（UE 扩展版）等待游戏绘制匹配的 LUT 时，显示级调节仍然有效。请以上方当前路径为准。",
+                "RenoDX HDR（UE 拡張版）対応する LUT の描画を待つ間も表示調整は有効です。現在の経路は上記で確認できます。"));
+        else if (gamehdr::WuwaRequested(g_settings.hdrWorkMode))
+            ImGui::TextDisabled("%s", i18n::Tr3(
+                "RenoDX HDR (WuWa experimental): tone mapping and 203/1000 nits are fixed by the replacement shader, so the generic HDR controls are hidden. Color, LUT and effect filters still apply.",
+                "RenoDX HDR（鸣潮实验版）：色调映射与 203/1000 尼特由替换着色器固定，通用 HDR 控件已隐藏；色彩、LUT 和特效滤镜仍然生效。",
+                "RenoDX HDR（鳴潮実験版）: トーンマップと 203/1000 nit は置換シェーダーで固定され、汎用 HDR 設定は非表示です。カラー/LUT/エフェクトは有効です。"));
+        if (universalMode) {
         const char* hdrModes[] = {
             i18n::Tr3("Auto (recommended)", "自动（推荐）", "自動（推奨）"),
             i18n::Tr3("HDR10 PQ", "HDR10 PQ", "HDR10 PQ"),
@@ -992,7 +1085,7 @@ void DrawMenu()
         int hdrMode = g_settings.hdrMode;
         if (hdrMode < 0 || hdrMode > 3)
             hdrMode = 0;
-        if (ImGui::Combo(i18n::Tr3("HDR mode", "HDR 模式", "HDR モード"), &hdrMode, hdrModes, 4)) {
+        if (ImGui::Combo(i18n::Tr3("Output", "输出编码", "HDR モード"), &hdrMode, hdrModes, 4)) {
             g_settings.hdrMode = hdrMode;
             settings::SetInt("HdrMode", hdrMode);
             settings::SetBool("AutoHdr", hdrMode == 2); // legacy key
@@ -1139,11 +1232,409 @@ void DrawMenu()
                 "HDR 细调参数仅在 HDR10 PQ 或自动 HDR 模式显示。",
                 "HDR 詳細設定は HDR10 PQ またはオート HDR モードで表示されます。"));
         }
+        }
     }
 
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::PresetSection), ImGuiTreeNodeFlags_None)) {
+        const char* presetNames[kPresetCount];
+        for (int i = 0; i < kPresetCount; ++i)
+            presetNames[i] = i18n::Tr(kPresets[i].name);
+        if (ImGui::Combo("##preset", &g_presetSel, presetNames, kPresetCount)) {
+            if (g_presetSel >= 0 && g_presetSel < kPresetCount)
+                ApplyPreset(kPresets[g_presetSel]);
+        }
+        ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
+        ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
+                                            "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+        if (ImGui::Button(i18n::Tr3("Save current as Custom", "保存为自定义预设",
+                                    "現在の設定をカスタムに保存"))) {
+            filter::SaveCustomPreset();
+            SetStatus(i18n::Tr3("Saved to Custom", "已保存到自定义预设", "カスタムに保存しました"));
+        }
+
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", i18n::Tr3("Style presets (RenoDX-style)", "风格预设（RenoDX 风格）",
+                                            "スタイルプリセット（RenoDX 風）"));
+        if (ImGui::Button(i18n::Tr3("Original", "原版", "オリジナル")))
+            filter::ApplyStylePreset(filter::StylePreset::Original);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Enhanced", "增强", "強化")))
+            filter::ApplyStylePreset(filter::StylePreset::Enhanced);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("HDR style", "HDR 风格", "HDR スタイル")))
+            filter::ApplyStylePreset(filter::StylePreset::HdrStyle);
+
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Anime", "动漫", "アニメ")))
+            filter::ApplyStylePreset(filter::StylePreset::Anime);
+        ImGui::SameLine();
+        if (ImGui::Button(i18n::Tr3("Performance", "性能", "パフォーマンス")))
+            filter::ApplyStylePreset(filter::StylePreset::Performance);
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Original bypasses the filter. Enhanced keeps the game's HDR mode. HDR style forces HDR10 PQ + AutoHDR.",
+            "原版绕过滤镜；增强保持游戏原 HDR 模式；HDR 风格强制 HDR10 PQ + 自动 HDR。",
+            "オリジナルはフィルターを迂回します。強化はゲームの HDR モードを維持します。"
+            "HDR スタイルは HDR10 PQ + オート HDR を強制します。"));
+
+        ImGui::Separator();
+        ImGui::TextDisabled("%s", i18n::Tr3("Global user presets", "全局用户预设", "グローバルユーザープリセット"));
+        preset_store::LoadAll();
+        const int userCount = preset_store::Count();
+        if (userCount > 0) {
+            static std::vector<const char*> names;
+            names.clear();
+            if (names.capacity() < static_cast<size_t>(userCount))
+                names.reserve(static_cast<size_t>(userCount));
+            for (int i = 0; i < userCount; ++i) {
+                const auto* e = preset_store::Get(i);
+                names.push_back(e ? e->name.c_str() : "?");
+            }
+            if (g_userPresetSel < 0 || g_userPresetSel >= userCount)
+                g_userPresetSel = 0;
+            if (ImGui::Combo("##userpreset", &g_userPresetSel, names.data(), userCount)) {
+                const auto* e = preset_store::Get(g_userPresetSel);
+                if (e)
+                    snprintf(g_userPresetName, sizeof(g_userPresetName), "%s", e->name.c_str());
+            }
+            if (ImGui::Button(i18n::Tr3("Load user preset", "加载用户预设", "ユーザープリセットを読む"))) {
+                const auto* e = preset_store::Get(g_userPresetSel);
+                if (e) {
+                    ApplyPreset(e->values);
+                    if (g_settings.autoApplyPreset)
+                        settings::SetGameString("Preset", e->name.c_str());
+                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s",
+                             i18n::Tr3("Loaded: ", "已加载：", "読み込み："), e->name.c_str());
+                }
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(i18n::Tr3("Delete##UserPreset", "删除##UserPreset", "削除##UserPreset"))) {
+                if (preset_store::Delete(g_userPresetSel)) {
+                    g_userPresetSel = 0;
+                    snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
+                             i18n::Tr3("User preset deleted.", "用户预设已删除。", "ユーザープリセットを削除しました。"));
+                }
+            }
+        } else {
+            ImGui::TextDisabled("%s", i18n::Tr3("No user presets yet.", "还没有用户预设。", "ユーザープリセットはまだありません。"));
+        }
+        ImGui::InputText(i18n::Tr3("Preset name", "预设名称", "プリセット名"),
+                         g_userPresetName, sizeof(g_userPresetName));
+        if (ImGui::Button(i18n::Tr3("Save current as user preset", "保存为全局用户预设",
+                                    "グローバルユーザープリセットとして保存"))) {
+            Preset captured;
+            filter::CapturePreset(captured);
+            if (preset_store::Save(g_userPresetName, captured)) {
+                g_userPresetSel = preset_store::Find(g_userPresetName);
+                if (g_settings.autoApplyPreset)
+                    settings::SetGameString("Preset", g_userPresetName);
+                snprintf(g_lutStatus, sizeof(g_lutStatus), "%s%s",
+                         i18n::Tr3("Saved: ", "已保存：", "保存："), g_userPresetName);
+            } else {
+                snprintf(g_lutStatus, sizeof(g_lutStatus), "%s",
+                         i18n::Tr3("Enter a preset name first.", "请先输入预设名称。", "先にプリセット名を入力してください。"));
+            }
+        }
+        if (ImGui::Checkbox(i18n::Tr3("Auto-apply for this game", "本游戏自动应用", "このゲームで自動適用"),
+                            &g_settings.autoApplyPreset)) {
+            settings::SetBool("AutoApplyPreset", g_settings.autoApplyPreset);
+            if (g_settings.autoApplyPreset && g_userPresetName[0])
+                settings::SetGameString("Preset", g_userPresetName);
+        }
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Stores the selected user preset name in CameraFilters.ini [Games] and applies it at launch.",
+                "把当前用户预设名写入 CameraFilters.ini 的 [Games]，启动时自动应用。",
+                "選択中のユーザープリセット名を CameraFilters.ini の [Games] に保存し、起動時に適用します。"));
+        ImGui::TextDisabled("%s", preset_store::PathUtf8());
+    }
+
+    // Image quality boost ------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("Image quality boost", "画面质感提升", "画質ブースト"),
+                                ImGuiTreeNodeFlags_None)) {
+        const char* quality[] = {
+            i18n::Tr3("Off", "关闭", "オフ"),
+            i18n::Tr3("Performance", "性能", "パフォーマンス"),
+            i18n::Tr3("Balanced", "平衡", "バランス"),
+            i18n::Tr3("Quality", "质量", "品質"),
+        };
+        int q = g_settings.imageQuality;
+        if (q < 0 || q > 3)
+            q = 0;
+        if (ImGui::Combo(i18n::Tr3("Quality preset##ImageQuality", "质感档位##ImageQuality", "画質プリセット##ImageQuality"),
+                         &q, quality, 4)) {
+            g_settings.imageQuality = q;
+            settings::SetInt("ImageQuality", q);
+        }
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Raises effect minimums without overwriting your sliders. Performance = CAS + deband; "
+            "Balanced adds light bloom/grain/vignette; Quality adds wider bloom, halation/anamorphic glow and gamut expansion.",
+            "在不覆盖你滑块的前提下提高效果下限。性能 = CAS + 去色带；平衡增加轻量泛光/颗粒/暗角；"
+            "质量增加更宽泛光、光晕/变形光条和色域扩展。",
+            "スライダーを上書きせずに効果の下限を上げます。パフォーマンス = CAS + デバンド、"
+            "バランスは軽いブルーム/グレイン/ビネット、品質は広いブルーム/ハレーション/アナモルフィック/色域拡張を追加。"));
+    }
+
+    // Color ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::ColorSection), ImGuiTreeNodeFlags_None)) {
+        Slider(i18n::Tr(Key::Exposure), &g_settings.exposure, -3.0f, 3.0f, "%.2f", "Exposure");
+        if (ImGui::Checkbox(i18n::Tr3("Auto exposure (histogram)", "自动曝光（直方图）", "自動露出（ヒストグラム）"),
+                            &g_settings.autoExposure))
+            settings::SetBool("AutoExposure", g_settings.autoExposure);
+        if (g_settings.autoExposure) {
+            Slider(i18n::Tr3("Auto exposure strength", "自动曝光强度", "自動露出の強さ"),
+                   &g_settings.autoExposureStrength, 0.0f, 1.0f, "%.2f", "AutoExposureStrength");
+            Slider(i18n::Tr3("Auto exposure target", "自动曝光目标", "自動露出ターゲット"),
+                   &g_settings.autoExposureTarget, 0.05f, 0.50f, "%.2f", "AutoExposureTarget");
+            ImGui::TextDisabled("%s", i18n::Tr3(
+                "Uses the histogram readback every 60 frames; smooths over ~0.5 s. Manual Exposure adds on top.",
+                "每 60 帧读取一次直方图，约 0.5 秒平滑。手动 Exposure 会叠加。",
+                "60 フレームごとのヒストグラムを使用し、約 0.5 秒で平滑化します。手動 Exposure は加算されます。"));
+        }
+        Slider(i18n::Tr(Key::Temperature), &g_settings.temperature, -1.0f, 1.0f, "%.2f", "Temperature");
+        if (ImGui::SliderInt(i18n::Tr3("White balance (K, 0 = off)", "白平衡 (K, 0 = 关闭)", "ホワイトバランス (K, 0 = オフ)"),
+                             &g_settings.colorTempK, 0, 15000))
+            settings::SetInt("ColorTempK", g_settings.colorTempK);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Kelvin white balance. 0 uses the Temperature slider; 6500 K is neutral.",
+                "Kelvin 白平衡。0 使用 Temperature 滑块；6500 K 为中性。",
+                "ケルビン白平衡。0 は Temperature スライダーを使用し、6500 K がニュートラルです。"));
+        Slider(i18n::Tr(Key::Tint), &g_settings.tint, -1.0f, 1.0f, "%.2f", "Tint");
+        Slider(i18n::Tr(Key::Brightness), &g_settings.brightness, -1.0f, 1.0f, "%.2f", "Brightness");
+        Slider(i18n::Tr(Key::Contrast), &g_settings.contrast, 0.0f, 2.0f, "%.2f", "Contrast");
+        Slider(i18n::Tr(Key::Saturation), &g_settings.saturation, 0.0f, 2.0f, "%.2f", "Saturation");
+        Slider(i18n::Tr(Key::Gamma), &g_settings.gamma, 0.5f, 2.0f, "%.2f", "Gamma");
+    }
+
+    // RenoDX-inspired grading ------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("RenoDX-style grading", "RenoDX 风格调色", "RenoDX 風の色調整"),
+                                ImGuiTreeNodeFlags_None)) {
+        const char* curves[] = {
+            i18n::Tr3("Off", "关闭", "オフ"),
+            "ACES", "Reinhard", "Filmic",
+            "RenoDRT", "DICE", "Frostbite",
+            i18n::Tr3("Neutral", "中性", "ニュートラル"),
+            i18n::Tr3("RenoDRT Full", "RenoDRT 完整", "RenoDRT フル"),
+        };
+        int curve = g_settings.toneCurve;
+        if (curve < 0 || curve > 8)
+            curve = 0;
+        if (ImGui::Combo(i18n::Tr3("Tone curve / mapper", "色调曲线 / 映射", "トーンカーブ / マッパー"),
+                         &curve, curves, 9)) {
+            g_settings.toneCurve = curve;
+            settings::SetInt("ToneCurve", curve);
+        }
+        Slider(i18n::Tr3("Curve strength", "曲线强度", "カーブ強度"),
+               &g_settings.curveStrength, 0.0f, 1.0f, "%.2f", "CurveStrength");
+        Slider(i18n::Tr3("Highlights", "高光", "ハイライト"),
+               &g_settings.highlights, -1.0f, 1.0f, "%.2f", "Highlights");
+        Slider(i18n::Tr3("Shadows", "阴影", "シャドウ"),
+               &g_settings.shadows, -1.0f, 1.0f, "%.2f", "Shadows");
+        Slider(i18n::Tr3("Midtone contrast", "中间调对比", "中間調コントラスト"),
+               &g_settings.midtoneContrast, 0.5f, 1.5f, "%.2f", "MidtoneContrast");
+        Slider(i18n::Tr3("Hue shift", "色相偏移", "色相シフト"),
+               &g_settings.hueShift, -1.0f, 1.0f, "%.2f", "HueShift");
+        if (g_settings.toneCurve == 8) {
+            Slider(i18n::Tr3("RenoDRT mid grey", "RenoDRT 中灰", "RenoDRT ミドルグレー"),
+                   &g_settings.renoDrtMidGray, 0.05f, 0.35f, "%.3f", "RenoDrtMidGray");
+            Slider(i18n::Tr3("RenoDRT dechroma", "RenoDRT 去色", "RenoDRT 脱彩度"),
+                   &g_settings.renoDrtDechroma, 0.0f, 1.0f, "%.2f", "RenoDrtDechroma");
+            Slider(i18n::Tr3("RenoDRT flare", "RenoDRT 光晕", "RenoDRT フレア"),
+                   &g_settings.renoDrtFlare, 0.0f, 0.3f, "%.3f", "RenoDrtFlare");
+            Slider(i18n::Tr3("RenoDRT hue correction", "RenoDRT 色相修正", "RenoDRT 色相補正"),
+                   &g_settings.renoDrtHueCorrection, 0.0f, 1.0f, "%.2f", "RenoDrtHueCorrection");
+            Slider(i18n::Tr3("RenoDRT white clip (0 = auto)", "RenoDRT 白点裁剪 (0 = 自动)",
+                             "RenoDRT ホワイトクリップ (0 = 自動)"),
+                   &g_settings.renoDrtWhiteClip, 0.0f, 16.0f, "%.2f", "RenoDrtWhiteClip");
+            const char* scaling[] = { i18n::Tr3("Luminance", "亮度", "輝度"),
+                                      i18n::Tr3("Per channel", "逐通道", "チャンネル別") };
+            int sc = g_settings.renoDrtScaling;
+            if (sc < 0 || sc > 1)
+                sc = 0;
+            if (ImGui::Combo(i18n::Tr3("RenoDRT scaling", "RenoDRT 缩放", "RenoDRT スケーリング"),
+                             &sc, scaling, 2)) {
+                g_settings.renoDrtScaling = sc;
+                settings::SetInt("RenoDrtScaling", sc);
+            }
+            const char* toneMaps[] = { "Hermite", "Daniele", "Neutwo" };
+            int tm = g_settings.renoDrtToneMap;
+            if (tm < 0 || tm > 2)
+                tm = 0;
+            if (ImGui::Combo(i18n::Tr3("RenoDRT tone map", "RenoDRT 色调映射", "RenoDRT トーンマップ"),
+                             &tm, toneMaps, 3)) {
+                g_settings.renoDrtToneMap = tm;
+                settings::SetInt("RenoDrtToneMap", tm);
+            }
+            const char* hueMethods[] = { "OkLab", "ICtCp" };
+            int hm = g_settings.renoDrtHueMethod;
+            if (hm < 0 || hm > 1)
+                hm = 0;
+            if (ImGui::Combo(i18n::Tr3("RenoDRT hue space", "RenoDRT 色相空间", "RenoDRT 色相空間"),
+                             &hm, hueMethods, 2)) {
+                g_settings.renoDrtHueMethod = hm;
+                settings::SetInt("RenoDrtHueMethod", hm);
+            }
+        }
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Neutral values reproduce the original CameraFilters grade. RenoDRT / DICE / Frostbite are creative tone curves.",
+            "中性值等同原 CameraFilters 调色。RenoDRT / DICE / Frostbite 是创意色调曲线。",
+            "ニュートラル値は元の CameraFilters 調色と同じです。RenoDRT / DICE / Frostbite はクリエイティブなトーンカーブです。"));
+    }
+
+    // Sharpen ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::SharpenSection), ImGuiTreeNodeFlags_None)) {
+        Slider(i18n::Tr(Key::SharpenAmount), &g_settings.sharpenAmount, 0.0f, 5.0f, "%.2f", "SharpenAmount");
+        Slider(i18n::Tr(Key::SharpenRadius), &g_settings.sharpenRadius, 0.5f, 3.0f, "%.1f", "SharpenRadius");
+        ImGui::TextDisabled("%s", i18n::Tr(Key::SharpenTooltip));
+    }
+
+    // Vignette ----------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::VignetteSection), ImGuiTreeNodeFlags_None)) {
+        Slider(i18n::Tr(Key::VignetteStrength), &g_settings.vignetteStrength, 0.0f, 1.0f, "%.2f", "VignetteStrength");
+        Slider(i18n::Tr(Key::VignetteRadius), &g_settings.vignetteRadius, 0.2f, 1.5f, "%.2f", "VignetteRadius");
+        ImGui::ColorEdit3(i18n::Tr(Key::VignetteColor), g_settings.vignetteColor);
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            settings::SetFloat("VignetteR", g_settings.vignetteColor[0]);
+            settings::SetFloat("VignetteG", g_settings.vignetteColor[1]);
+            settings::SetFloat("VignetteB", g_settings.vignetteColor[2]);
+        }
+    }
+
+    // Grain --------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::GrainSection), ImGuiTreeNodeFlags_None)) {
+        Slider(i18n::Tr(Key::GrainAmount), &g_settings.grainAmount, 0.0f, 0.5f, "%.3f", "GrainAmount");
+        if (ImGui::Checkbox(i18n::Tr3("Film grain model", "胶片颗粒模型", "フィルムグレインモデル"),
+                            &g_settings.grainFilm))
+            settings::SetBool("GrainFilm", g_settings.grainFilm);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "RenoDX-style density-weighted, coloured grain that fades in highlights.",
+                "RenoDX 风格：按密度加权、带颜色，并在高光中减弱。",
+                "RenoDX 風：濃度で重み付けし、色付きで、ハイライトでは弱まります。"));
+        ImGui::TextDisabled("%s", i18n::Tr(Key::GrainTooltip));
+    }
+
+    // Bloom ---------------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::BloomSection), ImGuiTreeNodeFlags_None)) {
+        bool b = g_settings.bloomEnabled;
+        if (ImGui::Checkbox(i18n::Tr(Key::BloomEnable), &b)) {
+            g_settings.bloomEnabled = b;
+            settings::SetBool("BloomEnable", b);
+        }
+        Slider(i18n::Tr(Key::BloomThreshold), &g_settings.bloomThreshold, 0.5f, 3.0f, "%.2f", "BloomThreshold");
+        Slider(i18n::Tr(Key::BloomIntensity), &g_settings.bloomIntensity, 0.0f, 1.5f, "%.2f", "BloomIntensity");
+        Slider(i18n::Tr(Key::BloomRadius), &g_settings.bloomRadius, 0.5f, 3.0f, "%.2f", "BloomRadius");
+        {
+            const char* br[] = {
+                i18n::Tr3("Half (1/2) - high quality", "半分辨率 (1/2) - 高质量", "半分 (1/2) - 高画質"),
+                i18n::Tr3("Quarter (1/4) - balanced", "四分之一 (1/4) - 均衡", "1/4 - バランス"),
+                i18n::Tr3("Eighth (1/8) - performance", "八分之一 (1/8) - 性能", "1/8 - パフォーマンス"),
+            };
+            int bi = g_settings.bloomDownscale == 4 ? 1 : (g_settings.bloomDownscale == 8 ? 2 : 0);
+            if (ImGui::Combo(i18n::Tr3("Bloom resolution##BloomDownscale", "泛光分辨率##BloomDownscale",
+                                        "ブルーム解像度##BloomDownscale"), &bi, br, 3)) {
+                const int ds = bi == 1 ? 4 : (bi == 2 ? 8 : 2);
+                g_settings.bloomDownscale = ds;
+                settings::SetInt("BloomDownscale", ds);
+            }
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("%s", i18n::Tr3(
+                    "Working resolution of the bloom blur/composite. Quarter and eighth cut bloom bandwidth and pixel work 4x/16x.",
+                    "泛光模糊/合成的工作分辨率。1/4 与 1/8 可把泛光带宽和像素开销降到 1/4、1/16。",
+                    "ブルームの作業解像度。1/4 と 1/8 で帯域と画素負荷を 4 倍/16 倍削減します。"));
+        }
+        if (ImGui::Checkbox(i18n::Tr3("Compact R11G11B10 bloom targets", "R11G11B10 紧凑泛光目标",
+                                       "R11G11B10 コンパクトブルーム"), &g_settings.bloomCompact))
+            settings::SetBool("BloomCompact", g_settings.bloomCompact);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s", i18n::Tr3(
+                "Uses half the VRAM/bandwidth of RGBA16F for bloom when supported (no alpha or negative values needed).",
+                "在支持时泛光目标改用 R11G11B10，显存/带宽为 RGBA16F 的一半（泛光不需要 alpha 或负值）。",
+                "対応環境でブルームターゲットを R11G11B10 にし、VRAM/帯域を半分にします。"));
+    }
+
+
+    // Depth atmosphere ----------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr3("Depth atmosphere", "景深氛围", "深度アトモスフィア"))) {
+        if (ImGui::Checkbox(i18n::Tr3("Enable depth atmosphere (experimental)##DepthMaster",
+                                      "启用景深氛围（实验性）##DepthMaster",
+                                      "深度アトモスフィアを有効化（実験的）##DepthMaster"),
+                            &g_settings.depthEnabled))
+            settings::SetBool("DepthEnable", g_settings.depthEnabled);
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Only works when the game exposes a sampleable scene depth: D3D11/D3D12, no MSAA, and "
+            "the depth view must be created after the plugin loads. UE5 titles such as NTE usually "
+            "work; Vulkan, MSAA and games that hide their depth do not. The status line below must "
+            "show a resolution; \"no scene depth view\" means the game is not supported.",
+            "仅当游戏向 D3D11/D3D12 暴露可采样的场景深度时可用：不能用 MSAA，且深度视图必须在插件加载后创建。"
+            "UE5 游戏（如异环）通常可用；Vulkan、MSAA、以及不暴露深度的游戏不可用。"
+            "下面状态行必须显示分辨率；显示 no scene depth view 就表示当前游戏不支持。",
+            "ゲームが D3D11/D3D12 でサンプリング可能なシーン深度を公開している場合のみ動作します。"
+            "MSAA 不可、深度ビューはプラグイン読み込み後に作成される必要があります。"
+            "UE5 のゲーム（NTE など）は通常動作します。Vulkan、MSAA、深度を隠すゲームでは動作しません。"
+            "下の状態行に解像度が表示される必要があります。no scene depth view は未対応を意味します。"));
+        if (!g_settings.depthEnabled) {
+            ImGui::TextDisabled("%s", cfx::depth::Status());
+        } else {
+        ImGui::TextDisabled("%s", i18n::Tr3(
+            "Distances are in metres.",
+            "距离单位为米。",
+            "距離の単位はメートルです。"));
+        Slider(i18n::Tr3("Near plane", "近裁剪面", "ニアプレーン"),
+               &g_settings.depthNear, 0.01f, 1.0f, "%.2f", "DepthNear");
+        Slider(i18n::Tr3("Far plane (0 = infinite)", "远裁剪面（0 = 无限远）", "ファープレーン（0 = 無限）"),
+               &g_settings.depthFar, 0.0f, 5000.0f, "%.0f", "DepthFar");
+        if (ImGui::Checkbox(i18n::Tr3("Depth is reversed-Z (UE5)", "深度为反向 Z（UE5）",
+                                      "深度は逆 Z（UE5）"), &g_settings.depthReversed))
+            settings::SetBool("DepthReversed", g_settings.depthReversed);
+
+        Slider(i18n::Tr3("Depth fog", "深度雾", "深度フォグ"),
+               &g_settings.depthFog, 0.0f, 1.0f, "%.2f", "DepthFog");
+        Slider(i18n::Tr3("Fog start (m)", "雾起点（米）", "フォグ開始（m）"),
+               &g_settings.depthFogStart, 0.0f, 500.0f, "%.1f", "DepthFogStart");
+        Slider(i18n::Tr3("Fog end (m)", "雾终点（米）", "フォグ終了（m）"),
+               &g_settings.depthFogEnd, 0.1f, 2000.0f, "%.1f", "DepthFogEnd");
+        Slider(i18n::Tr3("Sky tint", "天空染色", "空の色付け"),
+               &g_settings.depthSkyTint, 0.0f, 1.0f, "%.2f", "DepthSkyTint");
+        if (ImGui::Checkbox(i18n::Tr3("Depth of field", "深度景深", "深度被写界深度"),
+                            &g_settings.depthDofEnabled))
+            settings::SetBool("DepthDof", g_settings.depthDofEnabled);
+        if (g_settings.depthDofEnabled) {
+            Slider(i18n::Tr3("Focus distance (m)", "对焦距离（米）", "フォーカス距離（m）"),
+                   &g_settings.depthFocus, 0.05f, 100000.0f, "%.1f", "DepthFocus");
+            Slider(i18n::Tr3("In-focus range (m)", "清晰范围（米）", "合焦範囲（m）"),
+                   &g_settings.depthRange, 0.01f, 100000.0f, "%.1f", "DepthRange");
+            Slider(i18n::Tr3("Max blur (pixels)", "最大模糊（像素）", "最大ぼかし（px）"),
+                   &g_settings.depthBlur, 0.0f, 16.0f, "%.1f", "DepthBlur");
+            ImGui::TextDisabled("%s", i18n::Tr3(
+                "Background-only blur: anything in front of the focus distance stays sharp.",
+                "只模糊背景：比对焦距离更近的东西保持清晰。",
+                "背景のみぼかします。フォーカス距離より手前はシャープなままです。"));
+        }
+        ImGui::TextDisabled("%s", cfx::depth::Status());
+        }
+    }
+
+
+    // Depth of field -------------------------------------------------------------
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::DofSection), ImGuiTreeNodeFlags_None)) {
+        bool b = g_settings.dofEnabled;
+        if (ImGui::Checkbox(i18n::Tr(Key::DofEnable), &b)) {
+            g_settings.dofEnabled = b;
+            settings::SetBool("DofEnable", b);
+        }
+        Slider(i18n::Tr(Key::DofStrength), &g_settings.dofStrength, 0.0f, 1.0f, "%.2f", "DofStrength");
+        Slider(i18n::Tr(Key::DofFocusX), &g_settings.dofFocusX, 0.0f, 1.0f, "%.2f", "DofFocusX");
+        Slider(i18n::Tr(Key::DofFocusY), &g_settings.dofFocusY, 0.0f, 1.0f, "%.2f", "DofFocusY");
+        Slider(i18n::Tr(Key::DofFocusRadius), &g_settings.dofFocusRadius, 0.02f, 0.8f, "%.2f", "DofFocusRadius");
+        Slider(i18n::Tr(Key::DofBlurScale), &g_settings.dofBlurScale, 0.2f, 4.0f, "%.2f", "DofBlurScale");
+        ImGui::TextDisabled("%s", i18n::Tr(Key::DofTooltip));
+    }
+
+    // HDR10 (PQ) tone mapping -------------------------------------------------
     // UI / HUD --------------------------------------------------------------------
     if (ImGui::CollapsingHeader(i18n::Tr3("UI / HUD", "界面 / HUD", "UI / HUD"),
-                                ImGuiTreeNodeFlags_DefaultOpen)) {
+                                ImGuiTreeNodeFlags_None)) {
         if (ImGui::Checkbox(i18n::Tr3("Protect HUD / UI", "保护 HUD / 界面", "HUD / UI を保護"),
                             &g_settings.hudProtectEnabled))
             settings::SetBool("HudProtectEnable", g_settings.hudProtectEnabled);
@@ -1196,7 +1687,7 @@ void DrawMenu()
             "HUD マスク：赤 = テキスト/アイコン、緑 = 空間、青 = エッジ。フォールスカラーは対数輝度。深度は線形深度（白 = 近、黒 = 100m、青 = 空、マゼンタ = 深度なし）。"));
 
     // LUT -------------------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::LutSection), ImGuiTreeNodeFlags_None)) {
         ImGui::InputText(i18n::Tr(Key::LutPath), g_settings.lutPath, sizeof(g_settings.lutPath));
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("%s", i18n::Tr(Key::LutTooltip));
@@ -1246,7 +1737,7 @@ void DrawMenu()
     }
 
     // Other --------------------------------------------------------------------------
-    if (ImGui::CollapsingHeader(i18n::Tr(Key::OtherSection), ImGuiTreeNodeFlags_DefaultOpen)) {
+    if (ImGui::CollapsingHeader(i18n::Tr(Key::OtherSection), ImGuiTreeNodeFlags_None)) {
         if (ImGui::Button(i18n::Tr(Key::SaveSettings))) {
             filter::SaveSettingsToIni();
             snprintf(g_lutStatus, sizeof(g_lutStatus), "%s", i18n::Tr(Key::SaveDone));
@@ -1819,6 +2310,7 @@ void LoadSettingsFromIni()
     // HdrMode is the new control. Older local builds wrote AutoHdr=1; keep it
     // as a migration path so existing test configs still work.
     g_settings.hdrMode = GetInt("HdrMode", GetBool("AutoHdr", false) ? 2 : 0);
+    g_settings.hdrWorkMode = GetInt("HdrWorkMode", 0);
     if (g_settings.hdrMode < 0 || g_settings.hdrMode > 3)
         g_settings.hdrMode = 0;
     g_settings.hdrContainer = GetInt("HdrContainer", 0);
@@ -1973,6 +2465,11 @@ void LoadSettingsFromIni()
     g_settings.autoHdrTarget = clamp(g_settings.autoHdrTarget, 0.10f, 0.30f);
     g_settings.hdrBoost = clamp(g_settings.hdrBoost, 1.0f, 4.0f);
     g_settings.hdrContainer = std::max(0, std::min(2, g_settings.hdrContainer));
+    g_settings.hdrWorkMode = std::max(0, std::min(3, g_settings.hdrWorkMode));
+    g_settings.effectiveGameHdr = false;
+    g_settings.effectiveGameHdrShader = false;
+    g_settings.effectiveGameHdrRequiresPq = false;
+    g_settings.effectiveNativeHdr = false;
     if (g_settings.bloomDownscale != 4 && g_settings.bloomDownscale != 8)
         g_settings.bloomDownscale = 2;
     g_settings.internalLutMode = std::max(0, std::min(2, g_settings.internalLutMode));
@@ -2110,6 +2607,7 @@ void SaveSettingsToIni()
     SetFloat("HdrLocal", g_settings.hdrLocal);
     SetFloat("HdrLocalRadius", g_settings.hdrLocalRadius);
     SetInt("HdrMode", g_settings.hdrMode);
+    SetInt("HdrWorkMode", g_settings.hdrWorkMode);
     SetInt("HdrContainer", g_settings.hdrContainer);
     SetBool("AutoHdr", g_settings.hdrMode == 2); // legacy key
     SetFloat("AutoHdrStrength", g_settings.autoHdrStrength);
@@ -2273,31 +2771,7 @@ void ApplyStylePreset(StylePreset style)
         g_settings.bloomIntensity = 0.20f;
         g_settings.grainAmount = 0.008f;
         g_settings.grainFilm = true;
-    } else if (style == StylePreset::Cinematic) {
-        g_settings.enabled = true;
-        g_settings.hdrMode = 0;
-        g_settings.toneCurve = 8;
-        g_settings.curveStrength = 1.0f;
-        g_settings.gamutMap = 1.0f;
-        g_settings.gamutExpand = 0.15f;
-        g_settings.contrast = 1.20f;
-        g_settings.saturation = 0.90f;
-        g_settings.highlights = 0.10f;
-        g_settings.shadows = -0.05f;
-        g_settings.sharpenAmount = 0.15f;
-        g_settings.casEnabled = true;
-        g_settings.bloomEnabled = true;
-        g_settings.bloomThreshold = 0.90f;
-        g_settings.bloomIntensity = 0.35f;
-        g_settings.grainAmount = 0.025f;
-        g_settings.grainFilm = true;
-        g_settings.vignetteStrength = 0.25f;
-        g_settings.chromaAmount = 0.15f;
-        g_settings.lensDistortion = 0.12f;
-        g_settings.hdrSun = 0.15f;
-        g_settings.hdrSunRadius = 16.0f;
-        g_settings.hdrSunThreshold = 0.70f;
-        g_settings.anamorphic = 0.20f;
+
         g_settings.halation = 0.15f;
     } else if (style == StylePreset::Anime) {
         g_settings.enabled = true;

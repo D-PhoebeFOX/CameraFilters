@@ -14,7 +14,10 @@
 #include <MinHook.h>
 
 #include "filter.h"
+#include "game_hdr.h"
+#include "game_hdr_d3d12.h"
 #include "logg.h"
+#include "resource_upgrade.h"
 
 namespace cfx {
 namespace depth {
@@ -399,15 +402,103 @@ HRESULT STDMETHODCALLTYPE CreateCommittedResourceHook(
     const D3D12_RESOURCE_DESC* desc, D3D12_RESOURCE_STATES initialState,
     const D3D12_CLEAR_VALUE* clearValue, REFIID riid, void** resourceOut)
 {
-    const HRESULT hr = g_origCreateCommitted
-                           ? g_origCreateCommitted(device, heapProps, heapFlags, desc, initialState,
-                                                   clearValue, riid, resourceOut)
-                           : E_FAIL;
-    if (SUCCEEDED(hr) && desc && resourceOut && *resourceOut) {
+    // Game HDR resource upgrade rules transform the creation desc before the
+    // real call; non-matching resources pass through untouched. If creating the
+    // upgraded resource fails, fall back to the original desc so a rule can
+    // never turn into a creation failure for the game.
+    D3D12_RESOURCE_DESC newDesc = {};
+    D3D12_CLEAR_VALUE newClear = {};
+    bool hasNewClear = false;
+    const D3D12_RESOURCE_DESC* useDesc = desc;
+    const D3D12_CLEAR_VALUE* useClear = clearValue;
+    bool paired=false;
+    bool upgraded = false;
+    DXGI_FORMAT oldFmt = desc ? desc->Format : DXGI_FORMAT_UNKNOWN;
+    if (desc && resource_upgrade::IsActive() &&
+        resource_upgrade::TransformCreate(desc, clearValue, &newDesc, &newClear, &hasNewClear,&paired)) {
+        useDesc = &newDesc;
+        if (hasNewClear)
+            useClear = &newClear;
+        upgraded = true;
+    }
+    // Publish only one resource to the caller. All barriers, copies and views
+    // then use the same physical allocation. The original remains untouched.
+    ID3D12Resource* original=nullptr;
+    resource_upgrade::Reservation reservation;
+    if (paired && upgraded) {
+        if (!resourceOut || !heapProps || heapProps->Type!=D3D12_HEAP_TYPE_DEFAULT ||
+            heapFlags!=D3D12_HEAP_FLAG_NONE || !IsEqualIID(riid,__uuidof(ID3D12Resource))) {
+            upgraded=false;
+            useDesc=desc;
+            useClear=clearValue;
+        } else {
+            HRESULT base=g_origCreateCommitted(device,heapProps,heapFlags,desc,initialState,clearValue,
+                                                IID_PPV_ARGS(&original));
+            if (FAILED(base) || !original) { *resourceOut=nullptr;return FAILED(base)?base:E_FAIL; }
+            newDesc.Alignment=0;
+            D3D12_RESOURCE_ALLOCATION_INFO info{};
+#if defined(_MSC_VER)
+            info=device->GetResourceAllocationInfo(0,1,&newDesc);
+#else
+            device->GetResourceAllocationInfo(&info,0,1,&newDesc);
+#endif
+            if (!reservation.reserve(info.SizeInBytes)) {
+                *resourceOut=original;
+                return S_OK;
+            }
+        }
+    }
+    HRESULT hr = g_origCreateCommitted
+                     ? g_origCreateCommitted(device, heapProps, heapFlags, useDesc, initialState, useClear, riid,
+                                             resourceOut)
+                     : E_FAIL;
+    if (original) {
+        auto* target=SUCCEEDED(hr)?static_cast<ID3D12Resource*>(*resourceOut):nullptr;
+        if (!reservation.publish(target) || !resource_upgrade::AttachOriginal(target,original)) {
+            if (target) target->Release();
+            *resourceOut=original;
+            logg::Write("clone2d: allocation or pairing failed, retained native resource");
+            return S_OK;
+        }
+        original->Release();
+    }
+    if (FAILED(hr) && upgraded) {
+        logg::Write("resource_upgrade: committed %s -> %s (%ux%u depth=%u) failed hr=0x%08lX; keeping original",
+                    resource_upgrade::NameFromFormat(oldFmt), resource_upgrade::NameFromFormat(useDesc->Format),
+                    static_cast<unsigned>(useDesc->Width), useDesc->Height, useDesc->DepthOrArraySize,
+                    static_cast<unsigned long>(hr));
+        if (resourceOut)
+            *resourceOut = nullptr;
+        useDesc = desc;
+        useClear = clearValue;
+        upgraded = false;
+        hr = g_origCreateCommitted
+                 ? g_origCreateCommitted(device, heapProps, heapFlags, useDesc, initialState, useClear, riid,
+                                         resourceOut)
+                 : E_FAIL;
+    }
+    if (SUCCEEDED(hr) && useDesc && resourceOut && *resourceOut) {
         ID3D12Resource* resource = nullptr;
         if (SUCCEEDED(reinterpret_cast<IUnknown*>(*resourceOut)->QueryInterface(
                 IID_PPV_ARGS(&resource))) && resource) {
-            TrackResourceState(device, resource, initialState, *desc);
+            TrackResourceState(device, resource, initialState, *useDesc);
+            if (upgraded) {
+                if (!paired) resource_upgrade::RegisterResource(resource, oldFmt, useDesc->Format,
+                                                   useDesc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+                                                   useDesc->DepthOrArraySize, useDesc->SampleDesc.Count);
+                gamehdr::dx12::WatchUeVolume(device,resource,*useDesc);
+                gamehdr::ReportResourcesUpgraded(1, 0);
+                logg::Write("resource_upgrade: committed %s -> %s (%ux%u depth=%u dim=%d flags=0x%X)",
+                            resource_upgrade::NameFromFormat(oldFmt),
+                            resource_upgrade::NameFromFormat(useDesc->Format),
+                            static_cast<unsigned>(useDesc->Width), useDesc->Height, useDesc->DepthOrArraySize,
+                            static_cast<int>(useDesc->Dimension), static_cast<unsigned>(useDesc->Flags));
+            } else {
+                resource_upgrade::ForgetResource(resource);
+                if (useDesc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D &&
+                    useDesc->Format == DXGI_FORMAT_R16G16B16A16_FLOAT)
+                    gamehdr::dx12::WatchUeVolume(device, resource, *useDesc);
+            }
             resource->Release();
         }
     }
@@ -419,15 +510,78 @@ HRESULT STDMETHODCALLTYPE CreatePlacedResourceHook(
     D3D12_RESOURCE_STATES initialState, const D3D12_CLEAR_VALUE* clearValue, REFIID riid,
     void** resourceOut)
 {
-    const HRESULT hr = g_origCreatePlaced
-                           ? g_origCreatePlaced(device, heap, heapOffset, desc, initialState,
-                                                clearValue, riid, resourceOut)
-                           : E_FAIL;
-    if (SUCCEEDED(hr) && desc && resourceOut && *resourceOut) {
+    D3D12_RESOURCE_DESC newDesc = {};
+    D3D12_CLEAR_VALUE newClear = {};
+    bool hasNewClear = false;
+    const D3D12_RESOURCE_DESC* useDesc = desc;
+    const D3D12_CLEAR_VALUE* useClear = clearValue;
+    bool upgraded = false;
+    DXGI_FORMAT oldFmt = desc ? desc->Format : DXGI_FORMAT_UNKNOWN;
+    if (desc && resource_upgrade::IsActive() &&
+        resource_upgrade::TransformCreate(desc, clearValue, &newDesc, &newClear, &hasNewClear)) {
+        useDesc = &newDesc;
+        if (hasNewClear)
+            useClear = &newClear;
+        upgraded = true;
+    }
+    // A successful CreatePlacedResource only proves it fits in the heap,
+    // not that it fits before the next game allocation.
+    if (upgraded) {
+        D3D12_RESOURCE_ALLOCATION_INFO original{}, replacement{};
+#if defined(_MSC_VER) || !defined(_WIN32)
+        original = device->GetResourceAllocationInfo(0,1,desc);
+        replacement = device->GetResourceAllocationInfo(0,1,useDesc);
+#else
+        device->GetResourceAllocationInfo(&original,0,1,desc);
+        device->GetResourceAllocationInfo(&replacement,0,1,useDesc);
+#endif
+        if (original.SizeInBytes == UINT64_MAX || replacement.SizeInBytes > original.SizeInBytes ||
+            !replacement.Alignment || heapOffset % replacement.Alignment) {
+            useDesc = desc;
+            useClear = clearValue;
+            upgraded = false;
+        }
+    }
+    HRESULT hr = g_origCreatePlaced
+                     ? g_origCreatePlaced(device, heap, heapOffset, useDesc, initialState, useClear, riid,
+                                          resourceOut)
+                     : E_FAIL;
+    if (FAILED(hr) && upgraded) {
+        // The engine sized this heap/offset for the original format (e.g. a
+        // 32^3 R10G10B10A2 LUT); the FP16 resource does not fit, so keep the
+        // original format instead of failing the game's resource creation.
+        logg::Write("resource_upgrade: placed %s -> %s (%ux%u depth=%u) failed hr=0x%08lX; keeping original",
+                    resource_upgrade::NameFromFormat(oldFmt), resource_upgrade::NameFromFormat(useDesc->Format),
+                    static_cast<unsigned>(useDesc->Width), useDesc->Height, useDesc->DepthOrArraySize,
+                    static_cast<unsigned long>(hr));
+        if (resourceOut)
+            *resourceOut = nullptr;
+        useDesc = desc;
+        useClear = clearValue;
+        upgraded = false;
+        hr = g_origCreatePlaced
+                 ? g_origCreatePlaced(device, heap, heapOffset, useDesc, initialState, useClear, riid,
+                                      resourceOut)
+                 : E_FAIL;
+    }
+    if (SUCCEEDED(hr) && useDesc && resourceOut && *resourceOut) {
         ID3D12Resource* resource = nullptr;
         if (SUCCEEDED(reinterpret_cast<IUnknown*>(*resourceOut)->QueryInterface(
                 IID_PPV_ARGS(&resource))) && resource) {
-            TrackResourceState(device, resource, initialState, *desc);
+            TrackResourceState(device, resource, initialState, *useDesc);
+            if (upgraded) {
+                resource_upgrade::RegisterResource(resource, oldFmt, useDesc->Format,
+                                                   useDesc->Dimension == D3D12_RESOURCE_DIMENSION_TEXTURE3D,
+                                                   useDesc->DepthOrArraySize, useDesc->SampleDesc.Count);
+                gamehdr::ReportResourcesUpgraded(1, 0);
+                logg::Write("resource_upgrade: placed %s -> %s (%ux%u depth=%u dim=%d flags=0x%X)",
+                            resource_upgrade::NameFromFormat(oldFmt),
+                            resource_upgrade::NameFromFormat(useDesc->Format),
+                            static_cast<unsigned>(useDesc->Width), useDesc->Height, useDesc->DepthOrArraySize,
+                            static_cast<int>(useDesc->Dimension), static_cast<unsigned>(useDesc->Flags));
+            } else {
+                resource_upgrade::ForgetResource(resource);
+            }
             resource->Release();
         }
     }
@@ -571,6 +725,7 @@ void STDMETHODCALLTYPE OMSetRenderTargets12Hook(ID3D12GraphicsCommandList* list,
 {
     if (g_origOMS12)
         g_origOMS12(list, numRtvs, rtvs, singleHandle, dsv);
+    gamehdr::dx12::OnOMSetRenderTargets(list, numRtvs, rtvs, singleHandle,dsv);
 }
 
 void STDMETHODCALLTYPE ResourceBarrier12Hook(ID3D12GraphicsCommandList* list, UINT count,
@@ -580,6 +735,7 @@ void STDMETHODCALLTYPE ResourceBarrier12Hook(ID3D12GraphicsCommandList* list, UI
         g_origBarrier12(list, count, barriers);
     if (!barriers || !count)
         return;
+    gamehdr::dx12::ObserveUeTransitions(count,barriers);
     std::lock_guard<std::mutex> lk(g_mutex);
         for (UINT i = 0; i < count; ++i) {
         const auto& b = barriers[i];
@@ -688,9 +844,13 @@ void InstallD3D12(ID3D12Device* device)
         list) {
         void** lvt = *reinterpret_cast<void***>(list);
         tramp = nullptr;
-        if (MH_CreateHook(lvt[46], reinterpret_cast<void*>(&OMSetRenderTargets12Hook), &tramp) == MH_OK) {
+        MH_STATUS st = MH_CreateHook(lvt[46], reinterpret_cast<void*>(&OMSetRenderTargets12Hook), &tramp);
+        if (st == MH_OK) {
             g_origOMS12 = reinterpret_cast<OMSetRenderTargets12Fn>(tramp);
             MH_EnableHook(lvt[46]);
+            logg::Write("depth: D3D12 OMSetRenderTargets hook installed (%p)", lvt[46]);
+        } else {
+            logg::Write("depth: D3D12 OMSetRenderTargets hook failed status=%d (%p)", static_cast<int>(st), lvt[46]);
         }
         tramp = nullptr;
         if (MH_CreateHook(lvt[26], reinterpret_cast<void*>(&ResourceBarrier12Hook), &tramp) == MH_OK) {

@@ -23,9 +23,11 @@
 
 #include "optiscaler_plugin.h"
 #include "filter.h"
+#include "game_hdr.h"
 #include "histogram.h"
 #include "hooks.h"
 #include "logg.h"
+#include "native81.h"
 #include "opti_menu.h"
 #include "settings.h"
 #include "shader_tools.h"
@@ -56,6 +58,22 @@ std::atomic<const char*> g_initSource{ "DllMain" };
 // 0 = no OptiPluginInit call, 1 = tab registered, 2 = tab registration failed.
 std::atomic<int> g_optiInitResult{ 0 };
 
+bool auxiliary=false;
+bool SkipHost() {
+    wchar_t path[32768]={};
+    DWORD n=GetModuleFileNameW(nullptr,path,32768);
+    if (!n || n>=32768) return false;
+    auto leaf=wcsrchr(path,L'\\');
+    const auto name=leaf?leaf+1:path;
+    for (auto skip:{L"nr_present_probe.exe",L"CrashReportClient.exe",L"CrashReportClientEditor.exe",L"UnrealCEFSubProcess.exe",L"ShaderCompileWorker.exe"})
+        if (CompareStringOrdinal(name,-1,skip,-1,TRUE)==CSTR_EQUAL) return true;
+    return false;
+}
+void LogPeers(const char* stage) {
+    cfx::logg::Write("startup %s tid=%lu dlssnr-amd=%d MFGUnlocker=%d ReShade=%d",stage,
+        GetCurrentThreadId(),int(GetModuleHandleW(L"dlssnr-amd.asi")!=nullptr),
+        int(GetModuleHandleW(L"MFGUnlocker.asi")!=nullptr),int(GetModuleHandleW(L"ReShade64.dll")!=nullptr));
+}
 bool Duplicate()
 {
     return InterlockedCompareExchange(&g_duplicate, 0, 0) != 0;
@@ -68,11 +86,14 @@ void LoadSettingsOnce(const char* source)
     if (InterlockedCompareExchange(&g_settingsLoaded, 1, 0) != 0)
         return;
     cfx::logg::Write("CameraFilters %s loaded (init source: %s)", CFX_VERSION, source);
+    LogPeers("settings");
     cfx::settings::Load();
     // Load the persisted values here instead of in menu::Init: when the
     // OptiScaler tab is used the standalone menu is never initialized, but the
     // filter still has to start with the user's settings.
     cfx::filter::LoadSettingsFromIni();
+    LogPeers("profile");
+    cfx::gamehdr::Startup(cfx::g_settings.hdrWorkMode);
     cfx::shader_tools::Initialize();
     const int optiResult = g_optiInitResult.load(std::memory_order_relaxed);
     if (optiResult == 1)
@@ -96,7 +117,14 @@ DWORD WINAPI InstallThread(void*)
         HMODULE pinned = nullptr;
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                            reinterpret_cast<LPCWSTR>(&InstallThread), &pinned);
+        if (pinned && cfx::native81::start(pinned)) {
+            cfx::logg::Write("Native86 exclusive state=%d, CameraFilters graphics hooks off",int(cfx::native81::state.load()));
+            if (g_installDoneEvent) SetEvent(g_installDoneEvent);
+            return 0;
+        }
+        LogPeers("hooks-begin");
         cfx::hooks::Install(false);
+        LogPeers("hooks-end");
         InterlockedExchange(&g_initDone, 1);
     }
     if (g_installDoneEvent)
@@ -148,12 +176,8 @@ void ScheduleInstall()
         CloseHandle(thread);
         return;
     }
-    // CreateThread failed (extremely unlikely): install here so the filter
-    // still works.
-    cfx::hooks::Install(false);
-    InterlockedExchange(&g_initDone, 1);
-    if (g_installDoneEvent)
-        SetEvent(g_installDoneEvent);
+    // Allow a later entry point to retry outside the loader lock.
+    InterlockedExchange(&g_installScheduled,0);
 }
 
 void EnsureInit(const char* source)
@@ -185,7 +209,7 @@ extern "C" __declspec(dllexport) int CameraFilters_GetHistogram(float* bins, int
 
 extern "C" __declspec(dllexport) void InitializeASI()
 {
-    EnsureInit("InitializeASI");
+    if (!auxiliary) EnsureInit("InitializeASI");
 }
 
 // OptiScaler plugin entry point. Called once by OptiScaler right after it
@@ -199,6 +223,7 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
     // pending tab (its log says "Crashed in OptiPluginInit, its tabs are
     // removed"). Only schedule the worker and register the tab here; every INI
     // read and log write happens later on the worker or render thread.
+    if (auxiliary) return false;
     g_initSource.store("OptiPluginInit", std::memory_order_relaxed);
     ScheduleInstall();
 
@@ -216,6 +241,8 @@ extern "C" __declspec(dllexport) bool OptiPluginInit(const OptiPluginApi* api, O
         return false;
     }
 
+    static std::atomic<bool> registering{false};
+    if (registering.exchange(true)) return g_optiInitResult.load()==1;
     if (cfx::opti_menu::Register(api, plugin)) {
         g_optiInitResult.store(1, std::memory_order_relaxed);
         // Default: the OptiScaler path uses the tab only. StandaloneMenu=1 keeps
@@ -241,6 +268,8 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved)
 {
     switch (reason) {
     case DLL_PROCESS_ATTACH: {
+        auxiliary=SkipHost();
+        if (auxiliary) return TRUE;
         // Single instance per process: one copy may live in OptiScaler's
         // plugins folder while another sits in the game folder (ASI loader).
         wchar_t mutexName[80] = {};
@@ -259,6 +288,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved)
         break;
     }
     case DLL_PROCESS_DETACH:
+        cfx::gamehdr::FinishTrial();
         InterlockedExchange(&g_detaching, 1);
         // When lpvReserved != nullptr the process is terminating and other
         // threads may already be frozen/killed holding locks. Only run full

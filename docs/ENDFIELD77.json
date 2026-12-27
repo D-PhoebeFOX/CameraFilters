@@ -1,0 +1,64 @@
+{
+  "created": [
+    "crc32:2f236158",
+    "crc32:7cf14f74",
+    "crc32:b295c5c4",
+    "crc32:eec59f51"
+  ],
+  "draws": {
+    "crc32:7cf14f74": {
+      "frame": 22,
+      "rtv": 28
+    },
+    "crc32:2f236158": {
+      "frame": 23,
+      "rtv": 61
+    },
+    "crc32:b295c5c4": {
+      "frame": 23,
+      "rtv": 61
+    },
+    "crc32:eec59f51": {
+      "frame": 4010,
+      "rtv": 26
+    }
+  },
+  "deferred_bindings": [],
+  "draw_slots": {
+    "crc32:7cf14f74": [
+      21
+    ],
+    "crc32:2f236158": [
+      21
+    ],
+    "crc32:b295c5c4": [
+      21
+    ],
+    "crc32:eec59f51": [
+      21
+    ]
+  },
+  "verified": false,
+  "groups": {
+    "others": {
+      "total": 9,
+      "created": 2,
+      "drawn": 2
+    },
+    "shadows": {
+      "total": 6,
+      "created": 2,
+      "drawn": 2
+    },
+    "uberpost": {
+      "total": 28,
+      "created": 0,
+      "drawn": 0
+    },
+    "ui": {
+      "total": 12,
+      "created": 0,
+      "drawn": 0
+    }
+  }
+}

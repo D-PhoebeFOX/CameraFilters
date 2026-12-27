@@ -1,0 +1,7 @@
+{
+  "id": "ue_nte",
+  "title": "Neverness to Everness / UE Extended",
+  "exe_names": ["HTGame.exe"],
+  "path_hints": ["neverness to everness", "异环", "windowsnoeditor\\ht\\binaries"],
+  "ue_version": "5"
+}

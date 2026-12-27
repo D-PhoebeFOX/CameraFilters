@@ -1,10 +1,10 @@
-// CameraFilters - diagnostic log (CameraFilters.log next to the game exe).
+// CameraFilters - diagnostic log (CameraFilters.<exe>.log next to the game exe).
 #pragma once
 
 namespace cfx {
 namespace logg {
 
-// Appends a line to <game exe dir>\CameraFilters.log (UTF-8). Thread-safe,
+// Appends a line to <game exe dir>\CameraFilters.<exe>.log (UTF-8). Thread-safe,
 // safe to call very early (DllMain).
 void Write(const char* fmt, ...);
 

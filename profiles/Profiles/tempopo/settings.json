@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "profile": "tempopo",
+  "values": {
+    "toneMapType": 1.0,
+    "toneMapPeakNits": 1000.0,
+    "toneMapGameNits": 203.0,
+    "toneMapUINits": 203.0,
+    "toneMapGammaCorrection": 1.0,
+    "SceneGradeStrength": 100.0,
+    "colorGradeExposure": 1.0,
+    "colorGradeHighlights": 50.0,
+    "ColorGradeShadows": 50.0,
+    "colorGradeContrast": 50.0,
+    "colorGradeSaturation": 50.0,
+    "colorGradeHighlightSaturation": 50.0,
+    "colorGradeBlowout": 0.0,
+    "colorGradeFlare": 0.0,
+    "fxBloom": 50.0,
+    "toneMapHueCorrection": 100.0
+  }
+}

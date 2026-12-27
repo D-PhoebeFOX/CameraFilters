@@ -1,4 +1,4 @@
-// CameraFilters - diagnostic log (CameraFilters.log next to the game exe).
+// CameraFilters - diagnostic log (CameraFilters.<exe>.log next to the game exe).
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -12,6 +12,8 @@
 #include <cstring>
 #include <cwchar>
 #include <mutex>
+#include <io.h>
+#include <fcntl.h>
 #include <string>
 
 #include "logg.h"
@@ -24,43 +26,38 @@ namespace {
 std::mutex g_mutex;
 FILE* g_file = nullptr;
 constexpr DWORD kMaxPath = 32768;
-wchar_t g_path[kMaxPath] = {};
+char process[1100]={};
+bool closed=false;
 ULONGLONG g_t0 = 0;
 
 FILE* EnsureFile()
 {
     if (g_file)
         return g_file;
-    if (!g_path[0]) {
-        wchar_t exePath[kMaxPath] = {};
-        const DWORD exeLen = GetModuleFileNameW(nullptr, exePath, kMaxPath);
-        if (exeLen == 0 || exeLen >= kMaxPath)
-            exePath[kMaxPath - 1] = L'\0';
-        wcscpy_s(g_path, exePath);
-        wchar_t* slash = wcsrchr(g_path, L'\\');
-        if (slash)
-            slash[1] = L'\0';
-        wcscat_s(g_path, L"CameraFilters.log");
-        g_t0 = GetTickCount64();
-    }
-
-    // Keep the log bounded across sessions. A single very long session can
-    // still exceed this; the next launch rotates it.
-    WIN32_FILE_ATTRIBUTE_DATA fad = {};
-    if (GetFileAttributesExW(g_path, GetFileExInfoStandard, &fad)) {
-        const unsigned long long size =
-            (static_cast<unsigned long long>(fad.nFileSizeHigh) << 32) | fad.nFileSizeLow;
-        if (size > 8ull * 1024ull * 1024ull) {
-            std::wstring oldPath = g_path;
-            oldPath += L".old";
-            DeleteFileW(oldPath.c_str());
-            MoveFileW(g_path, oldPath.c_str());
-        }
-    }
-
-    FILE* f = nullptr;
-    f = _wfopen(g_path, L"ab");
-    g_file = f;
+    if (closed) return nullptr;
+    wchar_t path[kMaxPath]={};
+    auto n=GetModuleFileNameW(nullptr,path,kMaxPath);
+    if (!n || n>=kMaxPath) return nullptr;
+    std::wstring full(path,n);
+    auto off=full.find_last_of(L'\\')+1;
+    auto leaf=full.substr(off);
+    WideCharToMultiByte(CP_UTF8,0,leaf.c_str(),-1,process,sizeof(process),nullptr,nullptr);
+    auto base=full.substr(0,off)+L"CameraFilters."+leaf.substr(0,180);
+    auto current=base+L".log";
+    auto open=[](const std::wstring& name){
+        return CreateFileW(name.c_str(),GENERIC_WRITE,FILE_SHARE_READ,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    };
+    MoveFileExW(current.c_str(),(base+L".previous.log").c_str(),MOVEFILE_REPLACE_EXISTING);
+    HANDLE h=open(current);
+    if (h==INVALID_HANDLE_VALUE)
+        h=open(base+L"."+std::to_wstring(GetCurrentProcessId())+L"."+std::to_wstring(GetTickCount64())+L".log");
+    if (h==INVALID_HANDLE_VALUE) return nullptr;
+    int fd=_open_osfhandle(reinterpret_cast<intptr_t>(h),_O_BINARY|_O_WRONLY);
+    if (fd<0) {CloseHandle(h);return nullptr;}
+    FILE* f=_fdopen(fd,"wb");
+    if (!f) {_close(fd);return nullptr;}
+    g_t0=GetTickCount64();
+    g_file=f;
     return f;
 }
 
@@ -78,13 +75,18 @@ void Write(const char* fmt, ...)
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
     ULONGLONG t = GetTickCount64() - g_t0;
-    fprintf(f, "[%6llu ms] %s\n", static_cast<unsigned long long>(t), msg);
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    fprintf(f,"[%04d-%02d-%02d %02d:%02d:%02d.%03d %s PID=%lu] [%6llu ms] %s\n",
+        now.wYear,now.wMonth,now.wDay,now.wHour,now.wMinute,now.wSecond,now.wMilliseconds,
+        process,GetCurrentProcessId(),static_cast<unsigned long long>(t),msg);
     fflush(f);
 }
 
 void Shutdown()
 {
     std::lock_guard<std::mutex> lk(g_mutex);
+    closed=true;
     if (g_file) {
         fclose(g_file);
         g_file = nullptr;

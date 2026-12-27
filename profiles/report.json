@@ -1,0 +1,80 @@
+{
+  "commit": "bfdb52d3c75a943690ab8eb9e6716bc2ed509492",
+  "games": [
+    {
+      "game": "Uncharted: Legacy of Thieves Collection",
+      "id": "unchartedlotc",
+      "tier": "S",
+      "shaders": 1,
+      "converted": 1,
+      "settings": 4,
+      "resource_rules": 0,
+      "settings_conversion": "PASS",
+      "shader_conversion": "PASS",
+      "resource_compatibility": "PASS",
+      "custom_callbacks": "N/A",
+      "status": "Pending QA (in-game validation)",
+      "errors": []
+    },
+    {
+      "game": "seaofthieves",
+      "id": "seaofthieves",
+      "tier": "S",
+      "shaders": 2,
+      "converted": 1,
+      "settings": 4,
+      "resource_rules": 0,
+      "settings_conversion": "PASS",
+      "shader_conversion": "PARTIAL",
+      "resource_compatibility": "PASS",
+      "custom_callbacks": "N/A",
+      "status": "Pending QA (in-game validation)",
+      "errors": []
+    },
+    {
+      "game": "1000xResist",
+      "id": "1000xresist",
+      "tier": "B",
+      "shaders": 11,
+      "converted": 0,
+      "settings": 19,
+      "resource_rules": 4,
+      "settings_conversion": "PASS",
+      "shader_conversion": "PENDING",
+      "resource_compatibility": "PASS",
+      "custom_callbacks": "REVIEW",
+      "status": "Pending QA (in-game validation)",
+      "errors": []
+    },
+    {
+      "game": "Absolum",
+      "id": "absolum",
+      "tier": "B",
+      "shaders": 1,
+      "converted": 0,
+      "settings": 31,
+      "resource_rules": 0,
+      "settings_conversion": "PASS",
+      "shader_conversion": "PENDING",
+      "resource_compatibility": "PASS",
+      "custom_callbacks": "REVIEW",
+      "status": "Pending QA (in-game validation)",
+      "errors": []
+    },
+    {
+      "game": "Tempopo",
+      "id": "tempopo",
+      "tier": "A",
+      "shaders": 2,
+      "converted": 0,
+      "settings": 16,
+      "resource_rules": 3,
+      "settings_conversion": "PASS",
+      "shader_conversion": "PENDING",
+      "resource_compatibility": "PASS",
+      "custom_callbacks": "N/A",
+      "status": "Pending QA (in-game validation)",
+      "errors": []
+    }
+  ]
+}

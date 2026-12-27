@@ -1,0 +1,15 @@
+{
+  "schema": 1,
+  "profile": "silverpalace",
+  "values": {
+    "toneMapType": 3.0,
+    "toneMapPeakNits": 1000.0,
+    "toneMapGameNits": 203.0,
+    "toneMapHueCorrection": 100.0,
+    "colorGradeExposure": 1.0,
+    "colorGradeContrast": 1.0,
+    "colorGradeSaturation": 1.0,
+    "colorGradeHighlights": 1.0,
+    "colorGradeShadows": 1.0
+  }
+}

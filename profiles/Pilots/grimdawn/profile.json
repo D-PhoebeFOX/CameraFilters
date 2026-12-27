@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "grimdawn",
+  "title": "grimdawn (lab only, no scene HDR)",
+  "version": "beta.50",
+  "api": "d3d11",
+  "exe_names": [
+    "Grim Dawn.exe"
+  ],
+  "verified": false,
+  "status": "pilot",
+  "level": 3,
+  "capabilities": {
+    "game_hdr": true,
+    "handles_tonemap": false,
+    "shader_replacements": true,
+    "dx11_auto": true
+  },
+  "shaders": [
+    {
+      "id": "tqa_video_0xC8F0C45C",
+      "file": "shaders/tqa_video_0xC8F0C45C.cso",
+      "hash": "crc32:c8f0c45c",
+      "enabled": true,
+      "stage": "ps",
+      "params_register": -1,
+      "params_space": 0,
+      "source_slot": 0,
+      "target_format": "R16G16B16A16_FLOAT",
+      "tested_sha256": "a943157d0c0cfd8a2fd0745a4f3092d97433cfa67ad90dfe4bc53c2ce69b31b1",
+      "status": "converted"
+    }
+  ],
+  "settings": [],
+  "resource_rules": [],
+  "notes": "Lab only: video/copy pass, synthetic hash. No scene HDR. RenoDX b3ed369424f77005afe8e43825506f4f8ace7cf9, Copyright (C) 2023 Carlos Lopez, MIT."
+}

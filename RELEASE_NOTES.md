@@ -1,3 +1,21 @@
+## 5.0.0 游戏级 HDR
+
+下载 **CameraFilters-v5.0.0-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。
+
+- 内置 134 个可选原生 RenoDX 模块，125 个提供参数接口。通过 WARP 合成回读，不代表 134 款游戏已实机验证。支持模组的游戏中，匹配后可在 Camera Filters 选择“下次启动试用原生 RenoDX”并重启。多数原生模块会暂停普通滤镜。终末地主后处理和 Vulkan 未确认。
+- 出现偏色、黑屏或没命中时，点“反馈 / 采集绘制信息（60 秒）”，复现后点“定位反馈文件”。只生成本地文本，请检查后手动提交到 GitHub Issues，注明版本、图形接口和复现步骤。无原生挂接时仅能提供有限诊断。
+- 如无法启动，退出游戏后删除 CameraFilters/Native82/对应游戏ID/enable.flag。
+
+## 5.0.0 Game HDR
+
+Extract **CameraFilters-v5.0.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
+
+- 134 optional native RenoDX modules passed synthetic WARP readback. 125 expose controls. In-game compatibility is unverified. Where mods are permitted, choose “Try native RenoDX on restart” if detected. Most native modules suspend regular filters. Endfield main post-processing and Vulkan are unconfirmed.
+- Collect 60 seconds of local HDR diagnostics in Camera Filters. Review the text before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.
+- For startup issues, close the game and remove CameraFilters/Native82/<game-id>/enable.flag.
+
+[安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)
+
 ## CameraFilters v4.1.2 (2026-12-21)
 
 - On an HDR desktop, native HDR10 and scRGB inputs skip the stock RenoDRT curve in automatic container mode. Customized RenoDRT settings and explicit SDR-in-HDR mode remain available.

@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "p5r_archive",
+  "title": "p5r_archive (lab only, no scene HDR)",
+  "version": "beta.50",
+  "api": "d3d11",
+  "exe_names": [
+    "P5R.exe"
+  ],
+  "verified": false,
+  "status": "pilot",
+  "level": 3,
+  "capabilities": {
+    "game_hdr": true,
+    "handles_tonemap": false,
+    "shader_replacements": true,
+    "dx11_auto": true
+  },
+  "shaders": [
+    {
+      "id": "Copy_0xB6E26AC7",
+      "file": "shaders/Copy_0xB6E26AC7.cso",
+      "hash": "crc32:b6e26ac7",
+      "enabled": true,
+      "stage": "ps",
+      "params_register": -1,
+      "params_space": 0,
+      "source_slot": 0,
+      "target_format": "R16G16B16A16_FLOAT",
+      "tested_sha256": "dcd61b3458a89cb244f1436a083668e8c9217b0e9cfb00f942e04bd6711bddc5",
+      "status": "converted"
+    }
+  ],
+  "settings": [],
+  "resource_rules": [],
+  "notes": "Lab only: video/copy pass, synthetic hash. No scene HDR. RenoDX b3ed369424f77005afe8e43825506f4f8ace7cf9, Copyright (C) 2023 Ersh, MIT."
+}

@@ -1,0 +1,6 @@
+repo=https://github.com/clshortfuse/renodx
+commit=bfdb52d3c75a943690ab8eb9e6716bc2ed509492
+date=2026-11-11T23:09:57-05:00
+license=MIT
+importer=tools/renodx_importer.py
+manifest=profiles/upstream.json

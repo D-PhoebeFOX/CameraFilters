@@ -29,16 +29,24 @@
 #include <d3dx12.h>
 
 #include <cstdio>
+#include <algorithm>
 #include <cstring>
 #include <mutex>
 #include <string>
 #include <vector>
 
+#include "texture_clone.h"
+#include "clone_transfer.h"
+#include <new>
 #include "imgui.h"
 #include "backends/imgui_impl_dx12.h"
 
 #include "filter.h"
 #include "depth_capture.h"
+#include "game_hdr.h"
+#include "game_hdr_d3d12.h"
+#include "dx11_events.h"
+#include "resource_upgrade.h"
 #include "histogram.h"
 #include "hooks.h"
 #include "perf_stats.h"
@@ -183,6 +191,21 @@ bool CurrentOutputIsPq(IDXGISwapChain* sc, bool fallback)
            cs == DXGI_COLOR_SPACE_RGB_STUDIO_G2084_NONE_P2020;
 }
 
+// CameraFilters' own renderer must not be rewritten by the UE Extended resource
+// rules: its PSO RTV formats, render targets and views have to keep the exact
+// formats it designed around. Every renderer entry point that touches the D3D12
+// device runs with the resource-upgrade thread bypass set.
+class ResourceBypassScope {
+public:
+    ResourceBypassScope() : prev_(resource_upgrade::ThreadBypass()) { resource_upgrade::SetThreadBypass(true); }
+    ~ResourceBypassScope() { resource_upgrade::SetThreadBypass(prev_); }
+    ResourceBypassScope(const ResourceBypassScope&) = delete;
+    ResourceBypassScope& operator=(const ResourceBypassScope&) = delete;
+
+private:
+    bool prev_;
+};
+
 class D3D12Renderer final : public Renderer {
 public:
     D3D12Renderer() { api = RenderApi::D3D12; }
@@ -213,7 +236,10 @@ private:
     static constexpr UINT kSrvLut = 20;
     static constexpr UINT kSrvDepthFirst = 21;
     static constexpr UINT kSrvImGuiFirst = kSrvDepthFirst + kSlots;
-    static constexpr UINT kSrvHeapSize = kSrvImGuiFirst + 28;
+    static constexpr UINT kSrvImGuiEnd = kSrvImGuiFirst + 28;
+    static constexpr UINT kSrvRealFirst = kSrvImGuiEnd; // UE proxy: SRVs of the real back buffer (output luma/readback)
+    static constexpr UINT kSrvCoverage = kSrvRealFirst + kMaxBuffers;
+    static constexpr UINT kSrvHeapSize = kSrvCoverage + kSlots;
     static constexpr UINT kRtvRt1A = 16;
     static constexpr UINT kRtvRt1B = 17;
     static constexpr UINT kRtvBloom0 = 18;
@@ -223,7 +249,7 @@ private:
 
     static constexpr UINT kCbSliceBytes = 512;
     static constexpr UINT kCbSlicesPerSlot = 3; // 0 full, 1 bloom, 2 luma
-    static constexpr UINT kTsPerSlot = 5;       // start, after pass1, after bloom, after composite/copy, end
+    static constexpr UINT kTsPerSlot = 7; // 5/6 bracket UE replay.       // start, after pass1, after bloom, after composite/copy, end
 
     bool EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, UINT h, const Settings& frameSettings);
     bool EnsureMergedTarget(ID3D12Device* dev);
@@ -233,7 +259,7 @@ private:
     void MaybeRefreshLut(ID3D12Device* dev, ID3D12GraphicsCommandList* cl, int slot);
     void RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* swapChain, ID3D12Resource* backbuffer,
                       UINT bbIndex, int slot, UINT w, UINT h, const Settings& frameSettings, bool filterPass,
-                      int lumaCapture, bool lumaExposure, bool timing);
+                      int lumaCapture, bool lumaExposure, bool timing, ID3D12Resource* inputBb);
     void RecordLumaPass(ID3D12GraphicsCommandList* cl, UINT sourceSrvIndex, D3D12_GPU_VIRTUAL_ADDRESS cbLumaGpu,
                         bool exposureInput);
     void EnsureImGui(ID3D12Device* dev);
@@ -260,8 +286,11 @@ private:
     ID3D12QueryHeap* timestampHeap_ = nullptr;
     ID3D12Resource* timestampReadback_ = nullptr;
     UINT64 timestampFreq_ = 0;
-    bool timestampFreqTried_ = false;
     bool timestampPending_[kSlots] = {};
+    UINT captureEnd_[kSlots] = {};
+    bool replayWork_[kSlots] = {};
+    float windowMs_[512]={};
+    int windowCount_=0;
 
     ID3D12RootSignature* rootSig_ = nullptr;
     // Merged single-pass set (rt1A, swap-chain format): full + 4 variants.
@@ -341,6 +370,7 @@ private:
     D3D12_GPU_VIRTUAL_ADDRESS cbGpuBase_ = 0;
 
     ID3D12Resource* bbRes_[kMaxBuffers] = {};
+    ID3D12Resource* bbSrvRes_[kMaxBuffers] = {}; // resource the input SRV at bbIndex currently views
     UINT64 srvHeapGeneration_ = 0;
     bool depthWasConsumer_ = false;
     UINT64 bbDescriptorGeneration_[kMaxBuffers] = {};
@@ -392,7 +422,7 @@ private:
         if (!self->imguiSrvFree_.empty()) {
             i = self->imguiSrvFree_.back();
             self->imguiSrvFree_.pop_back();
-        } else if (self->imguiSrvIndex_ < kSrvHeapSize) {
+        } else if (self->imguiSrvIndex_ < kSrvImGuiEnd) {
             i = self->imguiSrvIndex_++;
         } else {
             return;
@@ -415,17 +445,25 @@ private:
         if (offset % self->srvInc_ != 0)
             return;
         const UINT idx = static_cast<UINT>(offset / self->srvInc_);
-        if (idx >= kSrvImGuiFirst && idx < kSrvHeapSize)
+        if (idx >= kSrvImGuiFirst && idx < kSrvImGuiEnd)
             self->imguiSrvFree_.push_back(idx);
     }
 };
 
+// Recheck completion even when an event is stale. If registration fails,
+// poll only on this exceptional path, never reuse a busy command allocator.
+static void WaitForSubmission(ID3D12Fence* fence, UINT64 target, HANDLE event)
+{
+    if (!target || !fence || fence->GetCompletedValue()>=target) return;
+    if (event && SUCCEEDED(fence->SetEventOnCompletion(target,event))) {
+        while (fence->GetCompletedValue()<target && WaitForSingleObject(event,100)==WAIT_TIMEOUT) {}
+    }
+    while (fence->GetCompletedValue()<target) Sleep(1);
+}
+
 void D3D12Renderer::WaitGpuIdle()
 {
-    if (fence_ && fenceValue_ && fence_->GetCompletedValue() < fenceValue_) {
-        fence_->SetEventOnCompletion(fenceValue_, fenceEvent_);
-        WaitForSingleObject(fenceEvent_, INFINITE);
-    }
+    WaitForSubmission(fence_,fenceValue_,fenceEvent_);
 }
 
 void D3D12Renderer::ShutdownImGui()
@@ -504,7 +542,7 @@ void D3D12Renderer::DestroyAll()
     ReleaseIf(timestampReadback_);
     ReleaseIf(timestampHeap_);
     timestampFreq_ = 0;
-    timestampFreqTried_ = false;
+    filter::SetGpuTimingMs(0.0f);
     for (int i = 0; i < kSlots; ++i)
         timestampPending_[i] = false;
     ReleaseIf(fence_);
@@ -516,6 +554,7 @@ void D3D12Renderer::DestroyAll()
     ReleaseIf(presentDev_);
     for (int i = 0; i < kMaxBuffers; ++i) {
         ReleaseIf(bbRes_[i]);
+        bbSrvRes_[i] = nullptr;
         bbDescriptorGeneration_[i] = 0;
     }
     vramBytes_ = 0;
@@ -988,6 +1027,9 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
         return fail("constant buffer map", 0);
     cbGpuBase_ = cbUpload_->GetGPUVirtualAddress();
 
+    // DestroyAll resets the frequency, so query after rebuilding the pipeline.
+    if (queue_ && FAILED(queue_->GetTimestampFrequency(&timestampFreq_)))
+        timestampFreq_ = 0;
     // Optional GPU timing: kTsPerSlot timestamps per command slot.
     D3D12_QUERY_HEAP_DESC qh = {};
     qh.Type = D3D12_QUERY_HEAP_TYPE_TIMESTAMP;
@@ -1078,10 +1120,27 @@ void D3D12Renderer::RecordLumaPass(ID3D12GraphicsCommandList* cl, UINT sourceSrv
 
 void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* swapChain, ID3D12Resource* backbuffer,
                                  UINT bbIndex, int slot, UINT w, UINT h, const Settings& s, bool filterPass,
-                                 int lumaCapture, bool lumaExposure, bool timing)
+                                 int lumaCapture, bool lumaExposure, bool timing, ID3D12Resource* inputBb)
 {
     const auto& dinfo = display_info::Refresh(swapChain);
+    if (dinfo.hdrEnabled) gamehdr::SetDisplayPeakDefault(dinfo.maxLuminance);
     auto fmtFlags = ResolveDxgiFormatFlags(swapChain, fmt_);
+    // UE Extended proxy: inputBb is the FP16 swap-chain proxy the game rendered
+    // into (gamma-encoded SDR values); `backbuffer` is only our real HDR10
+    // output surface. The present pass therefore acts as the swap-chain pass.
+    const bool proxyInput = inputBb != nullptr && inputBb != backbuffer;
+    ID3D12Resource* const inputRes = proxyInput ? inputBb : backbuffer;
+    // The proxy normally carries the game's SDR swap-chain image. Native
+    // HDR/SDR preserves the game's own output: when the game declared PQ or
+    // scRGB, keep its real flags (HDR stays HDR); otherwise keep the SDR
+    // interpretation so an SDR game stays SDR and is never promoted to HDR.
+    const bool nativeKeepGameHdr = proxyInput && s.hdrWorkMode == 3 && (fmtFlags.isPq || fmtFlags.isScRgb);
+    if (proxyInput && !nativeKeepGameHdr) {
+        fmtFlags.isSrgbUnorm = true;
+        fmtFlags.isPq = false;
+        fmtFlags.isScRgb = false;
+        fmtFlags.colorSpaceKnown = false;
+    }
     if (!filterPass) {
         // Histogram-only / menu-only: never touch the swap-chain colour space
         // or build filter constants. A due sample reads the raw back buffer
@@ -1090,9 +1149,34 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         lastVariant_ = "";
         lastPasses_ = 0;
         lastCopies_ = 0;
+        fmtFlags.outputPq = false;
+        gamehdr::UpdatePath(fmtFlags, s.hdrMode);
+        if (timing)
+            cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot);
+        if (proxyInput) {
+            // Raw proxy -> real back-buffer blit: used when the filter master
+            // switch is off / compare-bypassed, or when a neutral Native /
+            // Universal mode needs no filter pass but the game still renders
+            // into the proxy. No colour conversion, no tone map.
+            auto c0 = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_PRESENT,
+                                                           D3D12_RESOURCE_STATE_COPY_SOURCE);
+            auto c1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
+                                                           D3D12_RESOURCE_STATE_COPY_DEST);
+            D3D12_RESOURCE_BARRIER cc[] = { c0, c1 };
+            cl->ResourceBarrier(2, cc);
+            cl->CopyResource(backbuffer, inputRes);
+            auto c2 = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_COPY_SOURCE,
+                                                           D3D12_RESOURCE_STATE_PRESENT);
+            auto c3 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_COPY_DEST,
+                                                           D3D12_RESOURCE_STATE_RENDER_TARGET);
+            D3D12_RESOURCE_BARRIER cc2[] = { c2, c3 };
+            cl->ResourceBarrier(2, cc2);
+            if (lumaCapture == 0)
+                lastPath_ = "Proxy passthrough";
+        }
         if (lumaCapture == 0) {
             if (timing) {
-                for (UINT q = 0; q < kTsPerSlot; ++q)
+                for (UINT q = 1; q < 5; ++q)
                     cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + q);
             }
             return;
@@ -1113,7 +1197,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         memcpy(cbMap_ + static_cast<size_t>(lumaSliceOnly) * kCbSliceBytes, &cbLumaOnly, sizeof(cbLumaOnly));
         const D3D12_GPU_VIRTUAL_ADDRESS cbLumaGpuOnly =
             cbGpuBase_ + static_cast<UINT64>(lumaSliceOnly) * kCbSliceBytes;
-        auto lb0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
+        auto lb0 = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_PRESENT,
                                                         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         cl->ResourceBarrier(1, &lb0);
         ID3D12DescriptorHeap* lumaHeaps[] = { srvHeap_ };
@@ -1121,23 +1205,24 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         cl->SetGraphicsRootSignature(rootSig_);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         if (timing) {
-            cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 0);
-            // No filter passes in histogram-only mode: keep stages 1..3 equal to 0.
+            // Include an optional passthrough copy in the first stage.
             cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 1);
             cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 2);
             cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 3);
         }
         RecordLumaPass(cl, bbIndex, cbLumaGpuOnly, lumaExposure);
-        auto lr0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                        D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto lr0 = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                        proxyInput ? D3D12_RESOURCE_STATE_PRESENT
+                                                                   : D3D12_RESOURCE_STATE_RENDER_TARGET);
         cl->ResourceBarrier(1, &lr0);
         if (timing)
             cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 4);
         return;
     }
     const int hdrMode = (s.hdrMode >= 0 && s.hdrMode <= 3) ? s.hdrMode : 0;
-    const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
-                        (hdrMode == 1 || hdrMode == 2 || ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+    const bool legacyWantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
+                              (hdrMode == 1 || hdrMode == 2 || ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+    const bool wantPq = gamehdr::DesiredOutputPq(s, fmtFlags, legacyWantPq);
     if (fmtFlags.isScRgb) {
         outputPq_ = false;
         outputColorSpaceInit_ = true;
@@ -1164,11 +1249,14 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     }
     hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
                                 fmtFlags.displayHdr, fmtFlags.isScRgb);
+    gamehdr::UpdatePath(fmtFlags, s.hdrMode);
 
+    gamehdr::dx12::SetPqReady(fmtFlags.displayHdr && outputPq_ && fmtFlags.isTenBit && !fmtFlags.isPq);
     // Baked static-grade LUT (v4.1.0): update before the LUT refresh so the
     // texture slot and FillCB agree on which table is bound this frame.
     const bool linearSpaceShader = outputPq_ || fmtFlags.isScRgb || (fmtFlags.isSrgbUnorm && s.srgbInput);
-    const bool hdrContent = fmtFlags.isScRgb || (outputPq_ && fmtFlags.isPq && hdrMode != 3);
+    const bool hdrContent = gamehdr::WuwaRequested(s.hdrWorkMode) || gamehdr::UeRequested(s.hdrWorkMode) ||
+                            fmtFlags.isScRgb || (outputPq_ && fmtFlags.isPq && hdrMode != 3);
     filter::UpdateInternalLut(s, linearSpaceShader, hdrContent);
     MaybeRefreshLut(dev_, cl, slot);
     fmtFlags.bakedGrade = filter::BakedGradeActive() && lutSize_ >= 2;
@@ -1236,19 +1324,43 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     fmtFlags.depthAvailable = depthOk;
 
     const float autoPeak = (dinfo.hdrEnabled && dinfo.maxLuminance > 0.0f) ? dinfo.maxLuminance : peakNits_;
-    const float effectivePeak = s.hdrPeakNits > 0.0f ? s.hdrPeakNits : autoPeak;
+    // FillCB applies manual overrides after resolving game-profile controls.
 
     shaders::CB cbFull = {};
-    shaders::FillCB(cbFull, s, frame_++, w, h, lutSize_, effectivePeak, fmtFlags, true);
+    shaders::FillCB(cbFull, s, frame_++, w, h, lutSize_, autoPeak, fmtFlags, true);
+    if (cbFull.padRow3c > 0) {
+        static thread_local float lastPeak=-1, lastGain=-1, lastSpace=-1, lastPaper=-1;
+        static thread_local bool lastReplay=false;
+        static thread_local ULONGLONG lastLog=0;
+        if ((lastPeak!=cbFull.hdrPeakNits || lastGain!=cbFull.exposureGain ||
+             lastPaper!=cbFull.hdrPaperWhite || lastSpace!=cbFull.padRow3c || lastReplay!=s.ueToneMapped)
+            && GetTickCount64()-lastLog>=1000) {
+            lastLog=GetTickCount64();
+            lastPeak=cbFull.hdrPeakNits; lastGain=cbFull.exposureGain; lastSpace=cbFull.padRow3c;
+            lastPaper=cbFull.hdrPaperWhite; lastReplay=s.ueToneMapped;
+            logg::Write("UE display panel=%.1f peak=%.1f white=%.1f spaceId=%.0f LUT=%d presentGain=%.3f curve=%.0f PQ=%d",
+                autoPeak,lastPeak,lastPaper,lastSpace-1,int(lastReplay),lastGain,cbFull.toneCurve,int(fmtFlags.outputPq));
+        }
+    }
     bool bloomOn = filterPass && (cbFull.flags & shaders::FLAG_BLOOM) != 0;
     const bool merged = (cbFull.flags & shaders::FLAG_MERGED) != 0;
 
+    // The merged path has an unused bloom SRV. Bind inverse coverage
+    // only for this draw; other backends and bloom retain the old mask.
+    bool needCoverage=merged && proxyInput && cbFull.padRow3c>0 &&
+                      (cbFull.padRow3a!=0 || cbFull.padRow3b!=0);
+    auto* coverage=gamehdr::dx12::ConsumeCoverage(dev_,w,h,needCoverage);
+    if(coverage){
+        dev_->CreateShaderResourceView(coverage,nullptr,SrvCpu(kSrvCoverage+slot));
+        cbFull.padRow3c+=8.0f;
+        if(!s.hudProtectEnabled)cbFull.flags&=~shaders::FLAG_HUD_PROTECT;
+    }
     // Target planning: merged uses rt1A (swap-chain format); two-pass uses
     // rt1B + lazily allocated bloom targets. A failed allocation degrades to
     // no bloom instead of disabling the whole filter.
     if (filterPass) {
         if (merged) {
-            if (!EnsureMergedTarget(dev_))
+            if (!proxyInput && !EnsureMergedTarget(dev_))
                 bloomOn = false;
         } else {
             if (!EnsureTwoPassTarget(dev_))
@@ -1268,7 +1380,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     if (filterPass) {
         variant = merged ? shaders::SelectShaderVariant(cbFull, s) : shaders::ShaderVariant::Full;
         passCount = 1 + (bloomOn ? 3 : 0) + (merged ? 0 : 1);
-        copies = merged ? 1 : 0;
+        copies = merged && !proxyInput ? 1 : 0;
     }
     static const char* kVariantNames[static_cast<int>(shaders::ShaderVariant::Count)] = {
         "Full", "Color Fast", "Color LUT", "Detail", "HDR"
@@ -1279,7 +1391,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         lastPasses_ = 0;
         lastCopies_ = 0;
     } else {
-        lastPath_ = merged ? "Single-pass (merged)" : "Two-pass";
+        lastPath_ = merged ? (proxyInput ? "Single-pass (proxy direct)" : "Single-pass (merged)") : "Two-pass";
         lastVariant_ = kVariantNames[static_cast<int>(variant)];
         lastPasses_ = passCount;
         lastCopies_ = copies;
@@ -1347,8 +1459,8 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         return;
     }
 
-    // Back buffer: PRESENT -> SRV
-    auto b0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PRESENT,
+    // Input surface (the real back buffer, or the UE FP16 proxy): PRESENT -> SRV
+    auto b0 = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_PRESENT,
                                                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     cl->ResourceBarrier(1, &b0);
 
@@ -1367,8 +1479,9 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     if (!filterPass) {
         // Histogram-only path: no filter pass; leave the back buffer as a
         // render target for the optional menu and final PRESENT transition.
-        auto r0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
-                                                       D3D12_RESOURCE_STATE_RENDER_TARGET);
+        auto r0 = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                       proxyInput ? D3D12_RESOURCE_STATE_PRESENT
+                                                                  : D3D12_RESOURCE_STATE_RENDER_TARGET);
         cl->ResourceBarrier(1, &r0);
         if (timing)
             cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 4);
@@ -1396,12 +1509,34 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 
     cl->SetGraphicsRootConstantBufferView(0, cbFullGpu);
     cl->SetGraphicsRootDescriptorTable(2, SrvGpu(kSrvLut));
-    cl->SetGraphicsRootDescriptorTable(3, SrvGpu(kSrvBloom0));
+    if(coverage){
+        auto b=CD3DX12_RESOURCE_BARRIER::Transition(coverage,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        cl->ResourceBarrier(1,&b);
+    }
+    cl->SetGraphicsRootDescriptorTable(3, SrvGpu(coverage ? kSrvCoverage+slot : kSrvBloom0));
     cl->SetGraphicsRootDescriptorTable(4, DepthSrvGpu(slot));
     cl->SetGraphicsRootDescriptorTable(1, SrvGpu(bbIndex));
 
-    // Pass 1: grade -> rt1A (merged) or rt1B (two-pass).
-    D3D12_CPU_DESCRIPTOR_HANDLE hRt1 = RtvCpu(merged ? kRtvRt1A : kRtvRt1B);
+    // Optional A/B path. Preserve the same formats and final states, but
+    // avoid writing to the swap chain through COPY_DEST after grading.
+    static const bool copyFirst = settings::GetInt("UeCopyFirst",0)!=0;
+    const bool direct = merged && !proxyInput && copyFirst &&
+        cfx::texture_clone::Record(cl,backbuffer,rt1A_,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+            D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_RENDER_TARGET,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    if(direct){
+        cl->SetGraphicsRootDescriptorTable(1,SrvGpu(kSrvRt1A));
+        lastPath_ = "Single-pass (copy first)";
+    }
+    // The UE proxy is a separate input, so a merged pass can render
+    // straight to the real backbuffer without a full-resolution copy.
+    if(merged && proxyInput){
+        auto b=CD3DX12_RESOURCE_BARRIER::Transition(backbuffer,D3D12_RESOURCE_STATE_PRESENT,
+                                                     D3D12_RESOURCE_STATE_RENDER_TARGET);
+        cl->ResourceBarrier(1,&b);
+        static bool reported=false;
+        if(!reported){reported=true;logg::Write("UE merged direct output: proxy SRV -> swapchain RTV");}
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE hRt1 = RtvCpu(merged ? ((proxyInput || direct) ? bbIndex : kRtvRt1A) : kRtvRt1B);
     cl->OMSetRenderTargets(1, &hRt1, FALSE, nullptr);
     cl->RSSetViewports(1, &fullVp);
     cl->RSSetScissorRects(1, &fullSc);
@@ -1411,14 +1546,29 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
     if (timing)
         cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 1);
 
-    if (merged) {
+    if(coverage){
+        auto b=CD3DX12_RESOURCE_BARRIER::Transition(coverage,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,D3D12_RESOURCE_STATE_RENDER_TARGET);
+        cl->ResourceBarrier(1,&b);
+    }
+    if (merged && (proxyInput || direct)) {
+        if(direct){
+            auto b=CD3DX12_RESOURCE_BARRIER::Transition(rt1A_,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                        D3D12_RESOURCE_STATE_RENDER_TARGET);
+            cl->ResourceBarrier(1,&b);
+        }
+        if(timing){
+            cl->EndQuery(timestampHeap_,D3D12_QUERY_TYPE_TIMESTAMP,slot*kTsPerSlot+2);
+            cl->EndQuery(timestampHeap_,D3D12_QUERY_TYPE_TIMESTAMP,slot*kTsPerSlot+3);
+        }
+    } else if (merged) {
         // The final pass already tone mapped/encoded into rt1A (swap-chain
         // format); a same-format copy hands it to the back buffer. Direct
         // rendering into the back buffer while sampling it is not legal in
         // D3D12; eliminating this copy needs an OptiScaler output texture API.
         auto m0 = CD3DX12_RESOURCE_BARRIER::Transition(rt1A_, D3D12_RESOURCE_STATE_RENDER_TARGET,
                                                        D3D12_RESOURCE_STATE_COPY_SOURCE);
-        auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        auto m1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, proxyInput ? D3D12_RESOURCE_STATE_PRESENT
+                                                                               : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                        D3D12_RESOURCE_STATE_COPY_DEST);
         D3D12_RESOURCE_BARRIER m01[] = { m0, m1 };
         cl->ResourceBarrier(2, m01);
@@ -1482,7 +1632,8 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
             cl->EndQuery(timestampHeap_, D3D12_QUERY_TYPE_TIMESTAMP, slot * kTsPerSlot + 2);
 
         // Composite rt1B (+bloom) -> back buffer
-        auto b6 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+        auto b6 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, proxyInput ? D3D12_RESOURCE_STATE_PRESENT
+                                                                               : D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                        D3D12_RESOURCE_STATE_RENDER_TARGET);
         cl->ResourceBarrier(1, &b6);
         cl->SetGraphicsRootDescriptorTable(1, SrvGpu(kSrvRt1B));
@@ -1513,10 +1664,18 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
         auto s0 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_RENDER_TARGET,
                                                        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         cl->ResourceBarrier(1, &s0);
-        RecordLumaPass(cl, bbIndex, cbLumaGpu, lumaExposure);
+        RecordLumaPass(cl, proxyInput ? (kSrvRealFirst + bbIndex) : bbIndex, cbLumaGpu, lumaExposure);
         auto s1 = CD3DX12_RESOURCE_BARRIER::Transition(backbuffer, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                                        D3D12_RESOURCE_STATE_RENDER_TARGET);
         cl->ResourceBarrier(1, &s1);
+    }
+
+    if (proxyInput) {
+        // Hand the proxy back to the game in the state UE left it in before
+        // Present (the game transitions its back buffer to PRESENT).
+        auto pr = CD3DX12_RESOURCE_BARRIER::Transition(inputRes, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
+                                                       D3D12_RESOURCE_STATE_PRESENT);
+        cl->ResourceBarrier(1, &pr);
     }
 
     endDepth();
@@ -1529,6 +1688,7 @@ void D3D12Renderer::RecordPasses(ID3D12GraphicsCommandList* cl, IDXGISwapChain* 
 void D3D12Renderer::OnPreResize(IDXGISwapChain*)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    ResourceBypassScope bypassScope;
     outputColorSpaceInit_ = false;
     colorSpaceTick_ = 0;
     WaitGpuIdle();
@@ -1539,6 +1699,7 @@ void D3D12Renderer::OnPreResize(IDXGISwapChain*)
 void D3D12Renderer::OnResize(IDXGISwapChain*)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    ResourceBypassScope bypassScope;
     outputColorSpaceInit_ = false;
     colorSpaceTick_ = 0;
     failed_ = false;
@@ -1547,6 +1708,7 @@ void D3D12Renderer::OnResize(IDXGISwapChain*)
 void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
 {
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
+    ResourceBypassScope bypassScope;
     if (!swapChain)
         return;
     LARGE_INTEGER qpcFreq = {}, qpcStart = {};
@@ -1572,7 +1734,7 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
                              (g_settings.hdrHistogram && (hdrMode == 1 || hdrMode == 2));
     const bool histVisible = histSetting &&
                              (autoExposureOn || wantMenu || opti_menu::Visible() || g_settings.forceFilter);
-    const Settings frameSettings = shaders::EffectiveSettings(g_settings);
+    Settings frameSettings = shaders::EffectiveSettings(g_settings);
     if (autoExposureOn != exposureActive_) {
         exposureActive_ = autoExposureOn;
         filter::ResetAutoExposure();
@@ -1580,10 +1742,48 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         lastLumSampleMs_ = 0;
     }
     const bool enabledNow = g_settings.enabled && !filter::CompareActive();
-    const bool filterNeeded = enabledNow && shaders::NeedsFilter(frameSettings);
+    // UE Extended proxy: if the game's GetBuffer received an FP16 proxy for
+    // this swap chain, the game renders into it and this pass must always move
+    // the frame to the real swap-chain back buffer.
+    const bool proxyInUse = gamehdr::dx12::HasSwapChainProxy(swapChain);
+    const bool gameRequested = gamehdr::WuwaRequested(frameSettings.hdrWorkMode) ||
+                               gamehdr::UeRequested(frameSettings.hdrWorkMode);
+    // filterWanted runs the full filter shader. proxyInUse without
+    // filterWanted (master switch off, compare bypass, or neutral Native /
+    // Universal mode) still needs command work, but only a raw proxy -> real
+    // back-buffer blit - never the filter.
+    const bool filterWanted = enabledNow && (gameRequested || shaders::NeedsFilter(frameSettings));
+    const bool filterNeeded = filterWanted || proxyInUse;
+    if (gamehdr::dx12::HooksInstalled()) {
+        if(!filterWanted)gamehdr::dx12::ConsumeCoverage(nullptr,0,0,false);
+        auto runtimeSettings = frameSettings;
+        runtimeSettings.enabled = enabledNow;
+        if(gamehdr::dx12::GraphTracing()){
+            IDXGISwapChain3* chain=nullptr;
+            ID3D12Resource* output=nullptr;
+            if(SUCCEEDED(swapChain->QueryInterface(IID_PPV_ARGS(&chain)))){
+                chain->GetBuffer(chain->GetCurrentBackBufferIndex(),IID_PPV_ARGS(&output));
+                chain->Release();
+            }
+            DXGI_COLOR_SPACE_TYPE color=DXGI_COLOR_SPACE_CUSTOM;
+            const bool known=hooks::QueryGameSwapChainColorSpace(swapChain,&color) ||
+                             hooks::QuerySwapChainColorSpace(swapChain,&color);
+            gamehdr::dx12::FlushGraph(output,known?int(color):-1);
+            if(output)output->Release();
+        }
+        int outputEncoding=-1;
+        const auto* presetProfile=gamehdr::ActiveProfile();
+        if(presetProfile && presetProfile->hdrOutputPreset){
+            DXGI_COLOR_SPACE_TYPE outputSpace=DXGI_COLOR_SPACE_CUSTOM;
+            if(hooks::QuerySwapChainColorSpace(swapChain,&outputSpace))
+                outputEncoding=events11::encoding(outputSpace);
+        }
+        gamehdr::dx12::OnFrame(runtimeSettings, gamehdr::ProfileValues(),outputEncoding);
+    }
     const bool histSampling = enabledNow && histVisible && !windowMinimized_;
     const bool wantWork = filterNeeded || (enabledNow && histVisible && !filterNeeded);
-    const bool needPipeline = wantWork || wantMenu;
+    const bool restoreOnly = !wantWork && gamehdr::dx12::UeRestorePending();
+    const bool needPipeline = wantWork || wantMenu || restoreOnly;
 
     if (wantWork || uiVisible)
         display_info::Refresh(swapChain);
@@ -1593,9 +1793,11 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         g_guardFrames = 0;
         settings::SetInt("FilterGuard", 0);
     }
-    if (!filterNeeded) {
-        // HDR10 PQ is only ours while filter passes actually draw. Keep the
-        // game's colour space for histogram-only and menu-only frames too.
+    if (!filterWanted) {
+        // HDR10 PQ is only ours while the filter pass actually draws. Restore
+        // the game's colour space for disabled-filter blits (and for
+        // histogram-only / menu-only frames) so a disabled filter really shows
+        // the game's original output.
         hooks::RestoreGameSwapChainsColorSpace();
         outputColorSpaceInit_ = false;
         outputPq_ = false;
@@ -1648,10 +1850,6 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
     }
     queue_ = queue;
-    if (!timestampFreq_ && !timestampFreqTried_) {
-        timestampFreqTried_ = true;
-        queue_->GetTimestampFrequency(&timestampFreq_);
-    }
     peakNits_ = g_settings.hdrPeakNits > 0.0f ? g_settings.hdrPeakNits : hooks::QueryDisplayPeakNits(swapChain);
 
     UINT bbIndex = 0;
@@ -1667,8 +1865,12 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
     ID3D12Resource* bb = bbRes_[bbIndex];
     if (!bb) {
-        if (FAILED(swapChain->GetBuffer(bbIndex, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&bb))) ||
-            !bb) {
+        // Always fetch the real swap-chain back buffer here; the UE proxy hook
+        // would otherwise hand us the FP16 proxy the game renders into.
+        gamehdr::dx12::SetGetBufferBypass(true);
+        const HRESULT gbHr = swapChain->GetBuffer(bbIndex, __uuidof(ID3D12Resource), reinterpret_cast<void**>(&bb));
+        gamehdr::dx12::SetGetBufferBypass(false);
+        if (FAILED(gbHr) || !bb) {
             dev->Release();
             return;
         }
@@ -1707,8 +1909,8 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         return;
     }
     if (!wasReady) {
-        logg::Write("D3D12 pipeline init took %llu ms (readback=%d freq=%llu)", GetTickCount64() - pipelineStart,
-                    histReadback_ ? 1 : 0, timestampFreq_);
+        logg::Write("D3D12 pipeline init took %llu ms (readback=%d freq=%llu timestamps=%d %ux%u)", GetTickCount64() - pipelineStart,
+                    histReadback_ ? 1 : 0, timestampFreq_, timestampReadback_ ? 1 : 0, w_, h_);
     }
     if (filterNeeded)
         filter::ClearPipelineFailed();
@@ -1719,19 +1921,32 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         bb->AddRef();
         bbRes_[bbIndex] = bb;
     }
+    ID3D12Resource* proxyIn = nullptr;
+    if (proxyInUse) {
+        proxyIn = gamehdr::dx12::GetProxyBackBuffer(swapChain, bbIndex);
+        if (!proxyIn)
+            logg::Write("D3D12 renderer: proxy swap chain has no proxy buffer for index %u", bbIndex);
+    }
+    ID3D12Resource* inputSrvRes = proxyIn ? proxyIn : bb;
     if (bbDescriptorGeneration_[bbIndex] != srvHeapGeneration_) {
         dev_->CreateRenderTargetView(bb, nullptr, RtvCpu(bbIndex));
-        dev_->CreateShaderResourceView(bb, nullptr, SrvCpu(bbIndex));
+        bbSrvRes_[bbIndex] = nullptr;
         bbDescriptorGeneration_[bbIndex] = srvHeapGeneration_;
+    }
+    if (bbSrvRes_[bbIndex] != inputSrvRes) {
+        // Input SRV = proxy (when active) or the real back buffer; the output
+        // RTV stays on the real back buffer. When proxied, keep a second SRV
+        // of the real back buffer for the output histogram sample.
+        dev_->CreateShaderResourceView(inputSrvRes, nullptr, SrvCpu(bbIndex));
+        if (proxyIn)
+            dev_->CreateShaderResourceView(bb, nullptr, SrvCpu(kSrvRealFirst + bbIndex));
+        bbSrvRes_[bbIndex] = inputSrvRes;
     }
 
     const int slot = slot_++ % kSlots;
     ID3D12CommandAllocator* alloc = allocs_[slot];
     ID3D12GraphicsCommandList* list = lists_[slot];
-    if (slotFence_[slot] && fence_->GetCompletedValue() < slotFence_[slot]) {
-        fence_->SetEventOnCompletion(slotFence_[slot], fenceEvent_);
-        WaitForSingleObject(fenceEvent_, INFINITE);
-    }
+    WaitForSubmission(fence_,slotFence_[slot],fenceEvent_);
 
     // Non-blocking histogram poll: map the 64x64 luma grid only after the
     // copy's fence completed; otherwise leave it pending and skip a sample.
@@ -1761,14 +1976,35 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
             UINT64 t[kTsPerSlot] = {};
             memcpy(t, base + off, sizeof(t));
             const double scale = 1000.0 / static_cast<double>(timestampFreq_);
-            if (t[4] > t[0]) {
-                const float total = static_cast<float>((t[4] - t[0]) * scale);
+            double uiMs=0;
+            const double captureMs = gamehdr::dx12::ReadCaptureMs(captureEnd_[slot],scale,uiMs);
+            if (t[4] > t[0] && t[6]>=t[5] && t[0]>=t[6]) {
+                const double replayMs = (t[6]-t[5])*scale;
+                const float total = static_cast<float>((t[4] - t[5]) * scale + captureMs + uiMs);
+                if(g_settings.perfLog && ++windowCount_<=512){
+                    windowMs_[windowCount_-1]=total;
+                    if(windowCount_==512){
+                        std::sort(windowMs_,windowMs_+512);
+                        logg::Write("HDR GPU frames=512 p50=%.4f p95=%.4f p99=%.4f max=%.4f ms",windowMs_[255],windowMs_[486],windowMs_[506],windowMs_[511]);
+                        windowCount_=0;
+                    }
+                }
+                if(g_settings.perfLog && (uiMs>0 || captureMs>0 || replayWork_[slot] || total>1.0f)){
+                    static ULONGLONG lastSpike=0;
+                    const auto now=GetTickCount64();
+                    if(captureMs>0 || replayWork_[slot] || now-lastSpike>=1000){
+                        logg::Write("HDR GPU total=%.4f capture=%.4f ui=%.4f replay=%.4f passes=%.4f grade=%.4f copyOrBloom=%.4f composite=%.4f tail=%.4f ms",
+                            total,captureMs,uiMs,replayMs,(t[4]-t[6])*scale,(t[1]-t[0])*scale,(t[2]-t[1])*scale,
+                            (t[3]-t[2])*scale,(t[4]-t[3])*scale);
+                        lastSpike=now;
+                    }
+                }
                 const float grade = t[1] > t[0] ? static_cast<float>((t[1] - t[0]) * scale) : 0.0f;
                 const float bloom = t[2] > t[1] ? static_cast<float>((t[2] - t[1]) * scale) : 0.0f;
                 const float comp = t[3] > t[2] ? static_cast<float>((t[3] - t[2]) * scale) : 0.0f;
                 const float extra = t[4] > t[3] ? static_cast<float>((t[4] - t[3]) * scale) : 0.0f;
                 filter::SetGpuTimingMs(total);
-                perf::SetGpuStages(total, grade, bloom, comp, extra);
+                perf::SetGpuStages(total, grade, bloom, comp, extra + static_cast<float>(captureMs+uiMs+(t[0]-t[5])*scale));
             }
             D3D12_RANGE empty = { 0, 0 };
             timestampReadback_->Unmap(0, &empty);
@@ -1799,14 +2035,23 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
 
     const bool timing = g_settings.gpuTiming && timestampHeap_ && timestampReadback_ && timestampFreq_;
     bool hasRecordedDraw = false;
+    if (restoreOnly)
+        gamehdr::dx12::UpdateUeLut(list,0,false);
     if (wantWork) {
-        if (filterNeeded && !g_guardArmed) {
+        if (filterWanted && !g_guardArmed) {
             settings::SetInt("FilterGuard", 1);
             g_guardArmed = true;
         }
+        const auto& panel=display_info::Refresh(swapChain);
+        if(timing)list->EndQuery(timestampHeap_,D3D12_QUERY_TYPE_TIMESTAMP,slot*kTsPerSlot+5);
+        frameSettings.ueToneMapped=gamehdr::dx12::UpdateUeLut(list,panel.maxLuminance,filterWanted && panel.hdrEnabled);
+        if(timing){
+            list->EndQuery(timestampHeap_,D3D12_QUERY_TYPE_TIMESTAMP,slot*kTsPerSlot+6);
+            captureEnd_[slot]=gamehdr::dx12::CaptureCount(&replayWork_[slot]);
+        }
         RecordPasses(list, swapChain, bb, bbIndex, slot, static_cast<UINT>(bd.Width), bd.Height, frameSettings,
-                     filterNeeded, lumaCapture, lumaExposure, timing);
-        if (filterNeeded)
+                     filterWanted, lumaCapture, lumaExposure, timing, proxyIn);
+        if (filterWanted)
             filter::NotifyFilteredFrame();
         hasRecordedDraw = filterNeeded || lumaCapture != 0;
         if (timing) {
@@ -1871,8 +2116,8 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
     }
     // Publish the monitor snapshot.
     perf::SetFrame(static_cast<int>(RenderApi::D3D12), static_cast<int>(bd.Width), static_cast<int>(bd.Height),
-                   lastPath_, lastVariant_, lastPasses_, lastCopies_, filterNeeded,
-                   !filterNeeded && lumaCapture != 0, timing,
+                   lastPath_, lastVariant_, lastPasses_, lastCopies_, filterWanted,
+                   !filterWanted && !proxyInUse && lumaCapture != 0, timing,
                    timestampHeap_ != nullptr && timestampReadback_ != nullptr);
     perf::SetVramBytes(vramBytes_);
     perf::SetFrameGen(g_settings.fgMode, hooks::FrameGenerationActive());
@@ -1891,9 +2136,11 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
         perf::SetCpuSubmitMs(static_cast<float>((qpcEnd.QuadPart - qpcStart.QuadPart) * 1000.0 /
                                                 static_cast<double>(qpcFreq.QuadPart)));
 
+    if (proxyIn)
+        proxyIn->Release();
     bb->Release();
 
-    if (filterNeeded && !g_guardStable && ++g_guardFrames >= 60) {
+    if (filterWanted && !g_guardStable && ++g_guardFrames >= 60) {
         g_guardStable = true;
         settings::SetInt("FilterGuard", 0);
         logg::Write("D3D12 filter stable after %u frames; crash guard cleared", g_guardFrames);
@@ -1905,7 +2152,30 @@ void D3D12Renderer::OnPresent(IDXGISwapChain* swapChain)
 Renderer* CreateD3D12Renderer(IDXGISwapChain*, ID3D12Device*)
 {
     filter::SetGpuTimingSupported(true);
+    gamehdr::SetBackendApi(static_cast<int>(RenderApi::D3D12));
     return new D3D12Renderer();
+}
+
+// Explicit adapter API. No automatic interception of unrelated game copies.
+extern "C" __declspec(dllexport) texture_clone::Transfer* CameraFilters_CreateTransfer(ID3D12Resource* fp)
+{
+    ID3D12Device* dev=nullptr;
+    if (!fp || FAILED(fp->GetDevice(IID_PPV_ARGS(&dev)))) return nullptr;
+    auto* pass=new(std::nothrow) texture_clone::Transfer;
+    if (pass && !pass->init(dev,fp,CompileShader)) { delete pass; pass=nullptr; }
+    dev->Release();
+    return pass;
+}
+
+extern "C" __declspec(dllexport) BOOL CameraFilters_RecordTransfer(texture_clone::Transfer* pass,
+    ID3D12GraphicsCommandList* list, BOOL toFloat,D3D12_RESOURCE_STATES nativeState,D3D12_RESOURCE_STATES floatState)
+{
+    return pass && pass->record(list,toFloat!=FALSE,nativeState,floatState);
+}
+
+extern "C" __declspec(dllexport) void CameraFilters_ReleaseTransfer(texture_clone::Transfer* pass)
+{
+    delete pass;
 }
 
 } // namespace render

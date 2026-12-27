@@ -14,6 +14,16 @@ It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
 to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
+## 5.0.0 Game HDR
+
+Extract **CameraFilters-v5.0.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
+
+- 134 optional native RenoDX modules passed synthetic WARP readback. 125 expose controls. In-game compatibility is unverified. Where mods are permitted, choose “Try native RenoDX on restart” if detected. Most native modules suspend regular filters. Endfield main post-processing and Vulkan are unconfirmed.
+- Collect 60 seconds of local HDR diagnostics in Camera Filters. Review the text before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.
+- For startup issues, close the game and remove CameraFilters/Native82/<game-id>/enable.flag.
+
+[安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)
+
 ## New in 3.0
 
 - **Full review hardening**: all findings from the independent v2.2.1 review in
@@ -100,7 +110,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
 | Distribution | **one ASI, ~3.0 MB, no extra DLLs** |
 | Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **61/61 PASS** (`tools\run_tests.bat`) |
+| Offline tests | **86/86 PASS** (`tools\run_tests.bat`) |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
@@ -340,11 +350,14 @@ The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
 | `pixels_advanced` | deband + CAS + clarity + vibrance + LGG + tone curve |
 | `d3d12_host` | queue capture + 6 Present calls |
 | `dup_host` | duplicate-copy guard: exactly one tab |
+| `hdr_system` | JSON, profile packages, HDR modes, native protection, conflict scan, resource rules, importer fixture/outputs |
+| `d3d12_game_hdr` | WARP DX12: replacement PSO, params override, CBV restore, fallback, resource/view upgrades |
+| `ue_extended` | WARP DX12: Silver Palace/RenoDX UE Extended profile, PS+CS replacement (legacy + stream), Dispatch swap, RTV format rewrite, FP16 resource upgrades (2D/3D), swap-chain proxy API, diagnostics |
 
 Expected tail:
 
 ```
-PASS: 19   FAIL: 0
+PASS: 86   FAIL: 0
 ```
 
 ## Troubleshooting
@@ -432,10 +445,7 @@ Bundled components keep their own licenses: Dear ImGui (MIT), MinHook
 (Apache-2.0/MIT), and the OptiScaler Plugin SDK header (MIT). Full texts are in
 [`LICENSES/`](LICENSES/README.md).
 
-No GPL OptiScaler application code, OpenRR-ASI code, ReShade code, or FidelityFX
-CAS code is included. OpenRR-ASI, ReShade and FidelityFX CAS are design
-references only; the CJK font workflow, effect ordering and CAS shader are
-independent CameraFilters implementations. See
+The optional native path bundles a modified ReShade runtime and RenoDX modules. See
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
 [`CONTRIBUTORS.md`](CONTRIBUTORS.md).
 

@@ -26,6 +26,7 @@
 #include "backends/imgui_impl_vulkan.h"
 
 #include "filter.h"
+#include "game_hdr.h"
 #include "histogram.h"
 #include "hooks.h"
 #include "render.h"
@@ -1376,6 +1377,7 @@ bool VkRenderer::UpdateUbo(uint32_t slotIndex, VkColorSpaceKHR colorSpace, const
     // Vulkan cannot change the swap-chain colour space in place. Encode into
     // whatever the swap chain was created with; PQ only when it is already PQ.
     fmtFlags.outputPq = is10Bit && fmtFlags.isPq;
+    gamehdr::UpdatePath(fmtFlags, frameSettings.hdrMode);
     histInputPq_ = fmtFlags.isPq;
     histInputScRgb_ = fmtFlags.isScRgb;
     histInputSrgb_ = fmtFlags.isSrgbUnorm;
@@ -1596,6 +1598,7 @@ bool VkRenderer::Init(VkInstance instance, VkPhysicalDevice phys, VkDevice devic
     std::lock_guard<std::recursive_mutex> lk(g_mutex);
     if (ready_)
         return true;
+    gamehdr::SetBackendApi(static_cast<int>(RenderApi::Vulkan));
     filter::SetGpuTimingSupported(false);
     filter::SetGpuTimingMs(0.0f);
     instance_ = instance;

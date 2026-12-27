@@ -1,0 +1,141 @@
+{
+  "schema": 1,
+  "id": "seaofthieves",
+  "title": "seaofthieves",
+  "version": "1.0.0",
+  "status": "imported",
+  "verified": false,
+  "tier": "S",
+  "api": "any",
+  "engine": "",
+  "exe_names": [
+    "SoTGame.exe",
+    "Sea of Thieves.exe",
+    "seaofthieves.exe",
+    "seaofthieves-Win64-Shipping.exe"
+  ],
+  "modules": [],
+  "steam_appid": "",
+  "upstream": {
+    "repo": "https://github.com/clshortfuse/renodx",
+    "commit": "bfdb52d3c75a943690ab8eb9e6716bc2ed509492",
+    "path": "src/games/seaofthieves",
+    "authors": [],
+    "license": "MIT"
+  },
+  "capabilities": {
+    "game_hdr": true,
+    "handles_tonemap": true,
+    "ui_brightness": true,
+    "cutscene_brightness": false,
+    "native_lut": false,
+    "highlight_recovery": true,
+    "shader_replacements": true,
+    "texture_upgrades": false,
+    "swapchain_upgrade": false,
+    "requires_pq_output": false,
+    "force_pipeline_cloning": false,
+    "use_resource_cloning": false,
+    "requires_reshade_callbacks": false
+  },
+  "params": {
+    "register": 13,
+    "space": 50
+  },
+  "settings": [
+    {
+      "key": "toneMapPeakNits",
+      "label": "Peak Brightness",
+      "section": "Tone Mapping",
+      "tooltip": "",
+      "type": "float",
+      "default": 1000.0,
+      "min": 48.0,
+      "max": 4000.0,
+      "step": 0.01,
+      "parse": 1.0,
+      "labels": [],
+      "upstream_key": "toneMapPeakNits"
+    },
+    {
+      "key": "toneMapGameNits",
+      "label": "Game Brightness",
+      "section": "Tone Mapping",
+      "tooltip": "",
+      "type": "float",
+      "default": 203.0,
+      "min": 48.0,
+      "max": 500.0,
+      "step": 0.01,
+      "parse": 1.0,
+      "labels": [],
+      "upstream_key": "toneMapGameNits"
+    },
+    {
+      "key": "toneMapUINits",
+      "label": "UI Brightness",
+      "section": "Tone Mapping",
+      "tooltip": "",
+      "type": "float",
+      "default": 203.0,
+      "min": 48.0,
+      "max": 500.0,
+      "step": 0.01,
+      "parse": 1.0,
+      "labels": [],
+      "upstream_key": "toneMapUINits"
+    },
+    {
+      "key": "toneMapHueCorrection",
+      "label": "Hue Correction",
+      "section": "Tone Mapping",
+      "tooltip": "",
+      "type": "float",
+      "default": 100.0,
+      "min": 0.0,
+      "max": 100.0,
+      "step": 0.01,
+      "parse": 0.01,
+      "labels": [],
+      "upstream_key": "toneMapHueCorrection"
+    }
+  ],
+  "defaults": {
+    "toneMapPeakNits": 1000.0,
+    "toneMapGameNits": 203.0,
+    "toneMapUINits": 203.0,
+    "toneMapHueCorrection": 100.0
+  },
+  "shaders": [
+    {
+      "id": "final_0x84B99833",
+      "stage": "ps",
+      "hash": "crc32:84b99833",
+      "file": "shaders/final_0x84B99833.hlsl",
+      "entry": "main",
+      "params_register": 0,
+      "params_space": 0,
+      "upstream_file": "final_0x84B99833.ps_5_0.hlsl",
+      "upstream_hash": "0x84B99833",
+      "upstream_sm": "5_0",
+      "status": "converted",
+      "enabled": true
+    },
+    {
+      "id": "tonemapper_0xE41360A3",
+      "stage": "ps",
+      "hash": "crc32:e41360a3",
+      "file": "",
+      "entry": "main",
+      "params_register": 13,
+      "params_space": 50,
+      "upstream_file": "tonemapper_0xE41360A3.ps_5_0.hlsl",
+      "upstream_hash": "0xE41360A3",
+      "upstream_sm": "5_0",
+      "status": "needs-conversion",
+      "enabled": false
+    }
+  ],
+  "resource_rules": [],
+  "notes": "Imported from RenoDX upstream bfdb52d3c75a by CameraFilters RenoDX Importer. Shader conversion: partial; in-game validation pending."
+}

@@ -5,6 +5,26 @@ and people whose **ideas, APIs or techniques** shaped it. Unless a component is
 listed in `THIRD_PARTY_NOTICES.md`, no source code was copied; the techniques
 were reimplemented independently.
 
+## v5.0.0 Game HDR
+
+- **RenoDX** — <https://github.com/clshortfuse/renodx>, MIT, Copyright (c) 2025
+  Carlos Lopez Jr. and the RenoDX game-adapter maintainers. The Game HDR profile
+  packages (`profiles/Profiles/*`), their settings schemas, shader hash
+  inventory, resource upgrade rules and the converted replacement shaders under
+  `shaders/game_hdr/converted/` and `shaders/game_hdr/renodx_compat.hlsl` are
+  derived from RenoDX game adapters at commit
+  `bfdb52d3c75a943690ab8eb9e6716bc2ed509492`. Adapter authors are recorded in
+  each profile (`upstream.authors`). See `THIRD_PARTY/RenoDX/ATTRIBUTION.md` and
+  `THIRD_PARTY/RenoDX/PORTED_GAMES.md`.
+- **The Automatic** — the v3.1.2 review and PR #1 that shaped CameraFilters'
+  HDR/colour-space handling, descriptor lifetimes and depth safety; the HDR work
+  modes and native-HDR protection in 5.0.0 build directly on that foundation.
+  Thank you again for the careful review.
+- **Codex (OpenAI)** — the static review and v5.0.0 Game HDR roadmap that
+  specified the profile package model, DX12 shader replacement/resource upgrade
+  runtime, RenoDX Importer, UI/diagnostics and performance-sharing requirements.
+  The GPU frame-time impact of Game HDR is still unmeasured in-game.
+
 ## Multilingual UI
 
 **OpenRR-ASI — TheAutomatic**
@@ -81,9 +101,7 @@ upstream commit [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit
 **ReShade — crosire and contributors**
 <https://github.com/crosire/reshade> (BSD-3-Clause)
 
-- The "ReShade-style" effect order (HDR/output → color → sharpen → clarity/
-  deband → bloom/DoF → vignette/grain → LUT), the `.cube` 3D LUT format and the
-  preset UX are modeled on ReShade's conventions.
+The optional native backend bundles a modified ReShade runtime (Patrick Mours and contributors, BSD-3-Clause, 4a50d1eddace85734871d91792ff214f13f66c01) and RenoDX modules (Carlos Lopez Jr. and contributors, MIT, b3ed369424f77005afe8e43825506f4f8ace7cf9). See CameraFilters/Native82/licenses/.
 
 **AMD FidelityFX CAS**
 <https://github.com/GPUOpen-Effects/FidelityFX-CAS> (MIT)

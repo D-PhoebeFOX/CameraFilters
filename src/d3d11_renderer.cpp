@@ -15,6 +15,7 @@
 #include <dxgi.h>
 #include <dxgi1_4.h> // IDXGISwapChain3::GetCurrentBackBufferIndex
 #include <d3d11.h>
+#include "dx11_adapter.h"
 
 #include <cstdio>
 #include <cstring>
@@ -26,6 +27,7 @@
 #include "backends/imgui_impl_dx11.h"
 
 #include "filter.h"
+#include "game_hdr.h"
 #include "histogram.h"
 #include "depth_capture.h"
 #include "hooks.h"
@@ -238,6 +240,8 @@ private:
     IDXGISwapChain* lastChain_ = nullptr;
     bool outputPq_ = false;
     bool outputColorSpaceInit_ = false;
+    bool lastRequestedPq_ = false;
+    ULONGLONG nextColorRetry_ = 0;
     int colorSpaceTick_ = 0;
     unsigned frame_ = 0;
     bool imguiInited_ = false;
@@ -709,12 +713,16 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
         outputPq_ = false;
         fmtFlags.outputPq = false;
     } else {
-        const bool wantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
-                            (hdrMode == 1 || hdrMode == 2 || ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+        const bool legacyWantPq = fmtFlags.isTenBit && !fmtFlags.isScRgb &&
+                                  (hdrMode == 1 || hdrMode == 2 || ((hdrMode == 0 || hdrMode == 3) && fmtFlags.isPq));
+        const bool wantPq = gamehdr::DesiredOutputPq(s, fmtFlags, legacyWantPq);
         if (fmtFlags.isScRgb) {
             outputPq_ = false;
             outputColorSpaceInit_ = true;
-        } else if (!outputColorSpaceInit_ || wantPq != outputPq_) {
+            nextColorRetry_ = 0;
+        } else if (!outputColorSpaceInit_ || wantPq != lastRequestedPq_ ||
+                   (wantPq != outputPq_ && GetTickCount64() >= nextColorRetry_)) {
+            lastRequestedPq_ = wantPq;
             bool ok = hooks::SetAllSwapChainsColorSpace(wantPq);
             if (ok) {
                 outputPq_ = wantPq;
@@ -723,12 +731,13 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
                 logg::Write("HDR output: request %s unavailable; keeping current %s output",
                             wantPq ? "HDR10 PQ" : "SDR", outputPq_ ? "HDR10 PQ" : "SDR");
             }
+            nextColorRetry_ = ok ? 0 : GetTickCount64()+2000;
             outputColorSpaceInit_ = true;
             logg::Write("HDR output: %s (input %s, mode %d)", outputPq_ ? "HDR10 PQ" : "SDR",
                         fmtFlags.isPq ? "HDR10 PQ" : "SDR", hdrMode);
         }
         fmtFlags.outputPq = outputPq_;
-        if (!fmtFlags.isScRgb && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
+        if (!fmtFlags.isScRgb && wantPq==outputPq_ && (hooks::ColorSpaceDirty() || ++colorSpaceTick_ >= 600)) {
             colorSpaceTick_ = 0;
             if (!hooks::ColorSpaceMatches(outputPq_) && !hooks::SetAllSwapChainsColorSpace(outputPq_)) {
                 outputPq_ = CurrentOutputIsPq(swapChain, fmtFlags.isPq);
@@ -738,6 +747,7 @@ void D3D11Renderer::DrawPasses(ID3D11DeviceContext* ctx, IDXGISwapChain* swapCha
         hooks::SetHdrContainerState(fmtFlags.colorSpaceKnown, fmtFlags.isPq, outputPq_, fmtFlags.isTenBit,
                                     fmtFlags.displayHdr, fmtFlags.isScRgb);
     }
+    gamehdr::UpdatePath(fmtFlags, s.hdrMode);
 
     // --- baked static grade LUT + user LUT refresh ---------------------------
     const bool linearSpaceShader = outputPq_ || fmtFlags.isScRgb || (fmtFlags.isSrgbUnorm && s.srgbInput);
@@ -1382,8 +1392,15 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
 Renderer* CreateD3D11Renderer(IDXGISwapChain*, ID3D11Device*)
 {
     filter::SetGpuTimingSupported(true);
+    gamehdr::SetBackendApi(static_cast<int>(RenderApi::D3D11));
     return new D3D11Renderer();
 }
 
+extern "C" __declspec(dllexport) BOOL CameraFilters_Draw11(ID3D11DeviceContext* ctx,
+    ID3D11PixelShader* expected,ID3D11PixelShader* replacement,ID3D11Buffer* params,
+    UINT slot,DXGI_FORMAT format,UINT count,UINT first)
+{
+    return dx11_adapter::draw(ctx,expected,replacement,params,slot,format,count,first);
+}
 } // namespace render
 } // namespace cfx

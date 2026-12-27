@@ -1,0 +1,37 @@
+{
+  "schema": 1,
+  "id": "mafiade",
+  "title": "mafiade (lab only, no scene HDR)",
+  "version": "beta.50",
+  "api": "d3d11",
+  "exe_names": [
+    "mafiadefinitiveedition.exe"
+  ],
+  "verified": false,
+  "status": "pilot",
+  "level": 3,
+  "capabilities": {
+    "game_hdr": true,
+    "handles_tonemap": false,
+    "shader_replacements": true,
+    "dx11_auto": true
+  },
+  "shaders": [
+    {
+      "id": "videos2_0x00D96EAE",
+      "file": "shaders/videos2_0x00D96EAE.cso",
+      "hash": "crc32:00d96eae",
+      "enabled": true,
+      "stage": "ps",
+      "params_register": -1,
+      "params_space": 0,
+      "source_slot": 0,
+      "target_format": "R16G16B16A16_FLOAT",
+      "tested_sha256": "8a24f3b4b69b17a511849d88a863272b57112f8f6ac82ebce751f291fef169f9",
+      "status": "converted"
+    }
+  ],
+  "settings": [],
+  "resource_rules": [],
+  "notes": "Lab only: video/copy pass, synthetic hash. No scene HDR. RenoDX b3ed369424f77005afe8e43825506f4f8ace7cf9, Copyright (C) 2023 Carlos Lopez, MIT."
+}

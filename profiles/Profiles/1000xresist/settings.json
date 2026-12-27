@@ -1,0 +1,25 @@
+{
+  "schema": 1,
+  "profile": "1000xresist",
+  "values": {
+    "toneMapType": 2.0,
+    "toneMapPeakNits": 1000.0,
+    "toneMapGameNits": 203.0,
+    "toneMapUINits": 203.0,
+    "toneMapHueCorrection": 100.0,
+    "colorGradeExposure": 1.0,
+    "colorGradeHighlights": 50.0,
+    "colorGradeShadows": 50.0,
+    "colorGradeContrast": 50.0,
+    "colorGradeSaturation": 50.0,
+    "colorGradeBlowout": 50.0,
+    "colorGradeFlare": 50.0,
+    "colorGradeLUTStrength": 100.0,
+    "fxBloom": 50.0,
+    "fxVignette": 50.0,
+    "fxLensFlare": 50.0,
+    "fxFilmGrain": 50.0,
+    "fxNoise": 50.0,
+    "fxChroma": 50.0
+  }
+}

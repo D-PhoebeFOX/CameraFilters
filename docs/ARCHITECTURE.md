@@ -217,3 +217,23 @@ TTFFontPath=C:\Windows\Fonts\msyh.ttc   ; or Yu Gothic / Meiryo / SimHei
 and asks for a restart. Until then the tab stays English, so it never draws
 missing-glyph boxes. A 2-second guard restores the path if OptiScaler resets it
 to `auto` while saving its config.
+
+## Game HDR (v5.0.0)
+
+- src/json_lite.* - minimal JSON parser/writer used by profile files.
+- src/profile.* - profile package schema (settings, shader rules, resource
+  upgrade rules), JSON conversion, validation, discovery, glob/module game
+  detection and settings.json persistence.
+- src/game_hdr.* - HDR work modes (Auto/Universal/Game/Native), conflict
+  scanning, native-HDR protection, output-PQ policy, settings-only fallback
+  mapping and diagnostics. Called from FillCB, the three renderers, main.cpp
+  and both menus.
+- src/game_hdr_d3d12.* - DX12 runtime: root-signature CBV mapping, PS hash
+  matched replacement PSOs, per-draw GameHdrParams root-CBV override/restore,
+  SRV/UAV/RTV view remap hooks, upload ring and per-frame stats.
+- src/resource_upgrade.* - pure resource upgrade rule engine plus the
+  upgraded-resource registry used by depth_capture.cpp creation hooks and the
+  DX12 view hooks.
+- profiles/ - bundled RenoDX-derived profile packages + import report;
+  	ools/renodx_importer.py regenerates them; details in
+  docs/GAME_HDR_5.0.0.md.

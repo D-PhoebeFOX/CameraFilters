@@ -9,6 +9,16 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
+## 5.0.0 游戏级 HDR
+
+下载 **CameraFilters-v5.0.0-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。
+
+- 内置 134 个可选原生 RenoDX 模块，125 个提供参数接口。通过 WARP 合成回读，不代表 134 款游戏已实机验证。支持模组的游戏中，匹配后可在 Camera Filters 选择“下次启动试用原生 RenoDX”并重启。多数原生模块会暂停普通滤镜。终末地主后处理和 Vulkan 未确认。
+- 出现偏色、黑屏或没命中时，点“反馈 / 采集绘制信息（60 秒）”，复现后点“定位反馈文件”。只生成本地文本，请检查后手动提交到 GitHub Issues，注明版本、图形接口和复现步骤。无原生挂接时仅能提供有限诊断。
+- 如无法启动，退出游戏后删除 CameraFilters/Native82/对应游戏ID/enable.flag。
+
+[安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)
+
 ## 3.0 新增
 
 - **完整审查修复**：已修复独立 v2.2.1 代码审查
@@ -48,7 +58,7 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 | 最坏纹理采样 | 约 63 次/像素（四面体 LUT），只计算已启用的效果 |
 | 分发 | **单个 ASI，约 3.0 MB，无额外 DLL** |
 | 每帧分配 | **0** —— 管线、堆、纹理只在初始化和改分辨率时创建 |
-| 离线测试 | **61/61 PASS**（`tools\run_tests.bat`） |
+| 离线测试 | **85/85 PASS**（`tools\run_tests.bat`） |
 | 宿主集成 | OptiScaler **Plugin API v3** + 经典 ASI 回退 |
 
 > **界面语言：英文 / 简体中文 / 日本語。** 标签页默认跟随 Windows 显示语言，
@@ -257,9 +267,7 @@ Microsoft DirectX-Headers（MIT）、Khronos Vulkan-Headers（Apache-2.0/MIT）�
 OptiScaler Plugin SDK 头文件（MIT）。完整文本在
 [`LICENSES/`](LICENSES/README.md)。
 
-**没有包含** OptiScaler 应用的 GPL 代码、OpenRR-ASI 代码、ReShade 代码或
-FidelityFX CAS 代码。OpenRR-ASI、ReShade、FidelityFX CAS 只作为设计参考；
-CJK 字体流程、效果顺序和 CAS shader 都是 CameraFilters 的独立实现。详见
+可选原生路径包含修改版 ReShade 运行时和 RenoDX 模块。详见
 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) 和
 [`CONTRIBUTORS.md`](CONTRIBUTORS.md)。
 

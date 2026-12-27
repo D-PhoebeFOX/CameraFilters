@@ -1,3 +1,13 @@
+## 5.0.0 Game HDR
+
+Extract **CameraFilters-v5.0.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
+
+- 134 optional native RenoDX modules passed synthetic WARP readback. 125 expose controls. In-game compatibility is unverified. Where mods are permitted, choose “Try native RenoDX on restart” if detected. Most native modules suspend regular filters. Endfield main post-processing and Vulkan are unconfirmed.
+- Collect 60 seconds of local HDR diagnostics in Camera Filters. Review the text before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.
+- For startup issues, close the game and remove CameraFilters/Native82/<game-id>/enable.flag.
+
+[安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)
+
 ## CameraFilters v4.1.2 (2026-12-21)
 
 - On an HDR desktop, native HDR10 and scRGB inputs skip the stock RenoDRT curve in automatic container mode. Customized RenoDRT settings and explicit SDR-in-HDR mode remain available.

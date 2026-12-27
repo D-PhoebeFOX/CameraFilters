@@ -23,11 +23,15 @@ set "RUN=build_tmp\testrun"
 echo Building test hosts...
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_tuning.cpp -o "%RUN%\test_tuning.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_cinematic.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\histogram.cpp ^
+    src\game_hdr.cpp src\profile.cpp src\json_lite.cpp src\logg.cpp ^
     -o "%RUN%\test_cinematic.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_d3d11_shaders.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
+    src\game_hdr.cpp src\profile.cpp src\json_lite.cpp src\logg.cpp ^
     -o "%RUN%\test_d3d11_shaders.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_perf.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp ^
     src\histogram.cpp src\lut.cpp src\perf_stats.cpp src\luminance_readback.cpp src\settings.cpp src\logg.cpp ^
+    src\game_hdr.cpp src\profile.cpp src\json_lite.cpp src\resource_upgrade.cpp ^
+    -I3rdparty\directx -include 3rdparty\directx\d3d12_mingw_uuid.h ^
     -o "%RUN%\test_perf.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_presets.cpp src\preset_store.cpp ^
     -o "%RUN%\test_presets.exe" || exit /b 1
@@ -35,6 +39,7 @@ g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_settings_bom.cpp src\settings.cpp ^
     -o "%RUN%\test_settings_bom.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -Isrc tools\test_shader_dump.cpp src\shader_tools.cpp ^
     src\settings.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\logg.cpp ^
+    src\game_hdr.cpp src\profile.cpp src\json_lite.cpp ^
     -o "%RUN%\test_shader_dump.exe" || exit /b 1
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_dynimports.cpp ^
@@ -52,6 +57,40 @@ g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
 g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -I3rdparty\directx ^
     -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_d3d12_pixels.cpp ^
     -o "%RUN%\test_d3d12_pixels.exe" -ld3d12 -ldxgi -ldxguid -luuid || exit /b 1
+
+rem ---- Game HDR system + DX12 runtime tests (v5.0.0) ----
+if exist "build_tmp\mh" rmdir /s /q "build_tmp\mh"
+mkdir "build_tmp\mh"
+for %%s in (buffer hook trampoline) do (
+    gcc -O2 -DNDEBUG -I3rdparty\minhook\include -I3rdparty\minhook\src -c 3rdparty\minhook\src\%%s.c -o build_tmp\mh\%%s.o || exit /b 1
+)
+for %%s in (hde32 hde64) do (
+    gcc -O2 -DNDEBUG -I3rdparty\minhook\include -I3rdparty\minhook\src -c 3rdparty\minhook\src\hde\%%s.c -o build_tmp\mh\%%s.o || exit /b 1
+)
+g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -Isrc -I3rdparty\directx -I3rdparty\minhook\include ^
+    -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_hdr_system.cpp ^
+    src\json_lite.cpp src\profile.cpp src\game_hdr.cpp src\resource_upgrade.cpp src\logg.cpp ^
+    -o "%RUN%\test_hdr_system.exe" || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -Isrc -I3rdparty\directx -I3rdparty\minhook\include ^
+    -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_d3d12_game_hdr.cpp ^
+    src\game_hdr_d3d12.cpp src\resource_upgrade.cpp src\profile.cpp src\game_hdr.cpp src\json_lite.cpp ^
+    src\depth_capture.cpp src\shader_cache.cpp src\settings.cpp src\logg.cpp ^
+    build_tmp\mh\buffer.o build_tmp\mh\hook.o build_tmp\mh\trampoline.o build_tmp\mh\hde32.o build_tmp\mh\hde64.o ^
+    -o "%RUN%\test_d3d12_game_hdr.exe" -ld3d12 -ldxgi -ldxguid -luuid || exit /b 1
+g++ -O2 -DNDEBUG -std=c++17 -D_WIN32_WINNT=0x0A00 -Isrc -I3rdparty\directx -I3rdparty\minhook\include ^
+    -include 3rdparty\directx\d3d12_mingw_uuid.h tools\test_ue_extended.cpp ^
+    src\game_hdr_d3d12.cpp src\resource_upgrade.cpp src\profile.cpp src\game_hdr.cpp src\json_lite.cpp ^
+    src\depth_capture.cpp src\shader_cache.cpp src\shaders_hlsl.cpp src\auto_exposure.cpp src\histogram.cpp ^
+    src\settings.cpp src\logg.cpp build_tmp\mh\buffer.o build_tmp\mh\hook.o build_tmp\mh\trampoline.o build_tmp\mh\hde32.o build_tmp\mh\hde64.o ^
+    -o "%RUN%\test_ue_extended.exe" -ld3d12 -ldxgi -ldxguid -luuid || exit /b 1
+
+set "IMPORTER_ARGS="
+if exist "%RUN%\importer_out" rmdir /s /q "%RUN%\importer_out"
+where python >nul 2>nul
+if not errorlevel 1 (
+    python tools\renodx_importer.py --upstream tools\testdata\renodx_mini --out "%RUN%\importer_out" --games demo >nul 2>&1
+    if not errorlevel 1 set "IMPORTER_ARGS=--importer-out importer_out"
+)
 
 copy /y "CameraFilters.asi" "%RUN%\CameraFilters.asi" >nul
 copy /y "CameraFilters.asi" "%RUN%\cfx_a.asi" >nul
@@ -117,6 +156,13 @@ call :run test_d3d12_pixels.exe "histogram" "d3d12_histogram"
 call :run test_d3d12_pixels.exe "histogram-hdr" "d3d12_histogram_hdr"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_d3d12_host.exe "" "d3d12_host"
+call :run test_hdr_system.exe "!IMPORTER_ARGS! --bundled-profiles ..\..\profiles" "hdr_system"
+call :run test_d3d12_game_hdr.exe "" "d3d12_game_hdr"
+call :run test_d3d12_game_hdr.exe "table" "d3d12_table"
+call :run test_ue_extended.exe "..\..\profiles\Profiles\ue_nte --nte" "ue_nte"
+call :run test_ue_extended.exe "..\..\profiles\Profiles\ue_waves --waves" "ue_waves"
+call :run test_ue_extended.exe "..\..\profiles\Profiles\silverpalace" "ue_extended"
+call :run test_ue_extended.exe "..\..\profiles\Profiles\silverpalace --trace" "ue_trace"
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_dup_host.exe "cfx_a.asi cfx_b.asi" "dup_host"
 

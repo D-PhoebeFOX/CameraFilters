@@ -1,0 +1,7 @@
+{
+  "id": "demo",
+  "title": "Demo Game",
+  "maintainers": ["Fixture Author"],
+  "status": "stable",
+  "deploy": { "steam_appid": 123456 }
+}

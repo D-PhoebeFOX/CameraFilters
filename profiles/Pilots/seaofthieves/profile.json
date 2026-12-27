@@ -1,0 +1,38 @@
+{
+  "schema": 1,
+  "id": "seaofthieves",
+  "title": "Sea of Thieves (UI pass only)",
+  "version": "beta.48",
+  "api": "d3d11",
+  "exe_names": [
+    "SoTGame.exe"
+  ],
+  "verified": false,
+  "status": "pilot",
+  "level": 3,
+  "capabilities": {
+    "game_hdr": true,
+    "handles_tonemap": false,
+    "shader_replacements": true,
+    "dx11_auto": true
+  },
+  "shaders": [
+    {
+      "id": "final_0x84B99833",
+      "file": "shaders/final_0x84B99833.cso",
+      "hash": "crc32:84b99833",
+      "enabled": true,
+      "stage": "ps",
+      "params_register": -1,
+      "params_space": 0,
+      "source_slot": 0,
+      "target_format": "R16G16B16A16_FLOAT",
+      "second_target_format": "R16G16B16A16_FLOAT",
+      "tested_sha256": "5be512baa1ee1d17aa053f74407e9b52eb81fd0b8bd1c5dcaa0ce8dda1238914",
+      "status": "converted"
+    }
+  ],
+  "settings": [],
+  "resource_rules": [],
+  "notes": "UI only. Requires two FP16 targets. WARP synthetic hash test only. RenoDX b3ed369424f77005afe8e43825506f4f8ace7cf9, Copyright (C) 2023 Carlos Lopez, MIT."
+}

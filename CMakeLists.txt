@@ -15,6 +15,11 @@ set(CFX_SOURCES
     src/vulkan_renderer.cpp
     src/render.cpp
     src/lut.cpp
+    src/json_lite.cpp
+    src/profile.cpp
+    src/game_hdr.cpp
+    src/game_hdr_d3d12.cpp
+    src/resource_upgrade.cpp
     src/menu.cpp
     src/opti_menu.cpp
     src/preset_store.cpp

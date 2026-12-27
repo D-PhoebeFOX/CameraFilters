@@ -1,5 +1,15 @@
 # RenoDX feature port status
 
+> **Update (v5.0.0, Game HDR):** the per-game shader replacement and resource
+> upgrade gaps listed below are now addressed for **verified DX12 profiles** by
+> the Game HDR system: RenoDX-derived profile packages under `profiles/Profiles/`,
+> a DX12 shader replacement/resource upgrade runtime, the RenoDX Importer and
+> the Game HDR panel. Unverified profiles, D3D11 and Vulkan still use the
+> generic present-pass controls (settings-only fallback). Full design, status
+> and limits: `docs/GAME_HDR_5.0.0.md`; attribution: `THIRD_PARTY/RenoDX/`.
+> Everything below this banner is the original v4.x port status and remains
+> accurate for the generic post-process path.
+
 Local status for the RenoDX/WuWa Enhancer controls shown in the reference
 screenshot. CameraFilters is a generic present-hook post-process, not a
 per-game UE shader replacement framework, so the port is split into
@@ -52,9 +62,10 @@ them without per-game reverse engineering.
 
 The useful generic additions are the ones that only need the final image:
 tone mapping, grading, LUT, bloom, grain, HUD protection and style presets.
-Those are now covered. Depth capture (see `BORROWED_IDEAS.md`) is the next
-feature that would unlock a real AO/DoF/sky-mask family without pretending to
-be Lumen or a material shader.
+Those are now covered, and depth capture (see `BORROWED_IDEAS.md`) is also in
+place. For game-level HDR, v5.0.0 adds the Game HDR profile system described at
+the top of this file; the remaining work is converting and validating individual
+game shaders, not a generic present-pass feature.
 
 None of this changes the fact that the earlier NTE frame-time rise was in the
 game's source frame, not in the filter's full-screen pass.

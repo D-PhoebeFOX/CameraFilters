@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "dmc5",
+  "title": "Devil May Cry 5 (DX11 PQ output only)",
+  "version": "beta.49",
+  "api": "d3d11",
+  "exe_names": [
+    "DevilMayCry5.exe"
+  ],
+  "verified": false,
+  "status": "pilot",
+  "level": 3,
+  "capabilities": {
+    "game_hdr": true,
+    "handles_tonemap": false,
+    "shader_replacements": true,
+    "dx11_auto": true,
+    "dx11_events": true,
+    "dx11_encoding": true
+  },
+  "shaders": [
+    {
+      "id": "ConvertRec2020PS_0x6AB2B106",
+      "file": "shaders/ConvertRec2020PS_0x6AB2B106.cso",
+      "hash": "crc32:6ab2b106",
+      "enabled": true,
+      "stage": "ps",
+      "params_register": -1,
+      "params_space": 0,
+      "source_slot": 0,
+      "target_format": "R10G10B10A2_UNORM",
+      "tested_sha256": "40d2b9e72ccd3ff613dcc32b2b4439e138478caca21dce30a5f4ebab7fd52771",
+      "status": "converted"
+    }
+  ],
+  "settings": [],
+  "resource_rules": [],
+  "notes": "HDR10 conversion only. Tested with synthetic input on WARP. RenoDX b3ed369424f77005afe8e43825506f4f8ace7cf9, Copyright (C) 2024 Musa Haji, MIT."
+}

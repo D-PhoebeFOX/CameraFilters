@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "profile": "seaofthieves",
+  "values": {
+    "toneMapPeakNits": 1000.0,
+    "toneMapGameNits": 203.0,
+    "toneMapUINits": 203.0,
+    "toneMapHueCorrection": 100.0
+  }
+}

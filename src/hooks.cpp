@@ -1,3 +1,4 @@
+#include "feedback_counts.h"
 // CameraFilters for OptiScaler - IAT hook + vtable swap implementation.
 // Captures D3D11/D3D12/Vulkan devices and dispatches frame work to the
 // matching renderer. All hooks chain through the previous value, so
@@ -25,9 +26,17 @@
 #include <vector>
 
 #include "hooks.h"
+#include "settings.h"
 #include "render.h"
 #include "depth_capture.h"
 #include "filter.h"
+#include "game_hdr.h"
+#include "dx11_adapter.h"
+#include "dx11_pair.h"
+#include "hdr_metrics.h"
+#include "dx11_events.h"
+#include "game_hdr_d3d12.h"
+#include "resource_upgrade.h"
 #include "logg.h"
 #include "opti_menu.h"
 #include "MinHook.h"
@@ -40,6 +49,7 @@ namespace cfx {
 namespace hooks {
 
 namespace {
+namespace auto11 {void flush(IDXGISwapChain*);}
 
 #ifndef IMAGE_ORDINAL_FLAG64
 #define IMAGE_ORDINAL_FLAG64 0x8000000000000000ULL
@@ -85,6 +95,7 @@ void* g_origPresentFn = nullptr;
 void* g_origPresent1Fn = nullptr; // IDXGISwapChain1::Present1 (vtable idx 22, flip-model)
 void* g_origResizeFn = nullptr;
 void* g_origResize1Fn = nullptr;     // IDXGISwapChain3::ResizeBuffers1 (used by UE5/XeFG)
+void* g_origGetBufferFn = nullptr;   // IDXGISwapChain::GetBuffer (vtable idx 9, UE proxy)
 void* g_origSetColorSpace1Fn = nullptr; // IDXGISwapChain3::SetColorSpace1 (vtable idx 38)
 void* g_origFactoryCreateSC = nullptr;
 void* g_origFactoryCreateSCHwnd = nullptr;
@@ -299,6 +310,7 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDXGISwapChain* This, UINT SyncInterval, U
             PerfTick();
             menu::PollHotkey();
             opti_menu::Tick();
+            auto11::flush(This);
             r->OnPresent(This);
         }
     }
@@ -324,6 +336,7 @@ HRESULT STDMETHODCALLTYPE Present1Hook(void* This, UINT SyncInterval, UINT Prese
             PerfTick();
             menu::PollHotkey();
             opti_menu::Tick();
+            auto11::flush(sc);
             r->OnPresent(sc);
         }
     }
@@ -341,11 +354,15 @@ HRESULT STDMETHODCALLTYPE ResizeBuffersHook(IDXGISwapChain* This, UINT BufferCou
     // D3D11/D3D12 ResizeBuffers fails with DXGI_ERROR_INVALID_CALL.
     if (render::Renderer* r = FindRendererFor(This))
         r->OnPreResize(This);
+    gamehdr::dx12::ReleaseSwapChainProxy(This);
 
     auto fn = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT)>(
         g_origResizeFn);
     HRESULT hr = fn ? fn(This, BufferCount, Width, Height, NewFormat, SwapChainFlags) : S_OK;
     if (SUCCEEDED(hr)) {
+        DXGI_SWAP_CHAIN_DESC output{};
+        if (SUCCEEDED(This->GetDesc(&output)))
+            resource_upgrade::ResizeOutput(This,output.BufferDesc.Width,output.BufferDesc.Height);
         InvalidateDisplayPeakNits();
         if (render::Renderer* r = FindRendererFor(This))
             r->OnResize(This);
@@ -362,15 +379,52 @@ HRESULT STDMETHODCALLTYPE ResizeBuffers1Hook(IDXGISwapChain* This, UINT BufferCo
 {
     if (render::Renderer* r = FindRendererFor(This))
         r->OnPreResize(This);
+    gamehdr::dx12::ReleaseSwapChainProxy(This);
 
     auto fn = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, UINT, UINT, DXGI_FORMAT, UINT,
                                                            const UINT*, IUnknown* const*)>(g_origResize1Fn);
     HRESULT hr = fn ? fn(This, BufferCount, Width, Height, NewFormat, SwapChainFlags, pCreationNodeMask, ppPresentQueue)
                     : S_OK;
     if (SUCCEEDED(hr)) {
+        DXGI_SWAP_CHAIN_DESC output{};
+        if (SUCCEEDED(This->GetDesc(&output)))
+            resource_upgrade::ResizeOutput(This,output.BufferDesc.Width,output.BufferDesc.Height);
         InvalidateDisplayPeakNits();
         if (render::Renderer* r = FindRendererFor(This))
             r->OnResize(This);
+    }
+    return hr;
+}
+
+// UE Extended experiment: while the Silver Palace proxy is armed the game's
+// GetBuffer receives an FP16 proxy texture. CameraFilters' present pass reads
+// the proxy and writes the real swap-chain back buffer (HDR10 PQ).
+HRESULT STDMETHODCALLTYPE GetBufferHook(IDXGISwapChain* This, UINT Buffer, REFIID riid, void** ppSurface)
+{
+    if (!g_origGetBufferFn)
+        return E_FAIL;
+    auto fn = reinterpret_cast<HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain*, UINT, REFIID, void**)>(g_origGetBufferFn);
+    const HRESULT hr = fn(This, Buffer, riid, ppSurface);
+    if (FAILED(hr) || !ppSurface || !*ppSurface || !This || gamehdr::dx12::GetBufferBypass())
+        return hr;
+    IUnknown* original = static_cast<IUnknown*>(*ppSurface);
+    ID3D12Resource* real = nullptr;
+    if (FAILED(original->QueryInterface(__uuidof(ID3D12Resource), reinterpret_cast<void**>(&real))) || !real)
+        return hr;
+    // The presenting swap chain may live on a different ID3D12Device than the
+    // first one captured; create the matching proxy on the swap chain's own device.
+    ID3D12Device* scDev = nullptr;
+    This->GetDevice(__uuidof(ID3D12Device), reinterpret_cast<void**>(&scDev));
+    auto* proxy = gamehdr::dx12::RetainProxyBuffer(This, Buffer, real, scDev);
+    if (scDev) scDev->Release();
+    real->Release();
+    if (!proxy) return hr;
+    void* surface = nullptr;
+    const HRESULT query = proxy->QueryInterface(riid, &surface);
+    proxy->Release();
+    if (SUCCEEDED(query) && surface) {
+        original->Release();
+        *ppSurface = surface;
     }
     return hr;
 }
@@ -480,6 +534,8 @@ void ResetSwapChainState(IDXGISwapChain* sc)
     delete staleRenderer;
     if (staleQueue)
         staleQueue->Release();
+    resource_upgrade::ForgetOutput(sc);
+    gamehdr::dx12::ReleaseSwapChainProxy(sc);
 }
 
 // Shared D3D12 device + per-swapchain queue capture used by both
@@ -502,7 +558,12 @@ void CaptureD3D12SwapChain(IUnknown* pDevice, IDXGISwapChain* sc, const char* ta
         logg::Write("CaptureD3D12SwapChain: no device");
         return;
     }
+    DXGI_SWAP_CHAIN_DESC output{};
+    if (sc && SUCCEEDED(sc->GetDesc(&output)))
+        resource_upgrade::ObserveOutput(sc,output.BufferDesc.Width,output.BufferDesc.Height);
     depth::InstallD3D12(d12);
+    gamehdr::SetBackendApi(static_cast<int>(RenderApi::D3D12));
+    gamehdr::dx12::Initialize(d12, g_settings);
 
     if (fromQueue && q12 && sc) {
         // Remember which queue this swap chain presents on. FG's secondary swap
@@ -618,6 +679,8 @@ HRESULT STDMETHODCALLTYPE FactoryCreateSwapChainForHwndHook(IDXGIFactory* This, 
     return hr;
 }
 
+#include "dx11_auto.inl"
+
 HRESULT WINAPI MyD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVER_TYPE DriverType, HMODULE Software,
                                                UINT Flags, const D3D_FEATURE_LEVEL* pFeatureLevels, UINT FeatureLevels,
                                                UINT SDKVersion, const DXGI_SWAP_CHAIN_DESC* pSwapChainDesc,
@@ -634,6 +697,7 @@ HRESULT WINAPI MyD3D11CreateDeviceAndSwapChain(IDXGIAdapter* pAdapter, D3D_DRIVE
     HRESULT hr = fn(pAdapter, DriverType, Software, Flags, pFeatureLevels, FeatureLevels, SDKVersion, pSwapChainDesc,
                     ppSwapChain, ppDevice, pFeatureLevel, ppImmediateContext);
     if (SUCCEEDED(hr)) {
+        auto11::install(ppDevice,ppImmediateContext);
         if (pSwapChainDesc && pSwapChainDesc->OutputWindow && !g_bootstrapping.load())
             menu::Init(pSwapChainDesc->OutputWindow);
         if (ppImmediateContext && *ppImmediateContext)
@@ -1396,6 +1460,17 @@ void HookSwapChainMethods(IDXGISwapChain* sc)
     } else if (present1) {
         logg::Write("Present1 == Present (no separate hook needed)");
     }
+    void* getBuffer = vt[9]; // IDXGISwapChain::GetBuffer
+    if (getBuffer && !g_origGetBufferFn) {
+        LPVOID tramp = nullptr;
+        if (MH_CreateHook(getBuffer, reinterpret_cast<void*>(&GetBufferHook), &tramp) == MH_OK) {
+            g_origGetBufferFn = tramp;
+            MH_EnableHook(getBuffer);
+            logg::Write("inline hook: IDXGISwapChain::GetBuffer (UE proxy)");
+        } else {
+            logg::Write("inline hook FAILED: IDXGISwapChain::GetBuffer");
+        }
+    }
     if (!g_origResizeFn) {
         LPVOID tramp = nullptr;
         if (MH_CreateHook(resize, reinterpret_cast<void*>(&ResizeBuffersHook), &tramp) == MH_OK) {
@@ -1493,6 +1568,7 @@ InlineTarget g_inlineTargets[] = {
     { L"dxgi.dll", "CreateDXGIFactory", reinterpret_cast<void*>(&MyCreateDXGIFactory), &g_origCreateDXGIFactory },
     { L"dxgi.dll", "CreateDXGIFactory1", reinterpret_cast<void*>(&MyCreateDXGIFactory1), &g_origCreateDXGIFactory1 },
     { L"dxgi.dll", "CreateDXGIFactory2", reinterpret_cast<void*>(&MyCreateDXGIFactory2), &g_origCreateDXGIFactory2 },
+    { L"d3d11.dll","D3D11CreateDevice",reinterpret_cast<void*>(&auto11::device),&auto11::origDevice },
     { L"d3d11.dll", "D3D11CreateDeviceAndSwapChain", reinterpret_cast<void*>(&MyD3D11CreateDeviceAndSwapChain),
       &g_origD3D11CreateDeviceAndSwapChain },
     // NOTE: d3d12.dll exports are deliberately NOT inline-hooked - patching
@@ -1515,8 +1591,12 @@ InlineTarget g_inlineTargets[] = {
     { L"vulkan-1.dll", "vkQueuePresentKHR", reinterpret_cast<void*>(&MyVkQueuePresentKHR), &g_origVkQueuePresentKHR },
 };
 
+std::atomic<bool> g_skipVulkanHooks{false};
 void InlineHookOne(InlineTarget& t, bool allowLoad)
 {
+    if (g_skipVulkanHooks.load(std::memory_order_relaxed) && wcscmp(t.dll,L"vulkan-1.dll")==0)
+        return;
+    if(t.hookFn==reinterpret_cast<void*>(&auto11::device) && !auto11::eligible()) return;
     HMODULE mod = GetModuleHandleW(t.dll);
     if (!mod) {
         if (!allowLoad)
@@ -1754,6 +1834,9 @@ bool Install(bool allowLoadModules)
         g_installed = true;
     }
 
+    auto11::configureProbe();
+    g_skipVulkanHooks.store(settings::GetBool("SkipVulkanHooks",false));
+    if(g_skipVulkanHooks.load()) logg::Write("Vulkan hooks disabled by SkipVulkanHooks");
     // Register the loader notification BEFORE scanning already-loaded modules
     // so a DLL loaded concurrently during Install() cannot slip through.
     g_dllHookEvent = CreateEventW(nullptr, FALSE, FALSE, nullptr);

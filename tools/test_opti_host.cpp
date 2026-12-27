@@ -61,7 +61,7 @@ bool Api_Checkbox(const char*, bool*) { ++g_widgetCalls; return false; }
 bool Api_SliderFloat(const char*, float* value, float, float, const char*)
 {
     ++g_widgetCalls;
-    if (strcmp(g_currentSection, "HDR (PQ)") == 0)
+    if (strcmp(g_currentSection, "HDR") == 0)
         ++g_hdrFineSliderCalls;
     if (value)
         *value += 0.01f;
