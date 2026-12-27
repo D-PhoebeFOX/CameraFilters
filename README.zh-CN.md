@@ -13,6 +13,8 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 请遵守游戏的第三方插件规则。本项目由社区独立维护。
 
+> **源码使用须保留署名，仅限非商业用途。** [查看许可](LICENSE)
+
 ## 5.0.1 游戏级 HDR
 
 ASI 使用临时自签名，Windows 可能显示发布者不受信任，无需安装证书。
@@ -257,7 +259,11 @@ Vulkan 着色器已预编译（`shaders/vk/*.o`）；修改 `.glsl` 后运行
 
 ## 许可
 
-自 v5.0.1 起，维护者有权授权的 CameraFilters 原创内容采用 [MITNC-1.1](LICENSE) 源码可用协议。Anthropic 及其关联方符合协议规定的“被排除方”条件时，不获得本协议授权。此前授予的 [MIT 许可](LICENSES/MIT-CameraFilters-legacy.txt) 和第三方许可保持不变。
+本次修订起，有权授权的原创内容适用 [CameraFilters 署名与非商业许可 1.0](LICENSE)。商用须事先另获相关权利人的书面许可。Anthropic 及其关联方符合协议规定的排除条件时不获授权。历史 [MIT](LICENSES/MIT-CameraFilters-legacy.txt)、[MITNC-1.1](LICENSES/MITNC-1.1-legacy.txt) 授权和第三方许可保持不变。
+
+公开使用、集成或分发时，请在适用的 README、随附文档、下载页和软件的“关于”或“致谢”中明确标注来源，写明修改内容及日期，保留完整许可和附录。个人本地使用无需公开声明。付费整合包、收费安装、商业服务及企业内部用于经营的场景均需另获书面授权。
+
+> 本项目使用了 D-PhoebeFOX 及贡献者开发的 CameraFilters · https://github.com/D-PhoebeFOX/CameraFilters
 
 随附组件保留各自许可证：Dear ImGui（MIT）、MinHook（BSD-2-Clause）、
 Microsoft DirectX-Headers（MIT）、Khronos Vulkan-Headers（Apache-2.0/MIT）、

@@ -1,6 +1,6 @@
 # Third-party license texts
 
-Original CameraFilters material is now covered by MITNC-1.1 where applicable; see [`../LICENSE`](../LICENSE).
+Original CameraFilters material is now covered by the CameraFilters Attribution and NonCommercial License 1.0 where applicable; see [`../LICENSE`](../LICENSE).
 
 ## Bundled / vendored components
 
@@ -15,7 +15,7 @@ Original CameraFilters material is now covered by MITNC-1.1 where applicable; se
 
 ## Optional native components in the Windows release
 
-The full ZIP includes a [modified ReShade runtime](https://github.com/crosire/reshade/tree/4a50d1eddace85734871d91792ff214f13f66c01) (BSD-3-Clause) and [RenoDX modules](https://github.com/clshortfuse/renodx/tree/b3ed369424f77005afe8e43825506f4f8ace7cf9) (MIT). Keep the complete `CameraFilters/Native82/licenses/` directory with those binaries, including the dependency notices. The source tree also carries copies of the ReShade and RenoDX notices in `LICENSES/`. MITNC-1.1 does not replace these upstream licenses.
+The full ZIP includes a [modified ReShade runtime](https://github.com/crosire/reshade/tree/4a50d1eddace85734871d91792ff214f13f66c01) (BSD-3-Clause) and [RenoDX modules](https://github.com/clshortfuse/renodx/tree/b3ed369424f77005afe8e43825506f4f8ace7cf9) (MIT). Keep the complete `CameraFilters/Native82/licenses/` directory with those binaries, including the dependency notices. The source tree also carries copies of the ReShade and RenoDX notices in `LICENSES/`. The project license does not replace these upstream licenses.
 
 The vendored folders also contain their own `LICENSE` / `LICENSE.txt` copies
 where the upstream project uses that layout.

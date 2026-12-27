@@ -1,6 +1,6 @@
 # Credits and design references
 
-From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
+Eligible original work in this revision uses the [CameraFilters Attribution and NonCommercial License 1.0](LICENSE). Commercial use requires separate prior written permission. Anthropic and its affiliates receive no rights when they meet the incorporated Excluded Party criteria. Previous [MIT](LICENSES/MIT-CameraFilters-legacy.txt) and [MITNC-1.1](LICENSES/MITNC-1.1-legacy.txt) grants and third-party licenses remain unchanged.
 
  This page records the projects
 and people whose **ideas, APIs or techniques** shaped it. Unless a component is

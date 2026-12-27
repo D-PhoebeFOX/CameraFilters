@@ -6,7 +6,7 @@
 
 ## Source and build
 
-1. Review upstream revisions, changes to bundled code and license notices. Check the rights to redistribute each new asset. Preserve prior MIT and third-party notices. Keep the MITNC-1.1 text and SPDX identifier intact.
+1. Review upstream revisions, changes to bundled code and license notices. Check the rights to redistribute each new asset. Preserve prior MIT and third-party notices. Include the complete current LICENSE and LICENSES/MITNC-1.1-legacy.txt. Keep both SPDX identifiers intact and display the required credit in distribution materials.
 2. Align both macros in `src/version.h` with the changelog, both READMEs and release notes. Run `python tools/check_release.py` (Python 3.10+).
 3. From a clean checkout on Windows x64 run `build_mingw.bat` or `build_msvc.bat` from the x64 developer prompt. Run `tools/run_tests.bat` with MinGW-w64. Require exit 0, a nonempty test suite and zero failures. Review CI logs for skipped tests.
 4. For a self-signed build run the command below once **before** grading. It creates a temporary signing key. Do not distribute private keys, install a trust root or describe this as a trusted publisher signature.

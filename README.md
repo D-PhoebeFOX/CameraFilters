@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/D-PhoebeFOX/CameraFilters?sort=semver)](https://github.com/D-PhoebeFOX/CameraFilters/releases)
 [![Build](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml/badge.svg)](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml)
-[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
+[![License: CameraFilters BY-NC](https://img.shields.io/badge/CameraFilters-Attribution%20%2B%20NonCommercial-red.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)](#requirements)
 [![Backends](https://img.shields.io/badge/backends-D3D11%20%7C%20D3D12%20%7C%20Vulkan-green)](#compatibility)
 
@@ -17,6 +17,8 @@ to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 [Download](https://github.com/D-PhoebeFOX/CameraFilters/releases/latest) · [Report an issue](https://github.com/D-PhoebeFOX/CameraFilters/issues/new/choose) · [Security & checksums](SECURITY.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
 
 Use only where game rules allow third-party plugins. This is an independent community project.
+
+> **Source reuse requires attribution and is limited to noncommercial purposes.** [Terms](LICENSE)
 
 ## 5.0.1 Game HDR
 
@@ -389,7 +391,11 @@ See [`CREDITS.md`](CREDITS.md) for the full acknowledgements and
 
 ## License
 
-From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
+Eligible original work in this revision uses the [CameraFilters Attribution and NonCommercial License 1.0](LICENSE). Commercial use requires separate prior written permission. Anthropic and its affiliates receive no rights when they meet the incorporated Excluded Party criteria. Previous [MIT](LICENSES/MIT-CameraFilters-legacy.txt) and [MITNC-1.1](LICENSES/MITNC-1.1-legacy.txt) grants and third-party licenses remain unchanged.
+
+For public reuse, include this credit in the README, distribution documentation, download page and About or Credits view where applicable. State what changed and when. Include the full license and its referenced appendix.
+
+> Uses CameraFilters by D-PhoebeFOX and contributors · https://github.com/D-PhoebeFOX/CameraFilters
 
 Bundled components keep their own licenses: Dear ImGui (MIT), MinHook
 (BSD-2-Clause), Microsoft DirectX-Headers (MIT), Khronos Vulkan-Headers

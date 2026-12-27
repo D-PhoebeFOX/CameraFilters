@@ -1,6 +1,6 @@
 # Third-party notices
 
-From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
+Eligible original work in this revision uses the [CameraFilters Attribution and NonCommercial License 1.0](LICENSE). Commercial use requires separate prior written permission. Anthropic and its affiliates receive no rights when they meet the incorporated Excluded Party criteria. Previous [MIT](LICENSES/MIT-CameraFilters-legacy.txt) and [MITNC-1.1](LICENSES/MITNC-1.1-legacy.txt) grants and third-party licenses remain unchanged.
 Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 
 ## Bundled / vendored components
@@ -18,14 +18,14 @@ Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 
 ## Optional native components in the Windows release
 
-The full ZIP includes a [modified ReShade runtime](https://github.com/crosire/reshade/tree/4a50d1eddace85734871d91792ff214f13f66c01) (BSD-3-Clause) and [RenoDX modules](https://github.com/clshortfuse/renodx/tree/b3ed369424f77005afe8e43825506f4f8ace7cf9) (MIT). Keep the complete `CameraFilters/Native82/licenses/` directory with those binaries, including the dependency notices. The source tree also carries copies of the ReShade and RenoDX notices in `LICENSES/`. MITNC-1.1 does not replace these upstream licenses.
+The full ZIP includes a [modified ReShade runtime](https://github.com/crosire/reshade/tree/4a50d1eddace85734871d91792ff214f13f66c01) (BSD-3-Clause) and [RenoDX modules](https://github.com/clshortfuse/renodx/tree/b3ed369424f77005afe8e43825506f4f8ace7cf9) (MIT). Keep the complete `CameraFilters/Native82/licenses/` directory with those binaries, including the dependency notices. The source tree also carries copies of the ReShade and RenoDX notices in `LICENSES/`. The project license does not replace these upstream licenses.
 
 The vendored folders also contain their upstream `LICENSE` / `LICENSE.txt`
 copies.
 
 ## License scope (what is and is not included)
 
-- **CameraFilters original code**: MITNC-1.1 where applicable (see `LICENSE`).
+- **CameraFilters original code**: the CameraFilters Attribution and NonCommercial License 1.0 where applicable (see `LICENSE`).
 - **OptiScaler**: the application is GPL-3.0, but **no GPL code is included**.
   Only the separately MIT-licensed Plugin SDK header is vendored, with its
   `SPDX-License-Identifier: MIT` and copyright notice retained.

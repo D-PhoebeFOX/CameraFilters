@@ -29,7 +29,8 @@ def check_docs():
             link = (path.parent / target).resolve()
             require(link.is_relative_to(ROOT) and link.exists(), f"{path.name}: broken link {target}")
         if path.parent == ROOT and path.name in {"README.md", "README.zh-CN.md"}:
-            require(version in text and "MITNC-1.1" in text, f"Stale metadata in {path.name}")
+            require(version in text and "D-PhoebeFOX" in text and "[MITNC-1.1](LICENSES/MITNC-1.1-legacy.txt)" in text, f"Stale metadata in {path.name}")
+    require("LicenseRef-CameraFilters-BY-NC-1.0" in (ROOT / "LICENSE").read_text(encoding="utf-8"), "Check license metadata")
     return version
 
 
@@ -48,7 +49,7 @@ def check_zip(path, version):
         require(z.testzip() is None, "Corrupt archive")
         require(version.encode() in z.read("CameraFilters.asi"), "ASI version mismatch")
         require(z.getinfo("CameraFilters/GameHDR.cfpak").file_size > 0, "Empty game database")
-        for name in ["LICENSE", "LICENSES/MIT-CameraFilters-legacy.txt", "LICENSES/MIT-RenoDX.txt",
+        for name in ["LICENSE", "LICENSES/MITNC-1.1-legacy.txt", "LICENSES/MIT-CameraFilters-legacy.txt", "LICENSES/MIT-RenoDX.txt",
                      "LICENSES/BSD-2-Clause-MinHook.txt", "THIRD_PARTY_NOTICES.md"]:
             data = z.read("CameraFilters/" + name).replace(b"\r\n", b"\n")
             require(data == (ROOT / name).read_bytes().replace(b"\r\n", b"\n"), f"Stale {name}")
