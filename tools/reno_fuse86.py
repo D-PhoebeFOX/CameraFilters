@@ -11,6 +11,12 @@ def once(s,x,y):
     if s.count(x)!=1:raise ValueError(x)
     return s.replace(x,y)
 
+def proxy_file(src):
+    paths=[src/(PROXY+'.ps_'+target+'.hlsl') for target in ('5_x','5_0','4_0')]
+    matches=[p for p in paths if p.is_file()]
+    if len(matches)!=1:raise ValueError('Unsupported or ambiguous DX11 proxy')
+    return matches[0]
+
 def build(game):
     src=n.UP/'src/games'/game
     folder=BASE/'fused'/game
@@ -24,7 +30,8 @@ def build(game):
     header=header[:i]+fields+header[i:]
     header=header.replace('#include "../../','#include "'+(n.UP/'src').as_posix()+'/')
     (folder/'shared.h').write_text(header)
-    proxy=(src/(PROXY+'.ps_5_x.hlsl')).read_text(encoding='utf-8-sig')
+    path=proxy_file(src)
+    proxy=path.read_text(encoding='utf-8-sig')
     draw=(n.UP/'src/shaders/draw.hlsl').read_text(encoding='utf-8-sig')
     i=draw.index('float3 SwapChainPass(float3 color, float2 position, Config config)')
     fn=draw[i:draw.index('\n}',i)+2].replace('SwapChainPass(', 'CF86Output(')
@@ -35,10 +42,12 @@ def build(game):
     proxy=once(proxy,'return renodx::draw::SwapChainPass(t0.Sample(s0, uv));',
         'return float4(renodx::draw::CF86Output(t0.Sample(s0, uv).rgb,uv,renodx::draw::BuildConfig()),1);')
     (folder/'proxy.hlsl').write_text(proxy)
-    for i in [0,1]:
-        key=PROXY+'_dx1'+str(i+1)
+    dual=path.name.endswith('5_x.hlsl')
+    for i in ([0,1] if dual else [0]):
+        major='4' if path.name.endswith('4_0.hlsl') else '5'
+        key=PROXY+('_dx1'+str(i+1) if dual else '')
         dest=embed/(key+'.cso')
-        sp.run(['fxc','-T','ps_5_'+str(i),'-E','main','-O3','-Qstrip_reflect','-D__SHADER_TARGET_MAJOR=5','-D__SHADER_TARGET_MINOR='+str(i),'-DNDEBUG','-Fo',str(dest),'proxy.hlsl'],cwd=folder,check=True)
+        sp.run(['fxc','-T','ps_'+major+'_'+str(i),'-E','main','-O3','-Qstrip_reflect','-D__SHADER_TARGET_MAJOR='+major,'-D__SHADER_TARGET_MINOR='+str(i),'-DNDEBUG','-Fo',str(dest),'proxy.hlsl'],cwd=folder,check=True)
         data=dest.read_bytes()
         (embed/(key+'.h')).write_text('#pragma once\n#include <array>\ninline constexpr std::array<unsigned char,'+str(len(data))+'> __'+key+'={'+','.join(map(str,data))+'};\n')
     code=(original/'adapter.cpp').read_text(encoding='utf8')

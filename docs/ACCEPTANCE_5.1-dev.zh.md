@@ -11,9 +11,11 @@
 ## 2 渲染与参数
 
 - 134 个原生模块独立进程 WARP 注册、独占、回读、退出通过，125 个返回可用参数。原始与集成运行时对比使用合成着色器匹配及测试运行时，无法证明真实场景命中。
-- 15 个模块提供降低饱和度、暖色 LUT、锐化及局部辉光。原有 endfield 和 tempopo。新增通过中性输出对比和调节复位的 13 个如下。
+- 22 个模块提供降低饱和度、暖色 LUT、锐化及局部辉光。原有 endfield 和 tempopo。新增通过中性输出对比和调节复位的 20 个如下。
 
-  clairobscur_expedition33、borderlandsgotyenhanced、dirtrally2、dyinglight2、eternights、gatesofhell、gfl2、journey、madmax、maxpayne3、nfstr、oblivionremastered、sniperelite4。
+  clairobscur_expedition33、borderlandsgotyenhanced、dirtrally2、dyinglight2、eternights、gatesofhell、gfl2、journey、madmax、maxpayne3、nfstr、oblivionremastered、sniperelite4、fallout4、aisomniumfiles、batmanak、citizensleeper2、gbfrelink、thewitness、tunic。
+
+  对单一 ps_4_0、ps_5_0 和双目标 ps_5_x 分别编译。对比上游原始代理和融合代理，按声明的 DX11 常量缓冲槽绑定。未将 DX12 专用代理按 DX11 合格计入。
 
 - nioh3 的上游管线布局回调仅接受 DX12，现有 DX11 合成事件测试四项无变化，不能据此判断参数布局，已保留原模块。未证明各游戏 UI 保护、HDR10/scRGB 实际输出、帧生成、黑屏闪烁及稳定性。新增 134 个模块共 2229 条 CRC 索引。依据文件名推测阶段，每 90 次 Present 抽样并在 5 秒后过期。可能漏掉低频阶段。
 - 原生参数搜索支持标签、内部键名和已有中文翻译。下拉框限制在协议允许的 24 项以内。9 个模块未返回可调参数，其中存在上游无设置、仅链接按钮、未注册设置等情况。仍需覆盖可调项、三语翻译、分组重置和设置迁移验证。

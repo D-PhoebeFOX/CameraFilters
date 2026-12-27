@@ -7,7 +7,7 @@
 | 1000xresist | 1000xRESIST.exe | 17 | 其他代理入口 | 通过 |
 | absolum | Absolum.exe | 7 | 其他代理入口 | 通过 |
 | acecombat7 | Ace7Game.exe | 12 | 无独立代理源码 | 通过 |
-| aisomniumfiles | AI_TheSomniumFiles.exe | 9 | 其他代理入口 | 通过 |
+| aisomniumfiles | AI_TheSomniumFiles.exe | 13 | 四项融合 | 通过 |
 | angerfoot | Anger Foot.exe | 8 | 无独立代理源码 | 通过 |
 | animalwell | ANIMAL WELL.exe | 11 | 其他代理入口 | 通过 |
 | artofrally | artofrally.exe | 9 | 无独立代理源码 | 通过 |
@@ -18,7 +18,7 @@
 | atlasfallen | AtlasFallen.exe | 9 | 其他代理入口 | 通过 |
 | avowed | Avowed-Win64-Shipping.exe | 6 | 无独立代理源码 | 通过 |
 | baldursgate3 | bg3_dx11.exe | 13 | 无独立代理源码 | 通过 |
-| batmanak | BatmanAK.exe | 23 | 其他代理入口 | 通过 |
+| batmanak | BatmanAK.exe | 27 | 四项融合 | 通过 |
 | betonbrutal | BetonBrutal.exe | 11 | 无独立代理源码 | 通过 |
 | beyondblue | BeyondBlue.exe | 9 | 无独立代理源码 | 通过 |
 | bioshock | BioShockHD.exe | 4 | 无独立代理源码 | 通过 |
@@ -27,7 +27,7 @@
 | borderlands4 | Borderlands4-Win64-Shipping.exe | 19 | 无独立代理源码 | 通过 |
 | borderlandsgotyenhanced | BorderlandsGOTY.exe | 18 | 四项融合 | 通过 |
 | callistoprotocol | TheCallistoProtocol-Win64-Shipping.exe | 16 | 需 DX12 布局验证 | 通过 |
-| citizensleeper2 | Citizen Sleeper 2.exe | 12 | 其他代理入口 | 通过 |
+| citizensleeper2 | Citizen Sleeper 2.exe | 16 | 四项融合 | 通过 |
 | clairobscur_expedition33 | SandFall-Win64-Shipping.exe | 11 | 四项融合 | 通过 |
 | cp2077 | Cyberpunk2077.exe | 28 | 无独立代理源码 | 通过 |
 | dai | DragonAgeInquisition.exe | 10 | 其他代理入口 | 通过 |
@@ -51,7 +51,7 @@
 | elitedangerous | EliteDangerous64.exe | 14 | 其他代理入口 | 通过 |
 | endfield | Endfield.exe | 25 | 四项融合 | 通过 |
 | eternights | Eternights.exe | 13 | 四项融合 | 通过 |
-| fallout4 | Fallout4.exe | 13 | 其他代理入口 | 通过 |
+| fallout4 | Fallout4.exe | 17 | 四项融合 | 通过 |
 | fallout76 | Fallout76.exe | 22 | 其他代理入口 | 通过 |
 | farcry5 | FarCry5.exe | 14 | 无独立代理源码 | 通过 |
 | farcry6 | FarCry6.exe | 12 | 无独立代理源码 | 通过 |
@@ -61,7 +61,7 @@
 | ffxv | ffxv_s.exe | 11 | 无独立代理源码 | 通过 |
 | ffxvi | ffxvi.exe | 16 | 无独立代理源码 | 通过 |
 | gatesofhell | GatesOfHell.exe | 13 | 四项融合 | 通过 |
-| gbfrelink | granblue_fantasy_relink.exe | 7 | 其他代理入口 | 通过 |
+| gbfrelink | granblue_fantasy_relink.exe | 11 | 四项融合 | 通过 |
 | gfl2 | GF2_Exilium.exe | 13 | 四项融合 | 通过 |
 | ghostwiretokyo | GWT-Win64-Shipping.exe | 17 | 无独立代理源码 | 通过 |
 | gow2018 | GoW.exe | 15 | 无独立代理源码 | 通过 |
@@ -126,10 +126,10 @@
 | thesurge | TheSurge.exe | 12 | 其他代理入口 | 通过 |
 | thetownoflight | TheTownOfLight.exe | 5 | 无独立代理源码 | 通过 |
 | thewitcher3 | witcher3.exe | 10 | 无独立代理源码 | 通过 |
-| thewitness | witness64_d3d11.exe | 10 | 其他代理入口 | 通过 |
+| thewitness | witness64_d3d11.exe | 14 | 四项融合 | 通过 |
 | tlou2 | tlou-ii.exe | 7 | 无独立代理源码 | 通过 |
 | tombraider2013 | TombRaider.exe | 17 | 无独立代理源码 | 通过 |
-| tunic | TUNIC.exe | 11 | 其他代理入口 | 通过 |
+| tunic | TUNIC.exe | 15 | 四项融合 | 通过 |
 | unchartedlotc | tll.exe | 未见设置注册 | 无独立代理源码 | 通过 |
 | valheim | valheim.exe | 10 | 无独立代理源码 | 通过 |
 | vrising | VRising.exe | 10 | 无独立代理源码 | 通过 |

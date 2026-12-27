@@ -1,5 +1,6 @@
-"""WARP comparison of the actual original and fused PS bytecode at b13."""
+"""WARP comparison of the actual original and fused PS bytecode at the declared DX11 constant buffer slot."""
 from reno_fuse86 import BASE, GAMES, PROXY, n
+import re
 import subprocess as sp
 from pathlib import Path
 
@@ -15,7 +16,10 @@ def test(game):
         sample[4*i+2]=i==6?2.f:.1f;
         sample[4*i+3]=1;
     }''').replace('{sample,16,16}','{sample,64,256}').replace('a=0.5;b=1;', 'a=b=float4(.375,.375,0,0);')
-    src=src.replace('PSSetConstantBuffers(0','PSSetConstantBuffers(13')
+    shared=(root/'shared.h').read_text(encoding='utf-8-sig')
+    slots=set(re.findall(r'register\(b(\d+)\s*\)',shared))
+    if len(slots)!=1:raise ValueError('Ambiguous DX11 cbuffer slot')
+    src=src.replace('PSSetConstantBuffers(0','PSSetConstantBuffers('+slots.pop())
     src='#include "shared.h"\n#include <vector>\n#include <cstring>\n'+src
     src+=r"""
     ID3D11PixelShader *ps[2]{};
@@ -67,9 +71,14 @@ def test(game):
         p.swap_chain_encoding_color_space=mode?0:1;
         p.swap_chain_clamp_color_space=-1;
         p.swap_chain_decoding=0;''' if custom else '')
+    if 'float toneMapPeakNits;' in shared:
+        for key,field in zip(('peak_white_nits','diffuse_white_nits','graphics_white_nits','tone_map_type','tone_map_exposure'),
+                             ('toneMapPeakNits','toneMapGameNits','toneMapUINits','toneMapType','colorGradeExposure')):
+            src=src.replace('p.'+key,'p.'+field)
     (root/'pixels.cpp').write_text(src)
     sp.run(['g++','-O2','-static','-std=c++17','-I'+str(n.ROOT/'src'),'pixels.cpp','-o','pixels.exe','-ld3d11','-ld3dcompiler','-ldxguid'],cwd=root,check=True)
     shader=Path('embed')/(PROXY+'_dx11.cso')
+    if not (BASE/'batch'/game/shader).exists():shader=Path('embed')/(PROXY+'.cso')
     sp.run([root/'pixels.exe',BASE/'batch'/game/shader,root/shader],cwd=root,check=True)
 if __name__=='__main__':
     for g in GAMES:
