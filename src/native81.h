@@ -8,8 +8,48 @@
 namespace cfx::native81 {
 enum State { Standard, Starting, Native, Conflict, Failed };
 inline std::atomic<State> state{Standard};
+enum Reason { None, Missing, Integrity, Link, Config, Interrupted, RuntimeConflict, LoadError };
+inline std::atomic<Reason> reason{None};
+inline std::atomic<DWORD> lastError{0};
+inline bool fallback(Reason why,DWORD error=0){
+    lastError=error;
+    reason=why;
+    state=Standard;
+    return false;
+}
 inline std::wstring addon;
 inline HMODULE runtimeHandle=nullptr;
+using StatusFn=unsigned(*)(unsigned,unsigned,unsigned);
+inline StatusFn probe=nullptr;
+inline unsigned rules=0;
+inline HANDLE session=INVALID_HANDLE_VALUE;
+inline void cleanExit(){
+    if(session!=INVALID_HANDLE_VALUE){
+        DWORD written=0; BYTE clean=0;
+        WriteFile(session,&clean,1,&written,nullptr);
+        CloseHandle(session);
+        session=INVALID_HANDLE_VALUE;
+    }
+}
+inline bool beginSession(const std::wstring& base){
+    auto path=base+L"session51.dat";
+    session=CreateFileW(path.c_str(),GENERIC_READ|GENERIC_WRITE,0,nullptr,OPEN_ALWAYS,
+        FILE_ATTRIBUTE_NORMAL|FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
+    if(session==INVALID_HANDLE_VALUE)return fallback(Config,GetLastError());
+    BY_HANDLE_FILE_INFORMATION info{};
+    if(!GetFileInformationByHandle(session,&info)||info.nNumberOfLinks!=1||
+       (info.dwFileAttributes&FILE_ATTRIBUTE_REPARSE_POINT)||info.nFileSizeHigh||info.nFileSizeLow>1){
+        CloseHandle(session);session=INVALID_HANDLE_VALUE;return fallback(Config);
+    }
+    BYTE count=0;DWORD got=0;
+    bool ok=ReadFile(session,&count,1,&got,nullptr)&&SetFilePointer(session,0,nullptr,FILE_BEGIN)==0;
+    if(ok&&count>=2){CloseHandle(session);session=INVALID_HANDLE_VALUE;return fallback(Interrupted);}
+    ++count;
+    if(!ok||!WriteFile(session,&count,1,&got,nullptr)||got!=1||SetFilePointer(session,0,nullptr,FILE_BEGIN)!=0){
+        CloseHandle(session);session=INVALID_HANDLE_VALUE;return fallback(Config);
+    }
+    return true;
+}
 inline std::wstring candidate;
 inline std::atomic<bool> available{false};
 inline std::string candidateName(){
@@ -19,6 +59,8 @@ inline std::string candidateName(){
 }
 inline bool enableNext(){
     if(!available)return false;
+    if(state==Standard&&!DeleteFileW((candidate+L"session51.dat").c_str())&&GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
+    if(!DeleteFileW((candidate+L"loading.flag").c_str())&&GetLastError()!=ERROR_FILE_NOT_FOUND)return false;
     auto flag=candidate+L"enable.flag";
     HANDLE f=CreateFileW(flag.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(f!=INVALID_HANDLE_VALUE)CloseHandle(f);
@@ -26,8 +68,8 @@ inline bool enableNext(){
     return DeleteFileW((candidate+L"disable.flag").c_str())||GetLastError()==ERROR_FILE_NOT_FOUND;
 }
 inline bool requestStandardOnRestart(){
-    if(addon.empty())return false;
-    auto flag=addon.substr(0,addon.find_last_of(L'\\')+1)+L"disable.flag";
+    if(!available)return false;
+    auto flag=candidate+L"disable.flag";
     HANDLE h=CreateFileW(flag.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(h==INVALID_HANDLE_VALUE)return GetLastError()==ERROR_FILE_EXISTS;
     CloseHandle(h);
@@ -78,15 +120,17 @@ inline bool start(HMODULE own){
     auto shared=base+L"runtime\\ReShade-Addons.dll";
     base+=std::wstring(game)+L"\\";
     candidate=base;
-    available=GetFileAttributesW((base+game+L".addon64").c_str())!=INVALID_FILE_ATTRIBUTES;
+    available=true;
+    if(GetFileAttributesW((base+game+L".addon64").c_str())==INVALID_FILE_ATTRIBUTES ||
+       GetFileAttributesW(shared.c_str())==INVALID_FILE_ATTRIBUTES)return fallback(Missing,GetLastError());
     if(GetFileAttributesW((base+L"enable.flag").c_str())==INVALID_FILE_ATTRIBUTES ||
        GetFileAttributesW((base+L"disable.flag").c_str())!=INVALID_FILE_ATTRIBUTES)return false;
     addon=base+game+L".addon64";
-    if(GetFileAttributesW(shared.c_str())==INVALID_FILE_ATTRIBUTES ||
-       GetFileAttributesW(addon.c_str())==INVALID_FILE_ATTRIBUTES)return false;
+    const auto markerPath=base+L"loading.flag";
+    if(GetFileAttributesW(markerPath.c_str())!=INVALID_FILE_ATTRIBUTES)return fallback(Interrupted);
     if(!onlySelectedAddon(base,addon)||!digestMatches(addon,game,index)||!digestMatches(shared,L"_runtime",index)){
         OutputDebugStringW(L"CameraFilters: native files rejected, using standard path");
-        return false;
+        return fallback(Integrity);
     }
     state=Starting;
     std::wstring gameIni;
@@ -97,14 +141,14 @@ inline bool start(HMODULE own){
     gameIni+=L"ReShade.ini";
     if(otherRuntime() || GetEnvironmentVariableW(L"RESHADE_BASE_PATH_OVERRIDE",overridePath,512) ||
        GetPrivateProfileStringW(L"INSTALL",L"BasePath",L"",overridePath,512,gameIni.c_str())){
-        state=Conflict;
+        reason=RuntimeConflict;state=Conflict;
         return true;
     }
     const auto runtime=base+L"ReShade.asi";
     // Keep the ReShade base directory private to this game without duplicating its bytes.
     if(GetFileAttributesW(runtime.c_str())==INVALID_FILE_ATTRIBUTES &&
        !CreateHardLinkW(runtime.c_str(),shared.c_str(),nullptr)){
-        state=Failed;return true;
+        return fallback(Link,GetLastError());
     }
     auto identity=[](const std::wstring& path,BY_HANDLE_FILE_INFORMATION& id){
         HANDLE h=CreateFileW(path.c_str(),FILE_READ_ATTRIBUTES,FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_OPEN_REPARSE_POINT,nullptr);
@@ -114,7 +158,7 @@ inline bool start(HMODULE own){
     };
     BY_HANDLE_FILE_INFORMATION a{},b{};
     if(!identity(shared,a)||!identity(runtime,b)||a.dwVolumeSerialNumber!=b.dwVolumeSerialNumber ||
-       a.nFileIndexHigh!=b.nFileIndexHigh||a.nFileIndexLow!=b.nFileIndexLow){state=Failed;return true;}
+       a.nFileIndexHigh!=b.nFileIndexHigh||a.nFileIndexLow!=b.nFileIndexLow){return fallback(Link);}
     const auto config=base+L"ReShade.ini";
     HANDLE cfg=CreateFileW(config.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
     if(cfg!=INVALID_HANDLE_VALUE){
@@ -122,17 +166,39 @@ inline bool start(HMODULE own){
         DWORD bytes=0;
         bool ok=WriteFile(cfg,defaults,sizeof(defaults)-1,&bytes,nullptr)&&bytes==sizeof(defaults)-1;
         CloseHandle(cfg);
-        if(!ok){state=Failed;return true;}
+        if(!ok){DeleteFileW(config.c_str());return fallback(Config);}
     }
     for(const auto& file:{runtime,addon,config}){
-        if(GetFileAttributesW(file.c_str())==INVALID_FILE_ATTRIBUTES){
-            state=Failed;
-            return true;
+        DWORD attrs=GetFileAttributesW(file.c_str());
+        if(attrs==INVALID_FILE_ATTRIBUTES||(attrs&(FILE_ATTRIBUTE_DIRECTORY|FILE_ATTRIBUTE_REPARSE_POINT))){
+            return fallback(Config);
         }
     }
+    // An interrupted DLL initialization leaves the next launch in standard mode.
+    if(!beginSession(base))return false;
+    HANDLE loadGuard=CreateFileW(markerPath.c_str(),GENERIC_WRITE,0,nullptr,CREATE_NEW,FILE_ATTRIBUTE_NORMAL,nullptr);
+    if(loadGuard==INVALID_HANDLE_VALUE)return fallback(Config,GetLastError());
     auto h=LoadLibraryExW(runtime.c_str(),nullptr,LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR|LOAD_LIBRARY_SEARCH_SYSTEM32);
+    auto error=h?ERROR_PROC_NOT_FOUND:GetLastError();
+    CloseHandle(loadGuard);
     runtimeHandle=h;
-    state=h&&GetProcAddress(h,"ReShadeVersion")?Native:Failed;
+    if(h&&GetProcAddress(h,"ReShadeVersion")){
+        DeleteFileW(markerPath.c_str());
+        probe=reinterpret_cast<StatusFn>(GetProcAddress(h,"CFStatus51"));
+        if(probe){
+            FILE* f=_wfopen((base+L"stages.txt").c_str(),L"rb");
+            if(f){
+                unsigned crc=0,mask=0;
+                for(unsigned i=0;i<8192&&fscanf(f,"%8x %2u",&crc,&mask)==2;++i)
+                    if(mask&&mask<=16)rules=probe(1,crc,mask);
+                fclose(f);
+                if(rules)probe(2,0,0);
+            }
+        }
+        state=Native;
+    }else{
+        lastError=error;reason=LoadError;state=Failed;
+    }
     return true;
 }
 }

@@ -1248,14 +1248,17 @@ void D3D11Renderer::OnPresent(IDXGISwapChain* swapChain)
             lastChain_ = swapChain;
         }
 
-        if (bbForRtv_ != bb || !bbRtv_ || !bbSrv_) {
+        if (bbForRtv_ != bb || !bbRtv_) {
             ReleaseIf(bbRtv_);
             ReleaseIf(bbSrv_);
             bbForRtv_ = nullptr;
             HRESULT rh = dev->CreateRenderTargetView(bb, nullptr, &bbRtv_);
-            HRESULT sh = SUCCEEDED(rh) ? dev->CreateShaderResourceView(bb, nullptr, &bbSrv_) : rh;
-            if (SUCCEEDED(rh) && SUCCEEDED(sh)) {
+            // Optional for luma capture. Render-only buffers use the existing copy path.
+            HRESULT sh = SUCCEEDED(rh) && (bd.BindFlags & D3D11_BIND_SHADER_RESOURCE)
+                             ? dev->CreateShaderResourceView(bb, nullptr, &bbSrv_) : S_FALSE;
+            if (SUCCEEDED(rh)) {
                 bbForRtv_ = bb;
+                if (FAILED(sh)) logg::Write("D3D11 luma using copy fallback hr=0x%X", (unsigned)sh);
             } else {
                 logg::Write("D3D11 back-buffer views failed hr=0x%X/0x%X fmt=%d", (unsigned)rh, (unsigned)sh,
                             (int)bd.Format);

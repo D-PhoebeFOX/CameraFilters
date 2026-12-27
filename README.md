@@ -20,6 +20,8 @@ Use only where game rules allow third-party plugins. This is an independent comm
 
 > **Source reuse requires attribution and is limited to noncommercial purposes.** [Terms](LICENSE)
 
+> Development branch 5.1.0-dev is for testing. The instructions below refer to the public release.
+
 ## 5.0.1 Game HDR
 
 The ASI is self-signed. Windows may show an untrusted publisher. No certificate installation is needed.

@@ -92,6 +92,8 @@ def test(archive=ARCHIVE,out=OUT,games=None,report=ROOT/"build_tmp/b83",software
             probe+=r"""
     auto capture=reinterpret_cast<unsigned(*)(char*,unsigned)>(GetProcAddress(GetModuleHandleW(L"ReShade.asi"),"CFReport50"));
     REQUIRE(capture&&capture(nullptr,0));
+    auto status51=reinterpret_cast<unsigned(*)(unsigned,unsigned,unsigned)>(GetProcAddress(GetModuleHandleW(L"ReShade.asi"),"CFStatus51"));
+    REQUIRE(status51&&status51(1,0,0)>0);
 """
             i=source.rindex("    return 0;")
             source=source[:i]+r"""
@@ -127,12 +129,33 @@ def test(archive=ARCHIVE,out=OUT,games=None,report=ROOT/"build_tmp/b83",software
                     mod.write_bytes(original+b'bad')
                     expect_skip()
                     mod.write_bytes(original)
+                    if feedback:
+                        guard=folder/'session51.dat'
+                        guard.write_bytes(bytes([2]))
+                        expect_skip()
+                        if 'hooks-begin' not in (cwd/('CameraFilters.'+name+'.log')).read_text(errors='replace'):
+                            raise ValueError('crash loop fallback')
+                        guard.unlink()
+                        for filename in ('loading.flag','ReShade.asi'):
+                            stale=folder/filename
+                            # A prior fallback can already have linked this name to the shared DLL.
+                            stale.unlink(missing_ok=True)
+                            stale.write_bytes(b'stale')
+                            expect_skip()
+                            trace=(cwd/('CameraFilters.'+name+'.log')).read_text(errors='replace')
+                            if 'hooks-begin' not in trace:
+                                raise ValueError('standard hooks missing after '+filename)
+                            stale.unlink()
             if g=='wutheringwaves':expect_skip()
             if g=='wutheringwaves':
                 (root/'Wuthering Waves.exe').touch()
             # ReShade ASI uses its own module directory for the default config.
             try:
                 r=sp.run([exe,out/'dmc5/embed/0x6AB2B106.cso',out/'seaofthieves/embed/0x84B99833.cso',g+'.addon64'],cwd=cwd,capture_output=True,timeout=25)
+                if feedback and (folder/'session51.dat').read_bytes()!=bytes([0]):
+                    raise ValueError('clean exit marker')
+                if software and feedback and json.loads((isolated/'catalog.json').read_text())['games'][g]['fused'] and b'filters 4' not in r.stdout:
+                    raise ValueError('missing integrated controls '+g)
                 if software and g in ('tempopo','endfield') and b'filters 4' not in r.stdout:
                     raise ValueError('filter bridge failed '+repr(r.stderr[:180]))
                 if feedback:

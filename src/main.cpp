@@ -288,6 +288,7 @@ BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID lpvReserved)
         break;
     }
     case DLL_PROCESS_DETACH:
+        cfx::native81::cleanExit();
         cfx::gamehdr::FinishTrial();
         InterlockedExchange(&g_detaching, 1);
         // When lpvReserved != nullptr the process is terminating and other

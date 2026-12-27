@@ -16,6 +16,29 @@ static std::unordered_map<a::command_list*,State> bound;
 static std::map<std::array<unsigned,6>,uint64_t> stats;
 static std::atomic<bool> active{false};
 static unsigned frames=0,unknown=0,dropped=0;
+static unsigned vendor=0,driver=0,fmtOut=0,spaceOut=0;
+static char adapter[256]{};
+static std::atomic<unsigned> tick{0}, lastPresent{0}, lastSpace{0}, lastFormat{0};
+static std::atomic<bool> sampling{false}, configured{false};
+static std::unordered_map<unsigned,unsigned> stages;
+static std::atomic<unsigned> lastStage[5]{};
+extern "C" __declspec(dllexport) unsigned CFStatus51(unsigned op, unsigned crc, unsigned mask){
+    if(op==1){
+        std::lock_guard<std::mutex> l(guard);
+        if(crc&&stages.size()<8192)stages[crc]|=mask;
+        return unsigned(stages.size());
+    }
+    if(op==2){configured=true;return 1;}
+    if(op==3)return lastSpace.load();
+    if(op==4)return lastFormat.load();
+    unsigned now=GetTickCount(),bits=0;
+    if(!lastPresent||now-lastPresent.load()>5000)return 0;
+    for(unsigned i=0;i<5;i++){
+        auto t=lastStage[i].load();
+        if(t&&now-t<=5000)bits|=1u<<i;
+    }
+    return bits|32;
+}
 static uint32_t crc(const void *ptr,size_t len){
     static const auto table=[]{
         std::array<uint32_t,256> t{};
@@ -52,17 +75,17 @@ static void deviceGone(a::device* dev){
     std::lock_guard<std::mutex> l(guard);shaders.erase(dev);
 }
 static void reset(a::command_list* cmd){
-    if(!active.load(std::memory_order_relaxed))return;
+    if(!active.load(std::memory_order_relaxed)&&!sampling.load(std::memory_order_relaxed))return;
     std::lock_guard<std::mutex> l(guard);bound.erase(cmd);
 }
 static void bind(a::command_list* cmd,a::pipeline_stage stage,a::pipeline p){
-    if(!active.load(std::memory_order_relaxed))return;
+    if(!active.load(std::memory_order_relaxed)&&!sampling.load(std::memory_order_relaxed))return;
     bool ps=(unsigned(stage)&unsigned(a::pipeline_stage::pixel_shader))!=0;
     bool cs=(unsigned(stage)&unsigned(a::pipeline_stage::compute_shader))!=0;
     if(!ps&&!cs)return;
     auto dev=cmd->get_device();
     std::lock_guard<std::mutex> l(guard);
-    if(!active||bound.size()>=4096)return;
+    if((!active&&!sampling)||(bound.size()>=4096&&!bound.count(cmd)))return;
     Pipeline value;
     auto m=shaders.find(dev);
     if(m!=shaders.end()){
@@ -74,7 +97,8 @@ static void bind(a::command_list* cmd,a::pipeline_stage stage,a::pipeline p){
     if(cs)x.cs=value.cs;
 }
 static void targets(a::command_list* cmd,uint32_t n,const a::resource_view* rt,a::resource_view){
-    if(!active.load(std::memory_order_relaxed))return;
+    if(!active.load(std::memory_order_relaxed)&&!sampling.load(std::memory_order_relaxed))return;
+    if(!active)return;
     unsigned w=0,h=0,fmt=0;
     if(n&&rt&&rt->handle){
         auto dev=cmd->get_device();
@@ -87,19 +111,24 @@ static void targets(a::command_list* cmd,uint32_t n,const a::resource_view* rt,a
         }
     }
     std::lock_guard<std::mutex> l(guard);
-    if(!active||bound.size()>=4096)return;
+    if((!active&&!sampling)||(bound.size()>=4096&&!bound.count(cmd)))return;
     auto& x=bound[cmd];x.w=w;x.h=h;x.format=fmt;
 }
 static bool record(a::command_list* cmd,unsigned kind){
-    if(!active.load(std::memory_order_relaxed))return false;
+    if(!active.load(std::memory_order_relaxed)&&!sampling.load(std::memory_order_relaxed))return false;
     auto api=unsigned(cmd->get_device()->get_api());
     std::lock_guard<std::mutex> l(guard);
-    if(!active)return false;
+    if(!active&&!sampling)return false;
     auto it=bound.find(cmd);
     if(it==bound.end()){unknown++;return false;}
     const auto& x=it->second;
     unsigned key=kind==2?x.p.cs:x.p.ps;
     if(!key){unknown++;return false;}
+    if(configured){
+        auto m=stages.find(key);
+        if(m!=stages.end())for(unsigned i=0;i<5;i++)if(m->second&(1u<<i))lastStage[i]=GetTickCount();
+    }
+    if(!active)return false;
     std::array<unsigned,6> row={api,kind,key,kind==2?0:x.format,kind==2?0:x.w,kind==2?0:x.h};
     if(stats.size()>=8192&&stats.find(row)==stats.end()){dropped++;return false;}
     ++stats[row];return false;
@@ -107,8 +136,32 @@ static bool record(a::command_list* cmd,unsigned kind){
 static bool draw(a::command_list* c,uint32_t,uint32_t,uint32_t,uint32_t){return record(c,0);}
 static bool indexed(a::command_list* c,uint32_t,uint32_t,uint32_t,int32_t,uint32_t){return record(c,1);}
 static bool dispatch(a::command_list* c,uint32_t,uint32_t,uint32_t){return record(c,2);}
-static void present(a::command_queue*,a::swapchain*,const a::rect*,const a::rect*,uint32_t,const a::rect*){
-    if(active){std::lock_guard<std::mutex> l(guard);if(active)frames++;}
+static void present(a::command_queue*,a::swapchain* sc,const a::rect*,const a::rect*,uint32_t,const a::rect*){
+    if(!sc)return;
+    lastPresent=GetTickCount();
+    auto n=tick.fetch_add(1);
+    if(!active&&!sampling&&n%90)return;
+    auto dev=sc->get_device();
+    unsigned format=0,space=unsigned(sc->get_color_space());
+    if(sc->get_back_buffer_count()){
+        auto buffer=sc->get_back_buffer(0);
+        if(buffer.handle)format=unsigned(dev->get_resource_desc(buffer).texture.format);
+    }
+    lastFormat=format;lastSpace=space;
+    std::lock_guard<std::mutex> l(guard);
+    if(active){
+        if(frames++==0){
+            dev->get_property(a::device_properties::vendor_id,&vendor);
+            dev->get_property(a::device_properties::driver_version,&driver);
+            dev->get_property(a::device_properties::description,adapter);
+            for(auto& c:adapter)if(c&&((unsigned char)c<32||(unsigned char)c>126))c='_';
+            adapter[255]=0;
+        }
+        fmtOut=format;spaceOut=space;
+    }else{
+        bound.clear();
+        sampling=configured&&n%90==0;
+    }
 }
 template<addon_event E> void listen(typename addon_event_traits<E>::decl cb){
     auto& list=addon_event_list[static_cast<unsigned>(E)];
@@ -131,11 +184,11 @@ static void install(){
 extern "C" __declspec(dllexport) unsigned CFReport50(char* output,unsigned size){
     std::lock_guard<std::mutex> l(guard);
     if(!output){
-        frames=unknown=dropped=0;bound.clear();stats.clear();active=true;return 1;
+        frames=unknown=dropped=vendor=driver=fmtOut=spaceOut=0;adapter[0]=0;sampling=false;bound.clear();stats.clear();active=true;return 1;
     }
     active=false;
-    if(size<256)return 0;
-    unsigned n=snprintf(output,size,"presents=%u unknown=%u dropped=%u rows=%zu\napi_hex kind shader_crc32 resource_format width height calls\n",frames,unknown,dropped,stats.size());
+    if(size<640)return 0;
+    unsigned n=snprintf(output,size,"gpu=%s vendor=%u driver_raw=%u output_format=%u output_space=%u\npresents=%u unknown=%u dropped=%u rows=%zu\napi_hex kind shader_crc32 resource_format width height calls\n",adapter,vendor,driver,fmtOut,spaceOut,frames,unknown,dropped,stats.size());
     for(const auto& entry:stats){
         if(n+128>=size)break;
         auto& r=entry.first;

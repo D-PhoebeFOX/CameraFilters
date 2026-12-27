@@ -1,5 +1,7 @@
 #include "feedback.h"
 #include <iostream>
+namespace cfx::perf { Snapshot Get(){return {};} }
+namespace cfx::display_info { Info Get(){return {};} }
 namespace cfx::gamehdr {
 HdrDiagnostics Diagnostics(){HdrDiagnostics d{};d.hashMatches=7;return d;}
 }

@@ -298,6 +298,7 @@ struct Settings {
 
     // Localization. 0 = Auto, 1 = English, 2 = Simplified Chinese,
     // 3 = Japanese, 4 = Traditional Chinese.
+    int compareKey = 10;
     int language = 0;
     // Font written to OptiScaler.ini [Menu] TTFFontPath (empty = not set).
     char cjkFontPath[520] = { 0 };

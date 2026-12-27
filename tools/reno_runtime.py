@@ -13,7 +13,7 @@ def package(output,releases=(),pilots=()):
     if version.encode() not in asi.read_bytes():
         raise ValueError("Rebuild CameraFilters.asi first")
     files=["LICENSE","CONTRIBUTORS.md","PRIVACY.md","CREDITS.md","THIRD_PARTY_NOTICES.md","docs/GAME_DATABASE_36.zh.md","docs/CLONE_39.zh.md","docs/STARTUP.zh.md","docs/ENDFIELD77.md","docs/GAME_HDR_80_1.zh.md","docs/GAME_HDR_80.zh.md","docs/GAME_HDR_78.zh.md","docs/GAME_HDR_76.zh.md","docs/GAME_HDR_71.zh.md","docs/GAME_HDR_66.zh.md","docs/GAME_HDR_61.zh.md","docs/GAME_HDR_56.zh.md","docs/GAME_HDR_52.zh.md","docs/GAME_HDR_51.zh.md","docs/GAME_HDR_50.zh.md","docs/GAME_HDR_49.zh.md","docs/GAME_HDR_48.zh.md","docs/GAME_HDR_47.zh.md","docs/GAME_HDR_46.zh.md","docs/GAME_HDR_45.zh.md","docs/GAME_HDR_44.zh.md","docs/GAME_HDR_43.zh.md","docs/GAME_HDR_42.zh.md","docs/CLONE_41.zh.md","docs/CLONE_40.zh.md","docs/GAME_HDR_38.zh.md","docs/GAME_HDR_37.zh.md"]
-    if version.startswith("5.0."):
+    if version.startswith(("5.0.", "5.1.")):
         files = [p for p in files if not p.startswith("docs/")]
     for pattern in ("LICENSES/**/*","THIRD_PARTY/RenoDX/**/*"):
         files.extend(p.relative_to(ROOT).as_posix() for p in ROOT.glob(pattern) if p.is_file())

@@ -472,8 +472,8 @@ void DrawSimpleBody()
         "Advanced settings (LUT, HDR tuning, HUD, debug and shader tools) are one click away.",
         "高级选项（LUT、HDR 细调、HUD、调试和着色器工具）在上面的 Advanced settings 里。",
         "詳細設定（LUT、HDR 調整、HUD、デバッグ、シェーダーツール）は上の Advanced settings にあります。"));
-    ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
-                                        "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+    ImGui::TextDisabled("%s", i18n::Tr3("Hold comparison key (default F10)",
+                                        "按住对比键查看原画（默认 F10）", "F10 を押している間はフィルター前後を比較"));
 }
 
 const char* LocalizedWorkModeName(const char* mode)
@@ -1244,8 +1244,8 @@ void DrawMenu()
                 ApplyPreset(kPresets[g_presetSel]);
         }
         ImGui::TextDisabled("%s", i18n::Tr(Key::PresetTooltip));
-        ImGui::TextDisabled("%s", i18n::Tr3("Hold F10 to compare before/after",
-                                            "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+        ImGui::TextDisabled("%s", i18n::Tr3("Hold comparison key (default F10)",
+                                            "按住对比键查看原画（默认 F10）", "F10 を押している間はフィルター前後を比較"));
         if (ImGui::Button(i18n::Tr3("Save current as Custom", "保存为自定义预设",
                                     "現在の設定をカスタムに保存"))) {
             filter::SaveCustomPreset();
@@ -2029,7 +2029,7 @@ void PollHotkey()
     const bool f12 = (GetAsyncKeyState(VK_F12) & 0x8000) != 0;
 
     // Compare key must work in both the standalone and OptiScaler-tab paths.
-    filter::SetCompareActive(focused && (GetAsyncKeyState(VK_F10) & 0x8000) != 0);
+    filter::SetCompareActive(focused && (GetAsyncKeyState(VK_F1 + g_settings.compareKey - 1) & 0x8000) != 0);
 
     if (!focused) {
         down = f12;
@@ -2397,6 +2397,7 @@ void LoadSettingsFromIni()
     g_settings.lutStrength = GetFloat("LutStrength", 1.0f);
     g_settings.lutBrightness = GetFloat("LutBrightness", 1.0f);
     g_settings.lutSpace = GetInt("LutSpace", 2);
+    g_settings.compareKey = std::clamp(GetInt("CompareFKey",10),1,11);
     g_settings.language = GetInt("Language", 0);
     if (g_settings.language < 0 || g_settings.language > 4)
         g_settings.language = 0;
@@ -2679,6 +2680,7 @@ void SaveSettingsToIni()
     SetFloat("LutStrength", g_settings.lutStrength);
     SetFloat("LutBrightness", g_settings.lutBrightness);
     SetInt("LutSpace", g_settings.lutSpace);
+    SetInt("CompareFKey",g_settings.compareKey);
     SetInt("Language", g_settings.language);
     SetString("CjkFontPath", g_settings.cjkFontPath);
     settings::Save();

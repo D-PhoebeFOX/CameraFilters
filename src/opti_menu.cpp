@@ -1723,6 +1723,11 @@ void DrawLanguageSection()
 
 void DrawOtherSection()
 {
+    const char* keys[]={"F1","F2","F3","F4","F5","F6","F7","F8","F9","F10","F11"};
+    int32_t idx=g_settings.compareKey-1;
+    if(g_api->Combo&&g_api->Combo(i18n::Tr3("Hold to compare","按住对比原画","比較キー"),&idx,keys,11,nullptr)){
+        g_settings.compareKey=idx+1;settings::SetInt("CompareFKey",idx+1);
+    }
     Section(i18n::Tr(Key::OtherSection));
 
     CheckboxRow(i18n::Tr3("sRGB input (UNORM swap chain)", "sRGB 输入 (UNORM 交换链)", "sRGB 入力 (UNORM スワップチェーン)"),
@@ -2621,8 +2626,14 @@ void DrawTab(void*)
         }
         if(native81::state==native81::Standard&&native81::available){
             static int requested=0;
+            const auto why=native81::reason.load();
+            if(why==native81::Missing)TextDisabled(i18n::Tr3("Missing native files. Reinstall the full ZIP.","原生文件缺失，请重新解压完整安装包。","ファイル不足。再インストールしてください。"));
+            if(why==native81::Integrity)TextDisabled(i18n::Tr3("File check failed. Standard mode.","文件校验失败或存在额外模块，已恢复标准路径。","ファイル検証失敗。標準モード。"));
+            if(why==native81::Link||why==native81::Config)TextDisabled(i18n::Tr3("Check NTFS, old links and folder permissions. Standard mode.","已恢复标准路径，请检查 NTFS、旧链接及目录写入权限。","標準モード。NTFS と書き込み権限を確認。"));
+            if(why==native81::Interrupted)TextDisabled(i18n::Tr3("Native startup interrupted. Standard mode until retry.","上次原生加载中断，已恢复标准路径。手动重试前保持停用。","読み込み中断。再試行まで標準モード。"));
+            if(requested==1&&g_api->Button(i18n::Tr3("Cancel trial","取消下次试用","試行を取り消す")))requested=native81::requestStandardOnRestart()?0:-1;
             TextDisabled(i18n::Tr3("Experimental, replaces standard filters on restart.","原生适配未经实机验证，重启后替代常规滤镜。","実験版。再起動後に通常のフィルターを置き換えます。"));
-            if(g_api->Button(i18n::Tr3("Try native RenoDX on restart","下次启动试用原生 RenoDX","次回 RenoDX を試す")))requested=native81::enableNext()?1:-1;
+            if(why!=native81::Missing&&requested!=1&&g_api->Button(i18n::Tr3("Try native RenoDX on restart","下次启动试用原生 RenoDX","次回 RenoDX を試す")))requested=native81::enableNext()?1:-1;
             if(requested)TextDisabled(requested>0?i18n::Tr3("Restart game","请重启游戏","再起動してください"):i18n::Tr3("Could not save","保存失败","保存失敗"));
         }
     }
@@ -2643,25 +2654,34 @@ void DrawTab(void*)
             TextDisabled(i18n::Tr3("Initializing / waiting for module","正在初始化，等待模块","初期化中"));
             return;
         }
-        auto maskFn=reinterpret_cast<unsigned(*)()>(GetProcAddress(h.m,"CFDrawMask"));
-        if(maskFn){
-            unsigned mask=maskFn();
-            TextDisabled((mask&6)==6?i18n::Tr3("Output and UI draws observed","已观察到后处理或输出及 UI 绘制，HDR 待验证","シーンと UI 描画を検出"):
-               mask?i18n::Tr3("Partial compatibility","部分兼容，关键绘制未齐","部分対応"):
-                    i18n::Tr3("Waiting for matching draws","等待匹配绘制","描画待ち"));
-            char msg[100];snprintf(msg,sizeof msg,"Post/Output %u | UI %u | LUT %u | Other %u",(mask>>1)&1,(mask>>2)&1,(mask>>3)&1,mask&1);TextDisabled(msg);
-        } else TextDisabled(i18n::Tr3("Module loaded. Scene HDR unverified.","模块已加载，场景 HDR 尚未验证。","シーン HDR 未検証"));
+        if(native81::probe){
+            auto mask=native81::probe(0,0,0), space=native81::probe(3,0,0);
+            const char* cs=space==3?"HDR10 PQ":space==2?"scRGB":space==1?"SDR":space==4?"HLG":"?";
+            char summary[192];
+            snprintf(summary,sizeof summary,"%s | %s | CRC %u | %s: %u / UI %u / LUT %u / Post %u",
+                native81::candidateName().c_str(),(mask&32)?cs:"?",native81::rules,
+                i18n::Tr3("Output (5s)","输出 (5秒)","出力 (5秒)"),(mask>>1)&1,(mask>>2)&1,(mask>>3)&1,(mask>>4)&1);
+            TextDisabled(summary);
+            TextDisabled(!(mask&32)?i18n::Tr3("Waiting for Present","等待呈现","表示待ち"):
+                (mask&2)&&(space==2||space==3)?i18n::Tr3("HDR signal and output candidate observed","检测到 HDR 信号和候选输出绘制","HDR 信号と出力候補を検出"):
+                mask&31?i18n::Tr3("Partial match. Check HDR output.","部分命中，需检查 HDR 输出","部分一致。HDR 出力を確認"):
+                i18n::Tr3("No recent sample match. Capture a report.","近期抽样未命中，可采集反馈","直近の一致なし。診断を記録"));
+        }
         auto control=reinterpret_cast<CFControls82>(GetProcAddress(h.m,"CFControls"));
         if(!control){TextDisabled(i18n::Tr3("No bridged controls","无可桥接参数","設定なし"));return;}
         static bool all=false;
         if(g_api->Checkbox)g_api->Checkbox(i18n::Tr3("Advanced","高级选项","詳細"),&all);
         bool reset=g_api->Button && g_api->Button(i18n::Tr3("Reset displayed controls","重置当前显示项","表示項目リセット"));
+        static char query[96]{};
+        if(g_api->InputText)g_api->InputText(i18n::Tr3("Search controls","搜索参数","設定を検索"),query,sizeof(query));
+        bool resetAll=g_api->Button&&g_api->Button(i18n::Tr3("Reset all adjustable controls","重置全部可调参数","全設定をリセット"));
         unsigned available=0, displayed=0;
         for(unsigned i=0;i<512;i++){
             CFControl82 r{};
             int result=control(i,&r,0);
             if(!result)break;
             if(result<0||!r.enabled)continue;
+            if(resetAll&&r.reset){control(i,&r,2);continue;}
             ++available;
             struct Field{const char* key;const char* zh;};
             static constexpr Field names[]={{"ToneMapPeakNits","峰值亮度"},{"ToneMapGameNits","游戏亮度"},{"ToneMapUINits","UI 亮度"},
@@ -2670,7 +2690,9 @@ void DrawTab(void*)
                 {"CF86_color","滤镜 · 降低饱和度"},{"CF86_lut","滤镜 · 暖色 LUT"},{"CF86_sharp","滤镜 · 锐化"},{"CF86_bloom","滤镜 · 局部辉光"}};
             const char* translated=nullptr;
             for(auto& f:names)if(!_stricmp(f.key,r.key)){translated=f.zh;break;}
-            if(!translated&&!all)continue;
+            if(query[0]){
+                if(!strstr(r.label,query)&&!strstr(r.key,query)&&(!translated||!strstr(translated,query)))continue;
+            }else if(!translated&&!all)continue;
             ++displayed;
             char label[240];snprintf(label,sizeof label,"%s##native%u",translated?i18n::Tr3(r.label,translated,r.label):r.label,i);
             bool changed=false;
@@ -2684,9 +2706,24 @@ void DrawTab(void*)
                     options[1]=i18n::Tr3(r.options[1],"中级",r.options[1]);
                     options[2]=i18n::Tr3(r.options[2],"高级",r.options[2]);
                 }
-                int32_t x=int(r.value);
-                changed=g_api->Combo(label,&x,options,int32_t(r.count),nullptr);r.value=float(x);
+                const int32_t count=int32_t(r.count>24?24:r.count);
+                int32_t x=r.value>=0&&r.value<float(count)?int32_t(r.value):0;
+                changed=g_api->Combo(label,&x,options,count,nullptr);r.value=float(x);
             }else if(g_api->SliderFloat)changed=g_api->SliderFloat(label,&r.value,r.lo,r.hi,r.kind==2?"%.0f":"%.2f");
+            if(all&&r.kind==0&&g_api->InputText){
+                static int editing=-1;
+                static char value[48]{};
+                if(g_api->SameLine)g_api->SameLine();
+                char id[80];snprintf(id,sizeof id,"...##exact%u",i);
+                if(g_api->Button(id)){editing=int(i);snprintf(value,sizeof value,"%.7g",double(r.value));}
+                if(editing==int(i)){
+                    g_api->InputText("##exactValue",value,sizeof value);
+                    if(g_api->Button(i18n::Tr3("Apply value","应用数值","値を適用"))){
+                        char* end=nullptr;float v=strtof(value,&end);
+                        if(end!=value&&!*end&&v>=r.lo&&v<=r.hi){r.value=v;changed=true;editing=-1;}
+                    }
+                }
+            }
             if(changed)control(i,&r,1);
             if(r.reset&&g_api->Button){
                 if(g_api->SameLine)g_api->SameLine();
@@ -2695,6 +2732,7 @@ void DrawTab(void*)
             }
         }
         if(!available)TextDisabled(i18n::Tr3("No adjustable settings in this mode","当前模式没有可调参数","調整可能な項目なし"));
+        else if(!displayed&&query[0])TextDisabled(i18n::Tr3("No matching settings","未找到匹配参数","該当する項目なし"));
         else if(!displayed)TextDisabled(i18n::Tr3("Show advanced settings to see game controls","展开高级设置查看游戏专用参数","詳細設定を表示してください"));
         return;
     }
@@ -2722,7 +2760,24 @@ void DrawTab(void*)
             filter::ClearGuardTripped();
         }
         RuntimeStatusLine();
-
+        {
+            const auto d=gamehdr::Diagnostics();
+            const auto ps=perf::Get();
+            char info[320];
+            snprintf(info,sizeof info,"%s | %s | %s > %s | %s %d | F%d",d.profileId[0]?d.profileId:"CameraFilters",d.activeMode,
+                d.inputSpace,d.outputSpace,i18n::Tr3("Passes","渲染遍数","パス"),ps.shaderPasses,g_settings.compareKey);
+            TextDisabled(info);
+            if(g_settings.enabled){
+                std::string list;
+                if(g_settings.exposure!=0||g_settings.contrast!=1||g_settings.saturation!=1)list+=" Color";
+                if(g_settings.sharpenAmount>0)list+=" Sharp";
+                if(g_settings.bloomEnabled)list+=" Bloom";
+                if(g_settings.dofEnabled)list+=" DoF";
+                if(g_settings.grainAmount>0)list+=" Grain";
+                if(g_settings.vignetteStrength>0)list+=" Vignette";
+                if(!list.empty())TextDisabled(list.c_str());
+            }
+        }
 
         bool advanced = g_settings.advancedMode;
         if (g_api->Checkbox &&
@@ -2756,8 +2811,8 @@ void DrawTab(void*)
                 g_api->SameLine();
             HelpMarker(i18n::Tr(Key::PresetTooltip));
             TextDisabled(i18n::Tr(Key::PresetTooltip));
-            TextDisabled(i18n::Tr3("Hold F10 to compare before/after",
-                                   "按住 F10 对比滤镜前后", "F10 を押している間はフィルター前後を比較"));
+            TextDisabled(i18n::Tr3("Hold comparison key (default F10)",
+                                   "按住对比键查看原画（默认 F10）", "F10 を押している間はフィルター前後を比較"));
             if (g_api->Button && g_api->Button(i18n::Tr3("Save current as Custom", "保存为自定义预设",
                                                          "現在の設定をカスタムに保存"))) {
                 filter::SaveCustomPreset();
