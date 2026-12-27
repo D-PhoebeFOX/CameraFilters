@@ -1,6 +1,6 @@
 # Third-party notices
 
-CameraFilters itself is **MIT-licensed**; see [`LICENSE`](LICENSE).
+From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
 Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 
 ## Bundled / vendored components
@@ -21,7 +21,7 @@ copies.
 
 ## License scope (what is and is not included)
 
-- **CameraFilters original code**: MIT (`LICENSE`).
+- **CameraFilters original code**: MITNC-1.1 where applicable (see `LICENSE`).
 - **OptiScaler**: the application is GPL-3.0, but **no GPL code is included**.
   Only the separately MIT-licensed Plugin SDK header is vendored, with its
   `SPDX-License-Identifier: MIT` and copyright notice retained.
@@ -56,7 +56,7 @@ copies.
   inspired by RenoFX. The CameraFilters implementation is original; no RenoFX
   source files were copied. Full text: `LICENSES/MIT-RenoFX.txt`.
 - **TheAutomatic / PR #1 and v3.0.0 commit `9ede8d0` (PR #2)**: directly
-  contributed code is included under the project's MIT license (inbound
+  contributed code is included under the original MIT license (`LICENSES/MIT-CameraFilters-legacy.txt`) (inbound
   contribution); copyright remains with the contributor. See `CONTRIBUTORS.md`.
 - **glslang**: build-time SPIR-V compiler only; it is not distributed in the
   repository or in the ASI.

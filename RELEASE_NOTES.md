@@ -1,3 +1,15 @@
+## v5.0.1 授权与自签名更新
+
+- CameraFilters 原创内容在维护者有权授权的范围内采用 [MITNC-1.1](https://github.com/D-PhoebeFOX/CameraFilters/blob/v5.0.1/LICENSE)。Anthropic 及其关联方符合协议规定的“被排除方”条件时，不获得本协议授权。历史 MIT 授权和第三方许可不变。
+- CameraFilters.asi 使用云端提交 `9883bd7` 的脚本生成临时 Authenticode 自签名。Windows 可能显示发布者不受信任，无需安装证书。请从本项目发布页获取安装包并核对 SHA-256。
+- 延续 5.0.0 的 134 个实验性原生模块，未新增实机兼容性声明。退出游戏后解压到 OptiScaler/plugins/，升级前请备份设置。
+
+## v5.0.1 Licensing and signing
+
+- Eligible original work now uses MITNC-1.1. Anthropic and its affiliates receive no license under these terms when they meet the Excluded Party criteria. Existing MIT grants and third-party licenses remain unchanged.
+- CameraFilters.asi carries an ephemeral self-signed Authenticode signature from the signing workflow introduced in `9883bd7`. Windows may report an untrusted publisher. No certificate installation is required. Verify the archive checksum before use.
+- Same 134 experimental native modules as 5.0.0. No new in-game compatibility claims. Back up settings, close the game and extract into OptiScaler/plugins/.
+
 ## 5.0.0 游戏级 HDR
 
 下载 **CameraFilters-v5.0.0-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。

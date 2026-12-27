@@ -14,12 +14,6 @@
 
 ## Contribution licensing
 
-CameraFilters is MIT-licensed (see [`LICENSE`](LICENSE)). By submitting a pull
-request to this repository, a contributor provides the contribution under the
-project's MIT license (inbound = outbound), unless explicitly stated otherwise.
-Copyright remains with each contributor.
+From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
 
-TheAutomatic's PR #1 and the v3.0.0 upstream fix commit `9ede8d0` (PR #2) are
-included under the project's MIT license. No OpenRR-ASI source code is included;
-see [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md) and
-[`LICENSES/README.md`](LICENSES/README.md).
+New contributions use the project license in effect when submitted unless otherwise agreed. Contributors retain copyright. TheAutomatic’s existing contributions remain under MIT. See [third-party notices](THIRD_PARTY_NOTICES.md).

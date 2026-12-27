@@ -1,6 +1,6 @@
 # Third-party license texts
 
-CameraFilters itself is MIT-licensed; see [`../LICENSE`](../LICENSE).
+Original CameraFilters material is now covered by MITNC-1.1 where applicable; see [`../LICENSE`](../LICENSE).
 
 ## Bundled / vendored components
 
@@ -34,8 +34,8 @@ the entries above are acknowledgements of the ideas.
 ## Contributions
 
 Portions contributed by **TheAutomatic** via PR #1 (v1.1.3) and the v3.0.0
-upstream commit `9ede8d0` (PR #2) are included under the project's MIT license
-(`../LICENSE`), with copyright remaining with the contributor. See
+upstream commit `9ede8d0` (PR #2) are included under the original MIT license
+(`MIT-CameraFilters-legacy.txt`), with copyright remaining with the contributor. See
 [`../CONTRIBUTORS.md`](../CONTRIBUTORS.md).
 
 ## Build-time tools

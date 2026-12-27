@@ -6,7 +6,9 @@ from reno_package82 import test, RS, FROZEN, mapping
 from reno_headless83 import DLL
 
 ROOT=n.ROOT
-ARCHIVE=ROOT/'dist/CameraFilters-v5.0.0-win64.zip'
+import re
+VERSION=re.search(r'#define CFX_VERSION "([0-9.]+)"',(ROOT/'src/version.h').read_text()).group(1)
+ARCHIVE=ROOT/f'dist/CameraFilters-v{VERSION}-win64.zip'
 INDEX=ROOT/'tools/native50.ini'
 
 def digest(p):

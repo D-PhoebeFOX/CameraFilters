@@ -9,9 +9,11 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
-## 5.0.0 游戏级 HDR
+## 5.0.1 游戏级 HDR
 
-下载 **CameraFilters-v5.0.0-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。
+ASI 使用临时自签名，Windows 可能显示发布者不受信任，无需安装证书。
+
+下载 **CameraFilters-v5.0.1-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。
 
 - 内置 134 个可选原生 RenoDX 模块，125 个提供参数接口。通过 WARP 合成回读，不代表 134 款游戏已实机验证。支持模组的游戏中，匹配后可在 Camera Filters 选择“下次启动试用原生 RenoDX”并重启。多数原生模块会暂停普通滤镜。终末地主后处理和 Vulkan 未确认。
 - 出现偏色、黑屏或没命中时，点“反馈 / 采集绘制信息（60 秒）”，复现后点“定位反馈文件”。只生成本地文本，请检查后手动提交到 GitHub Issues，注明版本、图形接口和复现步骤。无原生挂接时仅能提供有限诊断。
@@ -260,7 +262,7 @@ PASS: 20   FAIL: 0
 
 ## 许可
 
-CameraFilters 本体是 **MIT**，见 [`LICENSE`](LICENSE)。
+自 v5.0.1 起，维护者有权授权的 CameraFilters 原创内容采用 [MITNC-1.1](LICENSE) 源码可用协议。Anthropic 及其关联方符合协议规定的“被排除方”条件时，不获得本协议授权。此前授予的 [MIT 许可](LICENSES/MIT-CameraFilters-legacy.txt) 和第三方许可保持不变。
 
 随附组件保留各自许可证：Dear ImGui（MIT）、MinHook（BSD-2-Clause）、
 Microsoft DirectX-Headers（MIT）、Khronos Vulkan-Headers（Apache-2.0/MIT）、

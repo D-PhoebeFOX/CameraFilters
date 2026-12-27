@@ -2,7 +2,7 @@
 
 [![Release](https://img.shields.io/github/v/release/D-PhoebeFOX/CameraFilters?sort=semver)](https://github.com/D-PhoebeFOX/CameraFilters/releases)
 [![Build](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml/badge.svg)](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 [![Platform](https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-blue)](#requirements)
 [![Backends](https://img.shields.io/badge/backends-D3D11%20%7C%20D3D12%20%7C%20Vulkan-green)](#compatibility)
 
@@ -14,9 +14,11 @@ It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
 to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
-## 5.0.0 Game HDR
+## 5.0.1 Game HDR
 
-Extract **CameraFilters-v5.0.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
+The ASI is self-signed. Windows may show an untrusted publisher. No certificate installation is needed.
+
+Extract **CameraFilters-v5.0.1-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
 
 - 134 optional native RenoDX modules passed synthetic WARP readback. 125 expose controls. In-game compatibility is unverified. Where mods are permitted, choose “Try native RenoDX on restart” if detected. Most native modules suspend regular filters. Endfield main post-processing and Vulkan are unconfirmed.
 - Collect 60 seconds of local HDR diagnostics in Camera Filters. Review the text before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.
@@ -438,7 +440,7 @@ See [`CREDITS.md`](CREDITS.md) for the full acknowledgements and
 
 ## License
 
-CameraFilters is **MIT**; see [LICENSE](LICENSE).
+From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
 
 Bundled components keep their own licenses: Dear ImGui (MIT), MinHook
 (BSD-2-Clause), Microsoft DirectX-Headers (MIT), Khronos Vulkan-Headers

@@ -47,7 +47,7 @@ maintainer validates them in-game and sets `"verified": true`.
 
 The JSON/profile loader, HDR work modes, conflict detection, DX12 shader
 replacement runtime, resource-upgrade runtime and the importer itself are
-independent CameraFilters implementations (MIT, see `LICENSE`).
+independent CameraFilters implementations (see the project LICENSE and LICENSES/MIT-CameraFilters-legacy.txt).
 The optional native backend bundles a modified ReShade runtime (Patrick Mours and contributors, BSD-3-Clause, 4a50d1eddace85734871d91792ff214f13f66c01) and RenoDX modules (Carlos Lopez Jr. and contributors, MIT, b3ed369424f77005afe8e43825506f4f8ace7cf9). See CameraFilters/Native82/licenses/.
 
 Thank you to Carlos Lopez and all RenoDX contributors and game-adapter

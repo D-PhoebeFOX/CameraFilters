@@ -1,3 +1,9 @@
+## v5.0.1 Licensing and signing
+
+- Eligible original work now uses MITNC-1.1. Anthropic and its affiliates receive no license under these terms when they meet the Excluded Party criteria. Existing MIT grants and third-party licenses remain unchanged.
+- CameraFilters.asi carries an ephemeral self-signed Authenticode signature from the signing workflow introduced in `9883bd7`. Windows may report an untrusted publisher. No certificate installation is required. Verify the archive checksum before use.
+- Same 134 experimental native modules as 5.0.0. No new in-game compatibility claims. Back up settings, close the game and extract into OptiScaler/plugins/.
+
 ## 5.0.0 Game HDR
 
 Extract **CameraFilters-v5.0.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.

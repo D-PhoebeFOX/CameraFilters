@@ -1,6 +1,8 @@
 # Credits and design references
 
-CameraFilters is MIT-licensed (see `LICENSE`). This page records the projects
+From v5.0.1, original CameraFilters work the maintainers may license is source-available under [MITNC-1.1](LICENSE). Anthropic and its affiliates receive no license under MITNC-1.1 when they meet its Excluded Party criteria. Prior [MIT grants](LICENSES/MIT-CameraFilters-legacy.txt) and third-party licenses remain unchanged.
+
+ This page records the projects
 and people whose **ideas, APIs or techniques** shaped it. Unless a component is
 listed in `THIRD_PARTY_NOTICES.md`, no source code was copied; the techniques
 were reimplemented independently.
@@ -92,8 +94,7 @@ upstream commit [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit
 
 - Host application, plugin loader, in-game menu and `OptiPluginApi` v3.
 - `include/optiscaler_plugin.h` is vendored from the OptiScaler Plugin SDK. The
-  header carries its own `SPDX-License-Identifier: MIT` and MIT copyright, so it
-  is compatible with this project's MIT license even though the OptiScaler
+  header carries its own `SPDX-License-Identifier: MIT` and MIT copyright. The OptiScaler
   application itself is GPL-3.0.
 
 ## Rendering and effects
