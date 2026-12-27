@@ -16,6 +16,10 @@ Full third-party license texts are in [`LICENSES/`](LICENSES/README.md).
 | RenoDX (Game HDR profiles, importer output, converted shaders and compat helper) | `profiles/Profiles/`, `shaders/game_hdr/` | MIT | `LICENSES/MIT-RenoDX.txt`, `THIRD_PARTY/RenoDX/LICENSE` |
 | RenoFX HDR Toolkit (SDR-to-HDR concept reference) | `src/shaders_hlsl.cpp`, `shaders/vk/final.frag` | MIT | `LICENSES/MIT-RenoFX.txt` |
 
+## Optional native components in the Windows release
+
+The full ZIP includes a [modified ReShade runtime](https://github.com/crosire/reshade/tree/4a50d1eddace85734871d91792ff214f13f66c01) (BSD-3-Clause) and [RenoDX modules](https://github.com/clshortfuse/renodx/tree/b3ed369424f77005afe8e43825506f4f8ace7cf9) (MIT). Keep the complete `CameraFilters/Native82/licenses/` directory with those binaries, including the dependency notices. The source tree also carries copies of the ReShade and RenoDX notices in `LICENSES/`. MITNC-1.1 does not replace these upstream licenses.
+
 The vendored folders also contain their upstream `LICENSE` / `LICENSE.txt`
 copies.
 
@@ -66,9 +70,7 @@ copies.
 | Project | License | What was borrowed |
 | --- | --- | --- |
 | [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) | PolyForm Noncommercial 1.0.0 | OptiScaler.ini `UseHQFont` / `TTFFontPath` CJK workflow (approach only) |
-| [ReShade](https://github.com/crosire/reshade) | BSD-3-Clause | Effect ordering, `.cube` LUT convention, preset UX |
 | [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT | Contrast-adaptive sharpening concept |
-| [RenoDX](https://github.com/clshortfuse/renodx) | MIT | RenoDRT Hermite rolloff (adapted), DICE/Frostbite/film-grain/tetrahedral-LUT/grading technique references; Game HDR profile schema, settings, shader hash rules, resource upgrade rules and converted shaders (v5.0.0) |
 | [RenoFX](https://github.com/clshortfuse/renofx) | MIT | SDR-to-HDR HDR-boost / paper-white / peak concept reference (original implementation) |
 | Krzysztof Narkowicz (ACES fit) | — | ACES filmic tone-curve constants |
 

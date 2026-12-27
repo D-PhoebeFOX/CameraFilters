@@ -89,16 +89,17 @@ if exist "%RUN%\importer_out" rmdir /s /q "%RUN%\importer_out"
 where python >nul 2>nul
 if not errorlevel 1 (
     python tools\renodx_importer.py --upstream tools\testdata\renodx_mini --out "%RUN%\importer_out" --games demo >nul 2>&1
-    if not errorlevel 1 set "IMPORTER_ARGS=--importer-out importer_out"
+    if errorlevel 1 exit /b 1
+    set "IMPORTER_ARGS=--importer-out importer_out"
 )
 
-copy /y "CameraFilters.asi" "%RUN%\CameraFilters.asi" >nul
-copy /y "CameraFilters.asi" "%RUN%\cfx_a.asi" >nul
-copy /y "CameraFilters.asi" "%RUN%\cfx_b.asi" >nul
+copy /y "CameraFilters.asi" "%RUN%\CameraFilters.asi" >nul || exit /b 1
+copy /y "CameraFilters.asi" "%RUN%\cfx_a.asi" >nul || exit /b 1
+copy /y "CameraFilters.asi" "%RUN%\cfx_b.asi" >nul || exit /b 1
 
 set "PASS=0"
 set "FAIL=0"
-pushd "%RUN%"
+pushd "%RUN%" || exit /b 1
 
 del /q CameraFilters.ini OptiScaler.ini 2>nul
 call :run test_tuning.exe "" "tuning"
@@ -171,6 +172,7 @@ echo.
 echo ============================================
 echo  PASS: !PASS!   FAIL: !FAIL!
 echo ============================================
+if "!PASS!"=="0" exit /b 1
 if not "!FAIL!"=="0" exit /b 1
 exit /b 0
 
@@ -181,7 +183,8 @@ set "NAME=%~3"
 "%EXE%" %ARGS% > "test_%NAME%.log" 2>&1
 set "RC=!ERRORLEVEL!"
 findstr /C:"RESULT: PASS" "test_%NAME%.log" >nul
-if errorlevel 1 (
+set "MARKER=!ERRORLEVEL!"
+if not "!RC!:!MARKER!"=="0:0" (
     echo [FAIL] %NAME% ^(exit !RC!^)
     type "test_%NAME%.log"
     set /a FAIL+=1

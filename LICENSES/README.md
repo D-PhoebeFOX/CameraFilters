@@ -13,6 +13,10 @@ Original CameraFilters material is now covered by MITNC-1.1 where applicable; se
 | OptiScaler Plugin SDK header | `include/optiscaler_plugin.h` | MIT | [`MIT-OptiScaler-Plugin-SDK.txt`](MIT-OptiScaler-Plugin-SDK.txt) |
 | RenoDX (normalised Hermite rolloff) | `src/shaders_hlsl.cpp`, `shaders/vk/cbuffer.glsl` | MIT | [`MIT-RenoDX.txt`](MIT-RenoDX.txt) |
 
+## Optional native components in the Windows release
+
+The full ZIP includes a [modified ReShade runtime](https://github.com/crosire/reshade/tree/4a50d1eddace85734871d91792ff214f13f66c01) (BSD-3-Clause) and [RenoDX modules](https://github.com/clshortfuse/renodx/tree/b3ed369424f77005afe8e43825506f4f8ace7cf9) (MIT). Keep the complete `CameraFilters/Native82/licenses/` directory with those binaries, including the dependency notices. The source tree also carries copies of the ReShade and RenoDX notices in `LICENSES/`. MITNC-1.1 does not replace these upstream licenses.
+
 The vendored folders also contain their own `LICENSE` / `LICENSE.txt` copies
 where the upstream project uses that layout.
 
@@ -21,15 +25,11 @@ where the upstream project uses that layout.
 | Project | License | What was borrowed |
 | --- | --- | --- |
 | [OpenRR-ASI](https://github.com/TheAutomatic/OpenRR-ASI) | PolyForm Noncommercial 1.0.0 | The `OptiScaler.ini [Menu] UseHQFont / TTFFontPath` CJK font workflow (approach only) |
-| [ReShade](https://github.com/crosire/reshade) | BSD-3-Clause | Effect ordering, `.cube` LUT convention, preset UX |
 | [AMD FidelityFX CAS](https://github.com/GPUOpen-Effects/FidelityFX-CAS) | MIT | Contrast-adaptive sharpening concept; the shader here is a simplified independent 5-tap cross |
-| [RenoDX](https://github.com/clshortfuse/renodx) | MIT | RenoDRT Hermite rolloff (adapted in the shaders) plus DICE/Frostbite/film-grain/tetrahedral-LUT/grading technique references |
 | [RenoFX](https://github.com/clshortfuse/renofx) | MIT | SDR-to-HDR paper-white/peak/boost and swap-chain workflow concepts; original CameraFilters implementation |
 | Krzysztof Narkowicz (ACES fit) | — | The ACES filmic tone-curve constants |
 
-No OpenRR-ASI, ReShade, or FidelityFX source code is present in this repository
-or in the released ASI. Their licenses therefore do not apply to CameraFilters;
-the entries above are acknowledgements of the ideas.
+The entries in this section credit design references. The native runtime and modules are covered separately above.
 
 ## Contributions
 

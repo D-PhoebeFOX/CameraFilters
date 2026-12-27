@@ -1,104 +1,30 @@
-# Release checklist
+# Release checklist / 发布检查清单
 
-Publishing CameraFilters to GitHub. The repository is source-only; the compiled ASI
-is attached to the GitHub release (or published as a `dist/` artifact).
+## Scope
 
-## 1. Version
+`CameraFilters-core-only` from GitHub Actions is a development artifact. A full Game HDR release also needs the game database, shared runtime, game modules, configuration catalog, guides and licenses. Keep previously published ZIPs immutable. Fix packaging in a new version.
 
-Edit `src/version.h`:
+## Source and build
 
-```cpp
-#define CFX_VERSION "4.1.2"
-#define CFX_VERSION_TAG "v4.1.2"
-```
+1. Review upstream revisions, changes to bundled code and license notices. Check the rights to redistribute each new asset. Preserve prior MIT and third-party notices. Keep the MITNC-1.1 text and SPDX identifier intact.
+2. Align both macros in `src/version.h` with the changelog, both READMEs and release notes. Run `python tools/check_release.py` (Python 3.10+).
+3. From a clean checkout on Windows x64 run `build_mingw.bat` or `build_msvc.bat` from the x64 developer prompt. Run `tools/run_tests.bat` with MinGW-w64. Require exit 0, a nonempty test suite and zero failures. Review CI logs for skipped tests.
+4. For a self-signed build run the command below once **before** grading. It creates a temporary signing key. Do not distribute private keys, install a trust root or describe this as a trusted publisher signature.
 
-Update `CHANGELOG.md` with the new section.
+~~~powershell
+powershell -NoProfile -File tools/sign_pe.ps1 -Path CameraFilters.asi
+Get-AuthenticodeSignature -LiteralPath CameraFilters.asi
+~~~
 
-## 2. Build
+## Full native bundle
 
-```bat
-build_mingw.bat
-```
+The maintainer pipeline requires a prepared workspace. A fresh clone alone lacks compiled upstream modules and the WARP fixtures. See `tools/reno_headless83.py`, `tools/reno_fuse86.py` and `tools/reno_release50.py` for the pinned inputs and paths. Validate provenance before running third-party builds.
 
-or MSVC:
+1. Confirm the catalog in `tools/native50.ini`, production runtime, test runtime and module hashes. Review changes to executable names and controls. Exclude failed modules. Do not ship activation flags.
+2. Run `python tools/reno_grade47.py build_tmp/dx76` on the exact ASI to ship. Regrade after any binary change.
+3. Run `python tools/reno_release50.py`. Inspect the fresh `build_tmp/v50/route.json` and `controls.json`. Require registration, exclusive routing, readback and clean exit for every module. The WARP harness uses a test runtime. It cannot certify real games or display output.
+4. Run `python tools/check_release.py dist/CameraFilters-vX.Y.Z-win64.zip` with the actual version. Verify the extracted ASI matches the signed input. Check clean install, upgrade, disable and uninstall in a separate test directory. Document which game/API/GPU combinations were actually tested and which remain unknown.
 
-```bat
-build_msvc.bat
-```
+## GitHub
 
-Output: `CameraFilters.asi`.
-
-Both backend build scripts regenerate `src/shaders_dxbc.h` from the current HLSL
-before compiling the ASI.
-
-## 3. Test
-
-Run the offline tests from `README.md` (Offline tests) and confirm every one prints
-`RESULT: PASS`, especially:
-
-- `test_d3d12_pixels gray`
-- `test_d3d12_pixels bloom`
-- `test_d3d12_pixels hdr`
-- `test_d3d12_pixels hdr-exp`
-- `test_d3d12_pixels advanced`
-- `test_opti_host`, `test_dup_host`, `test_d3d12_host`
-
-## 4. Package the release
-
-Create `dist/` and put these files in it:
-
-```
-CameraFilters.asi
-CameraFilters.example.ini
-README.md
-README.zh-CN.md
-CREDITS.md
-CONTRIBUTORS.md
-LICENSE
-THIRD_PARTY_NOTICES.md
-LICENSES/
-docs/ARCHITECTURE.md
-docs/PERFORMANCE.md
-```
-
-Then optionally self-sign `dist\CameraFilters.asi` before zipping (ephemeral certificate, no trust-store changes):
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File tools\sign_pe.ps1 -Path dist
-```
-
-Then zip it as `CameraFilters-v4.1.2-win64.zip` (the `dist/` folder is git-ignored).
-
-Also create a source zip for the release page if desired (exclude `build_tmp/`,
-`3rdparty/downloads/`, logs and binaries).
-
-## 5. SHA-256
-
-```powershell
-Get-FileHash dist\CameraFilters.asi -Algorithm SHA256
-Get-FileHash CameraFilters-v4.1.2-win64.zip -Algorithm SHA256
-```
-
-Put the hashes in the release notes.
-
-## 6. GitHub
-
-1. Create the repository and push the source (the ASI is ignored by `.gitignore`).
-2. Create a tag: `git tag v4.0.0 && git push origin v4.0.0`.
-3. Draft a release for the tag:
-    - Title: `CameraFilters v4.0.0`
-   - Body: copy the matching `CHANGELOG.md` section + install steps + SHA-256.
-   - Attach `CameraFilters-v2.2.1-win64.zip`.
-4. Suggested repository description:
-   `ReShade-style camera filters for OptiScaler 鈥?color, CAS, deband, bloom, DoF, LUT and HDR10 tone mapping.`
-5. Suggested topics: `optiscaler`, `reshade`, `hdr`, `camera-filters`, `d3d11`,
-   `d3d12`, `vulkan`, `modding`.
-
-## 7. Sanity checks before publishing
-
-- Fresh clone builds with `build_mingw.bat`.
-- `CameraFilters.ini` is not committed.
-- `3rdparty/downloads/` is not committed.
-- No game-specific paths or user names in the source.
-- `README.md` states the OptiScaler version requirement and the HDR/RenoDX
-  limitation.
+Create a draft on the reviewed commit. Upload the full ZIP with its SHA-256 in the notes. Check the uploaded asset digest, target commit, links and known limitations before publishing. Verify the resulting tag and download. Publishing or editing a public release can trigger the RedOtter notification workflow.

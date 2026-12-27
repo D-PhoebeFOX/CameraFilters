@@ -28,3 +28,11 @@ All must print `RESULT: PASS`.
 - Do not add per-game assumptions to the generic renderer. HDR remastering that
   needs the game's internal tonemapper belongs in a separate per-game module.
 - Mention the GPU/driver and the game used for testing in the PR description.
+
+## Reports and contributions
+
+Use the [game report form](https://github.com/D-PhoebeFOX/CameraFilters/issues/new/choose) for rendering problems and [private reporting](SECURITY.md) for vulnerabilities. Review [diagnostic privacy](PRIVACY.md) before sharing files.
+
+Read the [contribution terms](CONTRIBUTORS.md) and [license](LICENSE) before submitting. Identify upstream revisions, authors and licenses for imported material. Share only content you have permission to redistribute. Exclude game binaries, private logs, account information and signing keys.
+
+Run `python tools/check_release.py` with Python 3.10+ and report any untested configurations. Synthetic rendering and game-level verification should be identified separately.

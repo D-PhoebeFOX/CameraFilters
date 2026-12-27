@@ -14,6 +14,10 @@ It registers a **Camera Filters** tab in OptiScaler's own in-game menu
 debanding, bloom, depth of field, vignette, film grain, LUTs and HDR10 tone mapping
 to the final frame, with optional **gamut mapping** and **UI/HUD protection**.
 
+[Download](https://github.com/D-PhoebeFOX/CameraFilters/releases/latest) · [Report an issue](https://github.com/D-PhoebeFOX/CameraFilters/issues/new/choose) · [Security & checksums](SECURITY.md) · [Privacy](PRIVACY.md) · [Changelog](CHANGELOG.md)
+
+Use only where game rules allow third-party plugins. This is an independent community project.
+
 ## 5.0.1 Game HDR
 
 The ASI is self-signed. Windows may show an untrusted publisher. No certificate installation is needed.
@@ -26,80 +30,7 @@ Extract **CameraFilters-v5.0.1-win64.zip** into OptiScaler/plugins/. Back up set
 
 [安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)
 
-## New in 3.0
-
-- **Full review hardening**: all findings from the independent v2.2.1 review in
-  [issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1) are fixed.
-  Thank you, **Matheus Ferreira de Souza ([@MatheusFerreiraS](https://github.com/MatheusFerreiraS))**!
-  Thanks also to **TheAutomatic** for the upstream fix commit
-  [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
-  (PR #2), merged under the MIT license.
-- **Global user presets**: named looks in `%LOCALAPPDATA%\CameraFilters`, with
-  per-game auto-apply.
-- **RenoDRT full**: highlights/shadows/contrast/flare, Hermite rolloff, OkLab
-  dechroma/saturation/hue correction.
-- **HDR display management**: peak, SDR white, Windows HDR state and a toggle.
-- **SDR-to-HDR output**: on D3D11/D3D12, HDR10 PQ / AutoHDR switch the primary
-  and active OptiScaler FG DXGI swap chains to PQ and upgrade SDR input. Vulkan
-  uses the color space selected when its swap chain was created; an SDR Vulkan
-  chain cannot be upgraded in place and the HDR tab reports the fallback.
-  Advanced `HdrContainer` only overrides a missed input declaration.
-- **FP16 intermediate targets** for the graded/bloom passes.
-- **Shader dump / hot reload** (D3D11/D3D12), a CPU tone-curve preview and a
-  real three-backend HDR luminance histogram.
-- **RenoDRT branches**: Daniele / Neutwo tone maps and ICtCp hue correction.
-- **DLSS / Streamline / FG status** in the Other section.
-- **Zero-cost passthrough** when every effect is neutral; the HDR histogram is
-  opt-in so it does not add a periodic readback by default.
-
-## New in 2.3
-
-- **RenoDX-inspired tone curves**: RenoDRT (Hermite rolloff), DICE, Frostbite
-  and Neutral, next to the original ACES / Reinhard / Filmic options.
-- **RenoDX-style grading**: highlights, shadows, 18%-grey midtone contrast and
-  hue rotation. Neutral defaults keep the old look.
-- **LUT upgrade**: tetrahedral interpolation, strength and a container / sRGB /
-  display-linear colour-space bridge.
-- **Debug views**: HUD mask, false-colour exposure and a banding ramp.
-- **Film grain model**: density-weighted coloured grain with highlight falloff.
-
-## New in 2.2
-
-- **GPU timing** (D3D11/D3D12): last total filter time in milliseconds.
-- **Vulkan single-pass**, with LUTs merged into the final pass.
-- **Custom preset** and **hold F10** before/after compare.
-- **HUD mask** half-rate sampling and a debug view.
-
-## New in 2.0
-
-- **HDR modes**: Auto / HDR10 PQ / AutoHDR / SDR, with a 1000-nit default peak
-  and a resolved display-peak readout.
-- **Gamut mapping**: hue/luma-preserving out-of-gamut compression; SDR-in-HDR
-  converts BT.709 → BT.2020.
-- **UI/HUD protection**: feathered, screen-space mask for text/icons and an
-  optional edge band; no ghosting.
-- **Rebuilt presets**: Default / Warm / Cool / Vivid / Vintage / Black & White / Custom, with a soft
-  crossfade when applied.
-- **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
-  gentler contrast and saturation controls.
-- **Performance**: HUD mask 13 (9 half-rate) taps, DoF 24 → 12, deband 8 → 4,
-  HDR local 9 → 5, bloom 5 → 1 PQ decode. D3D11/D3D12 fuse AutoHDR only when
-  grading/effects leave its local luminance estimate unchanged; D3D12 copies a
-  same-format result instead of shading a second full-screen composite. Vulkan
-  keeps its tested two-pass AutoHDR path. The two-pass FP16 path caches neighbor
-  luma in the intermediate alpha channel to avoid repeated PQ RGB decodes.
-
-The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
-
-> **UI language:** English, 简体中文 and 日本語. The tab follows the Windows UI
-> language by default; you can also pin one under *Other → Language*. OptiScaler
-> only renders CJK when its menu loads a font that contains those glyphs, so the
-> first time you select Chinese/Japanese press **Configure CJK Font in
-> OptiScaler.ini** and restart the game. The plugin writes
-> `[Menu] UseHQFont=true` and `TTFFontPath=<system font>` for you and falls back
-> to English (instead of drawing empty boxes) until the restart.
-
-## At a glance
+## Standard filters at a glance
 
 | Metric | Value |
 | --- | --- |
@@ -110,9 +41,7 @@ The plugin also works as a classic ASI (F12 overlay) when loaded without OptiSca
 | Shader passes | **0** when neutral; **1** merged, **2** two-pass, + **3 half-res** (bloom only) |
 | Bloom | 1/2-res brightpass + 9-tap separable Gaussian + 5-tap composite |
 | Shader taps | ~63 worst case (tetrahedral LUT); only enabled effects run |
-| Distribution | **one ASI, ~3.0 MB, no extra DLLs** |
-| Per-frame allocations | **zero** — pipelines, heaps and textures are init/resize only |
-| Offline tests | **86/86 PASS** (`tools\run_tests.bat`) |
+| Distribution | ASI, game database and on-demand native modules |
 | Host integration | OptiScaler **plugin API v3** + classic ASI fallback |
 
 ## Features
@@ -155,18 +84,16 @@ SPIR-V.
 ## Install (recommended: OptiScaler plugin)
 
 1. Update OptiScaler to v0.9.5+ or a recent nightly.
-2. Copy `CameraFilters.asi` to OptiScaler's plugins folder:
-   ```
-   <game>\OptiScaler\plugins\CameraFilters.asi
-   ```
+2. Close the game. Extract the full win64 ZIP into `OptiScaler/plugins/`. It should directly contain `CameraFilters.asi` and `CameraFilters/`.
+
 3. In `OptiScaler.ini`:
    ```ini
    [Plugins]
    LoadAsiPlugins=true
    ```
-4. Remove any old `CameraFilters.asi` from the game root (two copies install two
-   Present hooks; the second copy stays inert and logs a warning).
-5. Launch the game, press **Insert**, open **PLUGINS → Camera Filters**.
+4. Move duplicate ASIs aside. Launch the game and open **Insert → PLUGINS → Camera Filters**.
+
+To uninstall, close the game, back up settings and move the ASI and its companion folder out of plugins.
 
 ### Standalone (without OptiScaler)
 
@@ -198,15 +125,7 @@ between titles without one game's HDR tuning leaking into another.
 the same tone map. `_SRGB` swap chains are converted by the GPU; the **sRGB input**
 toggle is only for `R8G8B8A8_UNORM` games whose output is actually sRGB-encoded.
 
-### What this is not
-
-This is **not** RenoDX. RenoDX replaces per-game tonemapper shaders and reads the
-game's internal un-tonemapped HDR signal. This plugin only sees the final swap-chain
-image, so it cannot recover highlights the game already clipped. UI/HUD protection
-is a screen-space estimate (thin high-contrast detail + a soft edge band), not a
-true HUD-less separation — OptiScaler's plugin API does not expose the HUD-less
-buffer. The HDR path here is HDR10-aware grading + tone mapping, not a full HDR
-remaster.
+Generic HDR operates on the final swap-chain image. It cannot recover clipped highlights and estimates UI coverage in screen space. Matched game profiles and native modules may affect earlier rendering stages. Performance figures below describe the standard filters.
 
 ## Compatibility
 
@@ -322,59 +241,11 @@ run `tools/build_vk_shaders.bat` (requires glslang and MinGW `ld`).
 
 ## Offline tests
 
-No game or OptiScaler needed. Build the ASI first, then run:
-
-```bat
-tools\run_tests.bat
-```
-
-The script builds the hosts into `build_tmp\testrun`, copies the ASI and runs
-**20 checks**:
-
-| Test | What it proves |
-| --- | --- |
-| `tuning` | contrast/saturation/exposure mappings stay in their intended ranges |
-| `opti_host_english` | OptiPluginInit registers one tab and survives 3 draws |
-| `opti_host_chinese` | CJK config + localized draw callbacks |
-| `pixels_gray` | the D3D12 filter really reaches the back buffer |
-| `pixels_dof` | DoF tap loop + single-grade path |
-| `pixels_bloom` | brightpass / blur / composite chain |
-| `pixels_hud` | UI/HUD mask protects a thin line, graders the background |
-| `pixels_gamut` | BT.709 → BT.2020 SDR-in-HDR conversion |
-| `pixels_grain` | grain still varies after moving to the grade pass |
-| `pixels_hdr` | PQ round-trip on `R10G10B10A2_UNORM` |
-| `pixels_hdr-exp` | 0.5-stop exposure mapping |
-| `pixels_hdr-mode1` | forced HDR10 PQ |
-| `pixels_hdr-sdr` | SDR content re-encoded into HDR |
-| `pixels_hdr-paper` | paper-white control is visible |
-| `pixels_autohdr` / `pixels_autohdr-dark` | AutoHDR gain and lift |
-| `pixels_filmic` | stable filmic shoulder |
-| `pixels_advanced` | deband + CAS + clarity + vibrance + LGG + tone curve |
-| `d3d12_host` | queue capture + 6 Present calls |
-| `dup_host` | duplicate-copy guard: exactly one tab |
-| `hdr_system` | JSON, profile packages, HDR modes, native protection, conflict scan, resource rules, importer fixture/outputs |
-| `d3d12_game_hdr` | WARP DX12: replacement PSO, params override, CBV restore, fallback, resource/view upgrades |
-| `ue_extended` | WARP DX12: Silver Palace/RenoDX UE Extended profile, PS+CS replacement (legacy + stream), Dispatch swap, RTV format rewrite, FP16 resource upgrades (2D/3D), swap-chain proxy API, diagnostics |
-
-Expected tail:
-
-```
-PASS: 86   FAIL: 0
-```
+After building the ASI run `tools/run_tests.bat`. Check exit status and failure count. Native modules require [separate tests](RELEASE.md).
 
 ## Troubleshooting
 
-Log: `<game>\CameraFilters.log`.
-
-Normal OptiScaler session:
-
-```
-CameraFilters 2.0.0 loaded (init source: InitializeASI)
-opti_menu: registered tab in the OptiScaler menu (API v3, ...)
-D3D12 command queue captured (..., same device)
-D3D12 pipeline ready (fmt=24 2560x1440, 4 command slots)
-D3D12 filter stable after 300 frames; crash guard cleared
-```
+Look for `CameraFilters.*.log` beside the game executable. The previous session uses `.previous.log`. Redact personal details before sharing excerpts.
 
 - **No tab:** OptiScaler is older than the plugin API (before 2026-11-03) or
   `LoadAsiPlugins` is false. Update OptiScaler.
@@ -414,6 +285,84 @@ docs/                     Architecture and performance notes
 .github/workflows/        CI: MinGW-w64 build + full offline test suite
 3rdparty/                 ImGui, MinHook, DirectX-Headers, Vulkan-Headers
 ```
+
+<details>
+<summary>Earlier release highlights</summary>
+
+## New in 3.0
+
+- **Full review hardening**: all findings from the independent v2.2.1 review in
+  [issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1) are fixed.
+  Thank you, **Matheus Ferreira de Souza ([@MatheusFerreiraS](https://github.com/MatheusFerreiraS))**!
+  Thanks also to **TheAutomatic** for the upstream fix commit
+  [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+  (PR #2), merged under the MIT license.
+- **Global user presets**: named looks in `%LOCALAPPDATA%\CameraFilters`, with
+  per-game auto-apply.
+- **RenoDRT full**: highlights/shadows/contrast/flare, Hermite rolloff, OkLab
+  dechroma/saturation/hue correction.
+- **HDR display management**: peak, SDR white, Windows HDR state and a toggle.
+- **SDR-to-HDR output**: on D3D11/D3D12, HDR10 PQ / AutoHDR switch the primary
+  and active OptiScaler FG DXGI swap chains to PQ and upgrade SDR input. Vulkan
+  uses the color space selected when its swap chain was created; an SDR Vulkan
+  chain cannot be upgraded in place and the HDR tab reports the fallback.
+  Advanced `HdrContainer` only overrides a missed input declaration.
+- **FP16 intermediate targets** for the graded/bloom passes.
+- **Shader dump / hot reload** (D3D11/D3D12), a CPU tone-curve preview and a
+  real three-backend HDR luminance histogram.
+- **RenoDRT branches**: Daniele / Neutwo tone maps and ICtCp hue correction.
+- **DLSS / Streamline / FG status** in the Other section.
+- **Zero-cost passthrough** when every effect is neutral; the HDR histogram is
+  opt-in so it does not add a periodic readback by default.
+
+## New in 2.3
+
+- **RenoDX-inspired tone curves**: RenoDRT (Hermite rolloff), DICE, Frostbite
+  and Neutral, next to the original ACES / Reinhard / Filmic options.
+- **RenoDX-style grading**: highlights, shadows, 18%-grey midtone contrast and
+  hue rotation. Neutral defaults keep the old look.
+- **LUT upgrade**: tetrahedral interpolation, strength and a container / sRGB /
+  display-linear colour-space bridge.
+- **Debug views**: HUD mask, false-colour exposure and a banding ramp.
+- **Film grain model**: density-weighted coloured grain with highlight falloff.
+
+## New in 2.2
+
+- **GPU timing** (D3D11/D3D12): last total filter time in milliseconds.
+- **Vulkan single-pass**, with LUTs merged into the final pass.
+- **Custom preset** and **hold F10** before/after compare.
+- **HUD mask** half-rate sampling and a debug view.
+
+## New in 2.0
+
+- **HDR modes**: Auto / HDR10 PQ / AutoHDR / SDR, with a 1000-nit default peak
+  and a resolved display-peak readout.
+- **Gamut mapping**: hue/luma-preserving out-of-gamut compression; SDR-in-HDR
+  converts BT.709 → BT.2020.
+- **UI/HUD protection**: feathered, screen-space mask for text/icons and an
+  optional edge band; no ghosting.
+- **Rebuilt presets**: Default / Warm / Cool / Vivid / Vintage / Black & White / Custom, with a soft
+  crossfade when applied.
+- **Localized UI**: reset buttons and per-control help in English / 中文 / 日本語;
+  gentler contrast and saturation controls.
+- **Performance**: HUD mask 13 (9 half-rate) taps, DoF 24 → 12, deband 8 → 4,
+  HDR local 9 → 5, bloom 5 → 1 PQ decode. D3D11/D3D12 fuse AutoHDR only when
+  grading/effects leave its local luminance estimate unchanged; D3D12 copies a
+  same-format result instead of shading a second full-screen composite. Vulkan
+  keeps its tested two-pass AutoHDR path. The two-pass FP16 path caches neighbor
+  luma in the intermediate alpha channel to avoid repeated PQ RGB decodes.
+
+The plugin also works as a classic ASI (F12 overlay) when loaded without OptiScaler.
+
+> **UI language:** English, 简体中文 and 日本語. The tab follows the Windows UI
+> language by default; you can also pin one under *Other → Language*. OptiScaler
+> only renders CJK when its menu loads a font that contains those glyphs, so the
+> first time you select Chinese/Japanese press **Configure CJK Font in
+> OptiScaler.ini** and restart the game. The plugin writes
+> `[Menu] UseHQFont=true` and `TTFFontPath=<system font>` for you and falls back
+> to English (instead of drawing empty boxes) until the restart.
+
+</details>
 
 ## Credits
 

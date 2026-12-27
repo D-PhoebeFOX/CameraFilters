@@ -7,7 +7,7 @@ rem 1) MSVC
 where cl >nul 2>nul
 if not errorlevel 1 (
     call build_msvc.bat
-    exit /b %errorlevel%
+    exit /b
 )
 set "VSWHERE=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe"
 if exist "%VSWHERE%" (
@@ -15,7 +15,7 @@ if exist "%VSWHERE%" (
         if exist "%%i\VC\Auxiliary\Build\vcvars64.bat" (
             call "%%i\VC\Auxiliary\Build\vcvars64.bat" >nul
             call build_msvc.bat
-            exit /b %errorlevel%
+            exit /b
         )
     )
 )
@@ -24,7 +24,7 @@ rem 2) MinGW
 where g++ >nul 2>nul
 if not errorlevel 1 (
     call build_mingw.bat
-    exit /b %errorlevel%
+    exit /b
 )
 
 echo [ERROR] No compiler found.

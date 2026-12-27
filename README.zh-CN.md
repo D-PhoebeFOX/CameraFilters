@@ -9,6 +9,10 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 不经过 OptiScaler、用普通 ASI 加载器注入时，插件保留自己的 **F12** 菜单。
 
+[下载最新版](https://github.com/D-PhoebeFOX/CameraFilters/releases/latest) · [反馈问题](https://github.com/D-PhoebeFOX/CameraFilters/issues/new/choose) · [安全与校验](SECURITY.md) · [诊断隐私](PRIVACY.md) · [更新记录](CHANGELOG.md)
+
+请遵守游戏的第三方插件规则。本项目由社区独立维护。
+
 ## 5.0.1 游戏级 HDR
 
 ASI 使用临时自签名，Windows 可能显示发布者不受信任，无需安装证书。
@@ -21,33 +25,7 @@ ASI 使用临时自签名，Windows 可能显示发布者不受信任，无需�
 
 [安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)
 
-## 3.0 新增
-
-- **完整审查修复**：已修复独立 v2.2.1 代码审查
-  [issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1) 的全部问题。
-  感谢 **Matheus Ferreira de Souza（[@MatheusFerreiraS](https://github.com/MatheusFerreiraS)）**！
-  同时感谢 **TheAutomatic** 的上游修复 commit
-  [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
-  （PR #2），已按 MIT 许可证合并。
-- **全局用户预设**：命名预设保存在 `%LOCALAPPDATA%\CameraFilters`，可按游戏自动应用。
-- **RenoDRT 完整**：高光/阴影/对比/光晕、Hermite 峰值 rolloff、OkLab 去色/饱和度/色相修正。
-- **HDR 显示管理**：峰值、SDR 白、Windows HDR 状态与一键开关。
-- **SDR → HDR 输出**：HDR10 PQ / 自动 HDR 会把所有活动交换链（含 OptiScaler 帧生成）切到 HDR10 PQ，并把 SDR 游戏升级到 HDR；高级 `HdrContainer` 仅用于游戏未声明输入色彩空间时。
-- **FP16 中间目标**：调色/泛光 pass 使用 FP16（D3D11 typeless / D3D12 / Vulkan）。
-- **着色器导出 / 热重载**（D3D11/D3D12）、CPU 色调曲线预览，以及真正的三后端 HDR 亮度直方图。
-- **RenoDRT 分支**：Daniele / Neutwo 色调映射与 ICtCp 色相修正。
-- **DLSS / Streamline / FG 状态**显示。
-- **全中性零开销直通**：所有效果默认中性时不执行任何滤镜 pass；HDR 直方图默认关闭，需要时再开。
-
-## 2.3 新增
-
-- **RenoDX 风格色调曲线**：RenoDRT（Hermite 肩部）、DICE、Frostbite、Neutral，保留原 ACES / Reinhard / Filmic。
-- **RenoDX 风格调色**：高光、阴影、18% 灰中间调对比、灰轴色相旋转；中性默认值完全保留原画面。
-- **LUT 升级**：四面体插值、强度混合、容器 / sRGB / 显示线性色彩空间。
-- **调试视图**：HUD 遮罩、伪色曝光、色带渐变。
-- **胶片颗粒模型**：按密度加权、带颜色、高光减弱。
-
-## 一眼数据
+## 标准滤镜概览
 
 | 指标 | 数值 |
 | --- | --- |
@@ -58,9 +36,7 @@ ASI 使用临时自签名，Windows 可能显示发布者不受信任，无需�
 | 着色器 pass | 全中性时 **0**；合并路径 **1**，两遍路径 **2**，泛光另加 **3 个半分辨率** |
 | 泛光 | 半分辨率 brightpass + 9-tap 可分离高斯 + 5-tap 合成 |
 | 最坏纹理采样 | 约 63 次/像素（四面体 LUT），只计算已启用的效果 |
-| 分发 | **单个 ASI，约 3.0 MB，无额外 DLL** |
-| 每帧分配 | **0** —— 管线、堆、纹理只在初始化和改分辨率时创建 |
-| 离线测试 | **85/85 PASS**（`tools\run_tests.bat`） |
+| 分发 | ASI、游戏数据库和按需加载的原生模块 |
 | 宿主集成 | OptiScaler **Plugin API v3** + 经典 ASI 回退 |
 
 > **界面语言：英文 / 简体中文 / 日本語。** 标签页默认跟随 Windows 显示语言，
@@ -106,14 +82,16 @@ Vulkan 继续使用预编译 SPIR-V。
 ## 安装（推荐：OptiScaler 插件）
 
 1. 更新 OptiScaler 到 v0.9.5+ 或最新 nightly；
-2. 把 `CameraFilters.asi` 放到 `<游戏>\OptiScaler\plugins\`；
+2. 退出游戏，将发布页的 win64 ZIP 完整解压到 `OptiScaler/plugins/`，确保直接包含 `CameraFilters.asi` 和 `CameraFilters/`。
+
 3. `OptiScaler.ini` 里设置：
    ```ini
    [Plugins]
    LoadAsiPlugins=true
    ```
-4. 删除游戏根目录里旧的 `CameraFilters.asi`（两份会安装两套 Present 钩子）；
-5. 进游戏按 **Insert → PLUGINS → Camera Filters**。
+4. 移走重复的 ASI，启动游戏后按 **Insert → PLUGINS → Camera Filters**。
+
+卸载时关闭游戏，备份设置，将 ASI 和同名文件夹移出插件目录。
 
 ### 独立加载（不经过 OptiScaler）
 
@@ -132,10 +110,7 @@ Vulkan 继续使用预编译 SPIR-V。
 `R16G16B16A16_FLOAT`（scRGB）按线性 HDR 处理（1.0 = 80 nits）；`_SRGB` 由 GPU 转换，
 `sRGB input` 只用于 `R8G8B8A8_UNORM` 但内容是 sRGB 编码的游戏。
 
-**这不是 RenoDX。** RenoDX 逐游戏替换 tonemapper、读取内部未 tonemap 的 HDR 信号；
-本插件只处理最终交换链画面，无法恢复游戏已裁掉的高光。UI/HUD 保护是屏幕空间估计
-（细窄高对比细节 + 屏幕边缘柔光带），不是真正的 HUD-less 分离——OptiScaler 插件 API
-没有暴露 HUD-less 缓冲。这里是 HDR10 感知调色 + tone mapping，不是完整 HDR remaster。
+通用 HDR 处理最终交换链画面，无法恢复已裁掉的高光。UI 保护依赖屏幕空间估计。游戏适配包和原生模块可在命中时参与更早的渲染阶段。以下性能数据针对标准滤镜。
 
 ## 兼容性
 
@@ -218,29 +193,49 @@ Vulkan 着色器已预编译（`shaders/vk/*.o`）；修改 `.glsl` 后运行
 
 ## 离线测试
 
-```bat
-tools\run_tests.bat
-```
-
-脚本会自动编译测试宿主、复制 ASI，并运行 **20 项检查**：对比度/饱和度映射、
-OptiScaler 标签页（英文 / 中文）、D3D12 像素读回（gray / dof / bloom / hud / gamut /
-grain / hdr / hdr-exp / hdr-mode1 / hdr-sdr / hdr-paper / autohdr / autohdr-dark /
-filmic / advanced）、D3D12 队列捕获、重复副本保护。期望结尾：
-
-```
-PASS: 20   FAIL: 0
-```
+构建 ASI 后运行 `tools/run_tests.bat`。检查退出码和失败数量，原生模块另按[发布清单](RELEASE.md)测试。
 
 ## 排查
 
-日志：`<游戏>\CameraFilters.log`。
+进程日志在游戏可执行文件旁，名为 `CameraFilters.*.log`，上次启动记录使用 `.previous.log`。分享前请脱敏。
 
 - **没有标签页** → OptiScaler 太老（2026-11-03 之前）或 `LoadAsiPlugins=false`；
 - **`OptiScaler Plugin API is too old`** → 同上；
 - **`duplicate copy detected`** → 删掉多余的 `CameraFilters.asi`；
 - **启动后滤镜是关的** → 上次崩溃触发了保护，在标签页重新开启；
-- **`captured queue ... different device`** → 插件已跳过而不是移除设备，把日志发出来；
+- **`captured queue ... different device`** → 插件已跳过而不是移除设备，请提供脱敏日志片段；
 - **`D3D12 pipeline FAILED`** → 着色器编译失败，日志会写阶段和 HRESULT。
+
+<details>
+<summary>历史版本亮点</summary>
+
+## 3.0 新增
+
+- **完整审查修复**：已修复独立 v2.2.1 代码审查
+  [issue #1](https://github.com/TheAutomatic/CameraFilters/issues/1) 的全部问题。
+  感谢 **Matheus Ferreira de Souza（[@MatheusFerreiraS](https://github.com/MatheusFerreiraS)）**！
+  同时感谢 **TheAutomatic** 的上游修复 commit
+  [`9ede8d0`](https://github.com/TheAutomatic/CameraFilters/commit/9ede8d089221dc5ce1f753fbcb48a6dc307e6c53)
+  （PR #2），已按 MIT 许可证合并。
+- **全局用户预设**：命名预设保存在 `%LOCALAPPDATA%\CameraFilters`，可按游戏自动应用。
+- **RenoDRT 完整**：高光/阴影/对比/光晕、Hermite 峰值 rolloff、OkLab 去色/饱和度/色相修正。
+- **HDR 显示管理**：峰值、SDR 白、Windows HDR 状态与一键开关。
+- **SDR → HDR 输出**：HDR10 PQ / 自动 HDR 会把所有活动交换链（含 OptiScaler 帧生成）切到 HDR10 PQ，并把 SDR 游戏升级到 HDR；高级 `HdrContainer` 仅用于游戏未声明输入色彩空间时。
+- **FP16 中间目标**：调色/泛光 pass 使用 FP16（D3D11 typeless / D3D12 / Vulkan）。
+- **着色器导出 / 热重载**（D3D11/D3D12）、CPU 色调曲线预览，以及真正的三后端 HDR 亮度直方图。
+- **RenoDRT 分支**：Daniele / Neutwo 色调映射与 ICtCp 色相修正。
+- **DLSS / Streamline / FG 状态**显示。
+- **全中性零开销直通**：所有效果默认中性时不执行任何滤镜 pass；HDR 直方图默认关闭，需要时再开。
+
+## 2.3 新增
+
+- **RenoDX 风格色调曲线**：RenoDRT（Hermite 肩部）、DICE、Frostbite、Neutral，保留原 ACES / Reinhard / Filmic。
+- **RenoDX 风格调色**：高光、阴影、18% 灰中间调对比、灰轴色相旋转；中性默认值完全保留原画面。
+- **LUT 升级**：四面体插值、强度混合、容器 / sRGB / 显示线性色彩空间。
+- **调试视图**：HUD 遮罩、伪色曝光、色带渐变。
+- **胶片颗粒模型**：按密度加权、带颜色、高光减弱。
+
+</details>
 
 ## 致谢
 

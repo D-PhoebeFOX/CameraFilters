@@ -30,6 +30,9 @@ jobs:
           install: mingw-w64-x86_64-gcc
           suppress-deprecation-warnings: msystem-mingw64
 
+      - name: Check documentation and release metadata
+        run: python tools/check_release.py
+
       - name: Build CameraFilters.asi
         run: |
           set "PATH=C:\msys64\mingw64\bin;%PATH%"
@@ -52,12 +55,20 @@ jobs:
       - name: Upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: CameraFilters
+          name: CameraFilters-core-only
           path: |
             CameraFilters.asi
             LICENSE
             THIRD_PARTY_NOTICES.md
             LICENSES/**
             README.md
+            README.zh-CN.md
+            CONTRIBUTORS.md
+            CREDITS.md
+            PRIVACY.md
+            SECURITY.md
+            THIRD_PARTY/RenoDX/**
+            docs/GAME_HDR_5.0.0.md
+            docs/GAMES_5.0.0.md
           if-no-files-found: error
           retention-days: 30

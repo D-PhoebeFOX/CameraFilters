@@ -12,6 +12,12 @@ CameraFilters.exp
 *.ilk
 *.log
 *.dmp
+CameraFilters-Feedback-*.txt
+*.pfx
+*.p12
+*.key
+.env
+.env.local
 
 # Local settings / generated config
 CameraFilters.ini

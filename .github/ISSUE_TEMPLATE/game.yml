@@ -1,0 +1,49 @@
+name: Game HDR / 游戏兼容性与故障
+description: Rendering, crashes, startup or missed shaders / 画面、崩溃、启动或未命中
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This report is public. Remove personal information. 公开反馈请先脱敏。
+        [Privacy / 采集说明](https://github.com/D-PhoebeFOX/CameraFilters/blob/main/PRIVACY.md) · [Security / 漏洞私报](https://github.com/D-PhoebeFOX/CameraFilters/security/advisories/new)
+  - type: input
+    id: game
+    attributes:
+      label: Game and build / 游戏名及版本
+      description: Include executable filename if known, without its path. 可附进程名，请勿包含完整路径。
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: CameraFilters and OptiScaler versions / 插件及宿主版本
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Active path / 实际路径
+      options:
+        - Standard / 标准或通用
+        - Game HDR / 游戏级
+        - Native RenoDX / 实验性原生模块
+        - Unknown or cannot start / 不确定或无法启动
+    validations:
+      required: true
+  - type: textarea
+    id: setup
+    attributes:
+      label: Hardware and settings / 硬件与设置
+      placeholder: GPU, driver, Windows HDR, DX11 / DX12 / Vulkan, DLSS / FSR / XeSS, FG, other plugins
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps, expected and actual result / 步骤、预期与实际表现
+      description: Mention whether disabling the plugin changes the result. 说明关闭插件后是否恢复。
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Optional redacted evidence / 可选的脱敏证据
+      description: Camera Filters → Collect HDR feedback (60 s) → Show feedback file. 无法启动时可提供日志末尾。不要上传完整转储。
