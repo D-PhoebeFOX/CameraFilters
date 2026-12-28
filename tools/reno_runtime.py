@@ -24,6 +24,8 @@ def package(output,releases=(),pilots=()):
         index=build(database,releases,pilots=pilots)
         with zipfile.ZipFile(archive,"x",zipfile.ZIP_DEFLATED) as z:
             z.write(asi,asi.name)
+            if (ROOT/"compat.json").is_file():
+                z.write(ROOT/"compat.json","compat.json")
             z.write(database,"CameraFilters/GameHDR.cfpak")
             for f in sorted(files):
                 z.write(ROOT/f,"CameraFilters/"+f)

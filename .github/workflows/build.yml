@@ -58,6 +58,7 @@ jobs:
           name: CameraFilters-core-only
           path: |
             CameraFilters.asi
+            compat.json
             LICENSE
             THIRD_PARTY_NOTICES.md
             LICENSES/**
