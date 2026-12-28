@@ -31,6 +31,10 @@ def check_docs():
         if path.parent == ROOT and path.name in {"README.md", "README.zh-CN.md"}:
             require(version in text and "D-PhoebeFOX" in text and "[MITNC-1.1](LICENSES/MITNC-1.1-legacy.txt)" in text, f"Stale metadata in {path.name}")
     require("LicenseRef-CameraFilters-BY-NC-1.0" in (ROOT / "LICENSE").read_text(encoding="utf-8"), "Check license metadata")
+    compat = json.loads((ROOT / "compat.json").read_text(encoding="utf-8"))
+    require(compat.get("component") == "cameraFilters" and compat.get("layoutSchema") == 2
+            and isinstance(compat.get("minLauncherVersion"), str) and bool(compat["minLauncherVersion"]),
+            "Check compat.json metadata")
     return version
 
 
@@ -48,6 +52,8 @@ def check_zip(path, version):
                     f"Local state in archive: {n}")
         require(z.testzip() is None, "Corrupt archive")
         require(version.encode() in z.read("CameraFilters.asi"), "ASI version mismatch")
+        require(z.read("compat.json").replace(b"\r\n", b"\n")
+                == (ROOT / "compat.json").read_bytes().replace(b"\r\n", b"\n"), "Stale compat.json")
         require(z.getinfo("CameraFilters/GameHDR.cfpak").file_size > 0, "Empty game database")
         for name in ["LICENSE", "LICENSES/MITNC-1.1-legacy.txt", "LICENSES/MIT-CameraFilters-legacy.txt", "LICENSES/MIT-RenoDX.txt",
                      "LICENSES/BSD-2-Clause-MinHook.txt", "THIRD_PARTY_NOTICES.md"]:
