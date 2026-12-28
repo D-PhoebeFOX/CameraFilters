@@ -1,3 +1,7 @@
+# Camera Filters v5.1.0
+
+[Release and upgrade guide / 发布与升级](docs/RELEASE_51.md) · 134 optional native modules, 22 synthetic filter integrations, recent-stage diagnostics, recovery protection, grouped controls and local feedback ZIP.
+
 ## v5.0.1 授权与自签名更新
 
 - CameraFilters 原创内容在维护者有权授权的范围内采用 [MITNC-1.1](https://github.com/D-PhoebeFOX/CameraFilters/blob/v5.0.1/LICENSE)。Anthropic 及其关联方符合协议规定的“被排除方”条件时，不获得本协议授权。历史 MIT 授权和第三方许可不变。

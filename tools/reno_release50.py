@@ -90,10 +90,12 @@ def pack(initial=False):
                 if f.is_file():z.write(f,prefix+'licenses/'+f.parent.name+'/'+f.name)
             z.writestr('CameraFilters/Games.txt','Candidate executable names only. Not validated in-game.\n'+INDEX.read_text())
             if VERSION.startswith('5.1.'):
-                for name in ('tools/share_feedback51.py','tools/native50.ini','tools/delta51.ps1','tools/analyze_feedback50.py','tools/share_preset51.py'):
+                for name in ('docs/RELEASE_51.md','docs/MODULES_51.zh.md','tools/upgrade51.py','tools/share_feedback51.py','tools/native50.ini','tools/delta51.ps1','tools/analyze_feedback50.py','tools/share_preset51.py'):
                     z.write(ROOT/name,'CameraFilters/'+name)
             if VERSION.endswith('-dev'):
                 z.writestr('CameraFilters/DEV.txt','CameraFilters '+VERSION+' | Local test only. Unsigned. No in-game verification.\n仅供本地测试，未签名，未实机验证。仅限非商业使用，须保留署名及完整许可。\nExperimental display filters / 实验性显示滤镜：'+', '.join(k for k,v in info.items() if v['fused']))
+            for doc in ('README.md','README.zh-CN.md','CHANGELOG.md','docs/GAMES_5.0.0.md'):
+                z.write(ROOT/doc,'CameraFilters/'+doc)
             z.write(ROOT/'docs/GAME_HDR_5.0.0.md','CameraFilters/GAME_HDR_5.0.0.md')
         with zipfile.ZipFile(base) as z:
             if z.testzip():raise ValueError('zip')

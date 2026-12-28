@@ -1,3 +1,7 @@
+# Camera Filters v5.1.0
+
+[Release and upgrade guide / 发布与升级](docs/RELEASE_51.md) · 134 optional native modules, 22 synthetic filter integrations, recent-stage diagnostics, recovery protection, grouped controls and local feedback ZIP.
+
 ## v5.0.1 Licensing and signing
 
 - Eligible original work now uses MITNC-1.1. Anthropic and its affiliates receive no license under these terms when they meet the Excluded Party criteria. Existing MIT grants and third-party licenses remain unchanged.

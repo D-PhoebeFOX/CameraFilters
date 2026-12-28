@@ -20,16 +20,16 @@ Use only where game rules allow third-party plugins. This is an independent comm
 
 > **Source reuse requires attribution and is limited to noncommercial purposes.** [Terms](LICENSE)
 
-> Development branch 5.1.0-dev is for testing. The instructions below refer to the public release.
+> [Compatibility tiers and upgrades](docs/RELEASE_51.md) · [Module results](docs/MODULES_51.zh.md). Four integrated effects passed synthetic tests in 22 modules. Move the old CameraFilters directory and ASI outside plugins first. Keep the game INI.
 
-## 5.0.1 Game HDR
+## 5.1.0 Game HDR
 
 The ASI is self-signed. Windows may show an untrusted publisher. No certificate installation is needed.
 
-Extract **CameraFilters-v5.0.1-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
+Extract **CameraFilters-v5.1.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
 
 - 134 optional native RenoDX modules passed synthetic WARP readback. 125 expose controls. In-game compatibility is unverified. Where mods are permitted, choose “Try native RenoDX on restart” if detected. Most native modules suspend regular filters. Endfield main post-processing and Vulkan are unconfirmed.
-- Collect 60 seconds of local HDR diagnostics in Camera Filters. Review the text before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.
+- Collect 60 seconds of local HDR diagnostics in Camera Filters. Review feedback.txt inside the ZIP before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.
 - For startup issues, close the game and remove CameraFilters/Native82/<game-id>/enable.flag.
 
 [安装与恢复 / Guide](docs/GAME_HDR_5.0.0.md) · [模块清单 / Catalog](docs/GAMES_5.0.0.md)

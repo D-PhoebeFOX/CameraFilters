@@ -2618,7 +2618,7 @@ void DrawTab(void*)
             if(st==feedback::Ready){
                 auto f=feedback::output();
                 TextDisabled(std::filesystem::path(f).filename().u8string().c_str());
-                if(g_api->Button(i18n::Tr3("Show feedback file","定位反馈文件","ファイルを表示"))){
+                if(g_api->Button(i18n::Tr3("Show feedback ZIP","定位脱敏反馈 ZIP","診断 ZIP を表示"))){
                     auto args=L"/select,\""+f+L"\"";
                     ShellExecuteW(nullptr,L"open",L"explorer.exe",args.c_str(),nullptr,SW_SHOWNORMAL);
                 }
@@ -2632,7 +2632,7 @@ void DrawTab(void*)
             if(why==native81::Link||why==native81::Config)TextDisabled(i18n::Tr3("Check NTFS, old links and folder permissions. Standard mode.","已恢复标准路径，请检查 NTFS、旧链接及目录写入权限。","標準モード。NTFS と書き込み権限を確認。"));
             if(why==native81::Interrupted)TextDisabled(i18n::Tr3("Native startup interrupted. Standard mode until retry.","上次原生加载中断，已恢复标准路径。手动重试前保持停用。","読み込み中断。再試行まで標準モード。"));
             if(requested==1&&g_api->Button(i18n::Tr3("Cancel trial","取消下次试用","試行を取り消す")))requested=native81::requestStandardOnRestart()?0:-1;
-            TextDisabled(i18n::Tr3("Experimental, replaces standard filters on restart.","原生适配未经实机验证，重启后替代常规滤镜。","実験版。再起動後に通常のフィルターを置き換えます。"));
+            TextDisabled(i18n::Tr3("Experimental • opt in on restart. Standard filters will be replaced.","实验性 · 重启后试用，将替代常规滤镜。","実験版。再起動後に通常のフィルターを置き換えます。"));
             if(why!=native81::Missing&&requested!=1&&g_api->Button(i18n::Tr3("Try native RenoDX on restart","下次启动试用原生 RenoDX","次回 RenoDX を試す")))requested=native81::enableNext()?1:-1;
             if(requested)TextDisabled(requested>0?i18n::Tr3("Restart game","请重启游戏","再起動してください"):i18n::Tr3("Could not save","保存失败","保存失敗"));
         }
@@ -2645,7 +2645,7 @@ void DrawTab(void*)
             restore=native81::requestStandardOnRestart()?1:-1;
         if(restore)TextDisabled(restore>0?i18n::Tr3("Restart to apply","请重启游戏生效","再起動してください"):i18n::Tr3("Could not save","无法保存","保存できません"));
         if(state==native81::Conflict || state==native81::Failed){
-            TextDisabled(state==native81::Conflict?i18n::Tr3("Runtime conflict","运行时冲突，已停止接管","競合を検出"):
+            TextDisabled(state==native81::Conflict?i18n::Tr3("Blocked: runtime conflict","已停用 · 运行时冲突，已停止接管","競合を検出"):
                 i18n::Tr3("Runtime failed","运行时加载失败","起動失敗"));
             return;
         }
@@ -2664,7 +2664,7 @@ void DrawTab(void*)
             TextDisabled(summary);
             TextDisabled(!(mask&32)?i18n::Tr3("Waiting for Present","等待呈现","表示待ち"):
                 (mask&2)&&(space==2||space==3)?i18n::Tr3("HDR signal and output candidate observed","检测到 HDR 信号和候选输出绘制","HDR 信号と出力候補を検出"):
-                mask&31?i18n::Tr3("Partial match. Check HDR output.","部分命中，需检查 HDR 输出","部分一致。HDR 出力を確認"):
+                mask&31?i18n::Tr3("Partial compatibility. Check HDR output.","部分兼容，需检查 HDR 输出","部分一致。HDR 出力を確認"):
                 i18n::Tr3("No recent sample match. Capture a report.","近期抽样未命中，可采集反馈","直近の一致なし。診断を記録"));
         }
         auto control=reinterpret_cast<CFControls82>(GetProcAddress(h.m,"CFControls"));

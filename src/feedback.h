@@ -1,5 +1,6 @@
 #pragma once
 #include "feedback_counts.h"
+#include "feedback_zip.h"
 #include "native81.h"
 #include "version.h"
 #include "game_hdr.h"
@@ -31,7 +32,7 @@ inline void snapshot(std::ostringstream& out,const char* label){
     if(state==native81::Native&&native81::probe)out<<"recent_sample_mask="<<native81::probe(0,0,0)<<" indexed_crc="<<native81::rules<<"\n";
     out<<label<<" backend_state="<<int(state)<<" reason="<<int(native81::reason.load())<<" win32="<<native81::lastError.load()<<" selected="<<d.requestedMode
        <<" active="<<d.activeMode<<" input="<<d.inputSpace<<" output="<<d.outputSpace
-       <<" profile="<<d.profileId<<" game_hdr="<<d.gameHdrActive
+       <<" profile="<<(native81::available?native81::candidateName():std::string("unknown"))<<" game_hdr="<<d.gameHdrActive
        <<" conflict="<<d.conflictReShade<<","<<d.conflictOtherTool<<","<<d.conflictPqMismatch
        <<" pso="<<d.psoCaptured<<" ps="<<d.pixelShaders<<" matched="<<d.hashMatches
        <<" format_reject="<<d.formatRejected<<" replaced="<<d.psoReplaced
@@ -78,7 +79,7 @@ inline DWORD WINAPI worker(void*){
         wchar_t exe[32768]{};
         if(!GetModuleFileNameW(nullptr,exe,32768)){status=Failed;return 0;}
         std::ostringstream out;
-        out<<"CameraFilters "<<CFX_VERSION<<" feedback-v1\nexe="<<fs::path(exe).filename().u8string()<<"\nexe_version="<<fileVersion(exe)
+        out<<"CameraFilters "<<CFX_VERSION<<" feedback-v1\nexe="<<(native81::available?fs::path(exe).filename().u8string():std::string("unknown"))<<"\nexe_version="<<fileVersion(exe)
            <<"\nnative_candidate="<<native81::candidateName()<<" runtime_capture="<<(capture?1:0)
            <<"\nstate 0=standard 1=starting 2=native 3=conflict 4=failed\n";
         out<<"reason 0=none 1=files 2=integrity 3=link 4=config 5=interrupted 6=conflict 7=load_error\n";
@@ -97,10 +98,18 @@ inline DWORD WINAPI worker(void*){
         else out<<"No native draw stream. Standard hook counters and newly created PS only. Zero does not establish incompatibility.\n";
         {std::lock_guard<std::mutex> l(lock);
          for(auto& r:created){char line[64];snprintf(line,sizeof line,"created_ps %08X %u\n",r.first,r.second);out<<line;}}
-        auto report=out.str();
+        auto text=out.str();
+        // Omit driver-provided free text, retaining numeric device information.
+        const auto gpu=text.find("\ngpu=");
+        if(gpu!=std::string::npos){
+            const auto end=text.find('\n',gpu+1);
+            const auto vendor=text.find(" vendor=",gpu);
+            text.erase(gpu+1,(vendor<end?vendor+1:end)-(gpu+1));
+        }
+        auto report=feedbackZip(text);
         wchar_t temp[32768]{};
         GetTempPathW(32768,temp);
-        const auto name=L"CameraFilters-Feedback-"+std::to_wstring(GetCurrentProcessId())+L"-"+std::to_wstring(start)+L".txt";
+        const auto name=L"CameraFilters-Feedback-"+std::to_wstring(start)+L".zip";
         for(const auto& dir:{fs::path(exe).parent_path(),fs::path(temp)}){
             if(dir.empty())continue;
             auto f=dir/name;
