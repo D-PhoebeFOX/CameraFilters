@@ -36,6 +36,9 @@
 #include "hdr_labels.h"
 #include "logg.h"
 #include "native81.h"
+#ifdef CFX_DISPLAY52
+#include "display52_bridge.h"
+#endif
 #include "feedback.h"
 #include <shellapi.h>
 #include "native_controls.h"
@@ -2654,6 +2657,46 @@ void DrawTab(void*)
             TextDisabled(i18n::Tr3("Initializing / waiting for module","正在初始化，等待模块","初期化中"));
             return;
         }
+#ifdef CFX_DISPLAY52
+        using DisplayState=display52::State;
+        auto ds=display52::status();
+        if(ds!=DisplayState::Missing&&g_api->Checkbox&&g_api->SliderFloat&&g_api->Button){
+            TextDisabled(i18n::Tr3("Experimental display pass. Game shader match is reported separately.",
+                "实验性显示滤镜。游戏着色器命中情况请查看下方诊断。","実験的な表示処理。ゲームシェーダーの一致は別途表示します。"));
+            auto c=display52::values();
+            bool edited=g_api->Checkbox(i18n::Tr3("display filters##cf52","显示滤镜##cf52","表示フィルター##cf52"),&c.enabled);
+            TextDisabled(ds==DisplayState::Linear?"scRGB":ds==DisplayState::PQ?"HDR10 PQ":
+                ds==DisplayState::Error?i18n::Tr3("Stopped after error","异常，已停止","エラーで停止"):
+                ds==DisplayState::Unsupported?i18n::Tr3("Unsupported output","输出不支持","出力非対応"):
+                ds==DisplayState::Off?i18n::Tr3("Bypassed","未处理（已关闭或参数中性）","バイパス"):
+                i18n::Tr3("Waiting for HDR","等待 HDR 输出","HDR 待機中"));
+            if(c.enabled){
+                TextDisabled(i18n::Tr3("Includes game UI. Use a display-linear LUT.","包含游戏界面，请使用显示线性 LUT。","ゲーム UI を含む。表示リニア LUT 用。"));
+                if(display52::hasUiRules()){
+                    edited|=g_api->Checkbox(i18n::Tr3("Protect UI (experimental)##cf52ui","自动保护界面（实验）##cf52ui","UI 保護（実験）##cf52ui"),&c.autoUi);
+                    if(c.autoUi)TextDisabled(display52::uiCaptured()?
+                        i18n::Tr3("Pre-UI frame captured","已采集界面绘制前的画面","UI 描画前の画面を取得"):
+                        i18n::Tr3("Waiting for UI shader and active filters","等待界面着色器及非中性滤镜","UI シェーダーとフィルターを待機中"));
+                }
+                edited|=g_api->SliderFloat(i18n::Tr3("Keep bottom unchanged##cf52bottom","底部原色保护区##cf52bottom","下部を保護##cf52bottom"),&c.bottom,0,40,"%.0f%%");
+                if(c.bottom>0)TextDisabled(i18n::Tr3("Includes scenery behind subtitles.","该区域的场景和字幕均保留原色。","字幕の背景も保護します。"));
+                edited|=g_api->SliderFloat(i18n::Tr3("Exposure##cf52ev","曝光##cf52ev","露出##cf52ev"),&c.ev,-3,3,"%.2f EV");
+                edited|=g_api->SliderFloat(i18n::Tr3("Contrast##cf52ct","对比度##cf52ct","コントラスト##cf52ct"),&c.contrast,0,2,"%.2f");
+                edited|=g_api->SliderFloat(i18n::Tr3("Saturation##cf52sat","饱和度##cf52sat","彩度##cf52sat"),&c.saturation,0,2,"%.2f");
+                edited|=g_api->SliderFloat(i18n::Tr3("Sharpen##cf52edge","锐化##cf52edge","鮮鋭度##cf52edge"),&c.edge,0,1,"%.2f");
+                edited|=g_api->SliderFloat(i18n::Tr3("Reference white##cf52white","调色参考白##cf52white","基準白##cf52white"),&c.white,80,1000,"%.0f nit");
+                if(g_api->InputText)g_api->InputText("LUT (.cube)##cf52path",g_settings.lutPath,sizeof(g_settings.lutPath));
+                if(g_api->Button(i18n::Tr3("Load LUT##cf52load","加载 LUT##cf52load","LUT 読込##cf52load"))){
+                    ReloadLut();display52::refreshLut();
+                }
+                if(filter::HasLut())edited|=g_api->SliderFloat(i18n::Tr3("LUT strength##cf52lut","LUT 强度##cf52lut","LUT 強度##cf52lut"),&c.strength,0,1,"%.2f");
+                if(g_api->Button(i18n::Tr3("Reset display filters##cf52reset","重置显示滤镜##cf52reset","表示リセット##cf52reset"))){
+                    c={};c.enabled=true;edited=true;
+                }
+            }
+            if(edited)display52::publish(c,true);
+        }
+#endif
         if(native81::probe){
             auto mask=native81::probe(0,0,0), space=native81::probe(3,0,0);
             const char* cs=space==3?"HDR10 PQ":space==2?"scRGB":space==1?"SDR":space==4?"HLG":"?";

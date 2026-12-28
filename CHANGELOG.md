@@ -1,3 +1,22 @@
+# Camera Filters v5.2.0 RC1
+
+**公开预览版。日常使用建议保留 5.1.1 正式版。**
+
+- 保留 5.1.1 的稳定性修复、RedOtter 元数据、134 个可选模块与 GameHDR 数据库。默认仍为常规滤镜。白银之城、鸣潮、异环建议继续使用标准 UE 路径。
+- 在 13 个 DX11 模块和其中 7 个 DX12 模块上开放实验性显示滤镜，可调曝光、对比度、饱和度、锐化和 LUT。模块名单与测试边界见包内 CameraFilters/docs/DISPLAY_52.zh.md。显示滤镜生效不代表游戏关键着色器已经命中。
+- 孤岛惊魂 5 的 DX11 自动 UI 保护默认关闭，可能误保护部分场景。反馈采集会记录显示滤镜状态与近期 UI 采集情况，文件保存在本地。
+- 测试使用后台模拟宿主和真实 GPU，未完成实机及帧生成验收。P5R 和 BioShock HD 模块在强制 DX12 模拟测试中异常退出，未开放新融合路径。仅在允许模组的游戏中使用。
+
+**安装、回退与反馈**
+
+ZIP 与 7z 解压内容相同，任选其一。7z 适合手动下载，启动器优先使用 ZIP。关闭游戏，备份旧 CameraFilters.asi 和 CameraFilters 整个目录至 plugins 外，保留游戏目录的 CameraFilters.ini。将完整压缩包解压至 OptiScaler/plugins/。ASI 为自签名，无需安装证书。下次启动试用原生 RenoDX 需主动选择并重启。异常时先关闭显示滤镜，必要时恢复常规滤镜并重启。回退时移出新目录和 ASI，恢复备份。反馈请注明游戏版本、API、HDR 和帧生成设置，复现后检查本地反馈包再分享。
+
+## English
+
+This public preview retains the v5.1.1 stability fixes, launcher metadata, 134 optional modules and game database. Standard filters remain the default. Experimental display grading is available for 13 DX11 modules and a subset of 7 on DX12. Far Cry 5 UI protection is opt-in and can also protect scenery. Synthetic GPU tests do not certify in-game shader matches or frame generation. P5R and BioShock HD exited abnormally in forced DX12 probes and are excluded from the new path. Use only where mods are permitted.
+
+Choose either archive. Close the game, back up CameraFilters.asi and the CameraFilters folder outside plugins, keep CameraFilters.ini and extract everything into OptiScaler/plugins/. No certificate installation is needed. Native mode requires opt-in and restart. Restore the backup to roll back. Review locally collected diagnostics before sharing.
+
 # Camera Filters v5.1.1
 
 Stability, coexistence, and launcher packaging maintenance release atop v5.1.0 (same 134 optional native modules and GameHDR database):

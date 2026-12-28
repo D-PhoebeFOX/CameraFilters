@@ -1,5 +1,7 @@
 # CameraFilters（中文说明）
 
+**5.2.0 RC1 公开预览** · [测试范围与回退说明](RELEASE_NOTES.md) · 日常使用仍推荐正式版 5.1.1。
+
 [English](README.md) | **简体中文**
 
 ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时会在 OptiScaler 菜单里

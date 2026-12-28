@@ -9,7 +9,8 @@ if errorlevel 1 (
     echo [ERROR] g++ not found. Add w64devkit or MinGW-w64 to PATH.
     exit /b 1
 )
-if not exist "CameraFilters.asi" (
+if not defined CFX_TEST_ASI set "CFX_TEST_ASI=CameraFilters.asi"
+if not exist "%CFX_TEST_ASI%" (
     echo [ERROR] CameraFilters.asi not found. Run build.bat first.
     exit /b 1
 )
@@ -93,9 +94,9 @@ if not errorlevel 1 (
     set "IMPORTER_ARGS=--importer-out importer_out"
 )
 
-copy /y "CameraFilters.asi" "%RUN%\CameraFilters.asi" >nul || exit /b 1
-copy /y "CameraFilters.asi" "%RUN%\cfx_a.asi" >nul || exit /b 1
-copy /y "CameraFilters.asi" "%RUN%\cfx_b.asi" >nul || exit /b 1
+copy /y "%CFX_TEST_ASI%" "%RUN%\CameraFilters.asi" >nul || exit /b 1
+copy /y "%CFX_TEST_ASI%" "%RUN%\cfx_a.asi" >nul || exit /b 1
+copy /y "%CFX_TEST_ASI%" "%RUN%\cfx_b.asi" >nul || exit /b 1
 
 set "PASS=0"
 set "FAIL=0"

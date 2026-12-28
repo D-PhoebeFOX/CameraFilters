@@ -28,6 +28,9 @@
 #include "hooks.h"
 #include "logg.h"
 #include "native81.h"
+#ifdef CFX_DISPLAY52
+#include "display52_bridge.h"
+#endif
 #include "opti_menu.h"
 #include "settings.h"
 #include "shader_tools.h"
@@ -118,6 +121,9 @@ DWORD WINAPI InstallThread(void*)
         GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
                            reinterpret_cast<LPCWSTR>(&InstallThread), &pinned);
         if (pinned && cfx::native81::start(pinned)) {
+#ifdef CFX_DISPLAY52
+            cfx::display52::attach();
+#endif
             cfx::logg::Write("Native86 exclusive state=%d, CameraFilters graphics hooks off",int(cfx::native81::state.load()));
             if (g_installDoneEvent) SetEvent(g_installDoneEvent);
             return 0;

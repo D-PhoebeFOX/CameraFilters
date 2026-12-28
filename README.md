@@ -1,5 +1,7 @@
 # CameraFilters
 
+**5.2.0 RC1 preview** · [Test coverage and rollback](RELEASE_NOTES.md) · Stable version 5.1.1 remains recommended.
+
 [![Release](https://img.shields.io/github/v/release/D-PhoebeFOX/CameraFilters?sort=semver)](https://github.com/D-PhoebeFOX/CameraFilters/releases)
 [![Build](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml/badge.svg)](https://github.com/D-PhoebeFOX/CameraFilters/actions/workflows/build.yml)
 [![License: CameraFilters BY-NC](https://img.shields.io/badge/CameraFilters-Attribution%20%2B%20NonCommercial-red.svg)](LICENSE)

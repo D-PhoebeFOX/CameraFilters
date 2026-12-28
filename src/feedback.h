@@ -3,6 +3,9 @@
 #include "feedback_zip.h"
 #include "native81.h"
 #include "version.h"
+#ifdef CFX_DISPLAY52
+#include "display52_bridge.h"
+#endif
 #include "game_hdr.h"
 #include "perf_stats.h"
 #include "display_info.h"
@@ -30,6 +33,13 @@ inline void snapshot(std::ostringstream& out,const char* label){
        <<" fg_detected="<<(ps.api?ps.frameGenActive:-1)<<" gpu_ms="<<(ps.timingAvailable?ps.gpuTotalMs:-1)
        <<" api="<<ps.api<<" width="<<ps.width<<" height="<<ps.height<<" vram_bytes="<<ps.vramBytes<<"\n";
     if(state==native81::Native&&native81::probe)out<<"recent_sample_mask="<<native81::probe(0,0,0)<<" indexed_crc="<<native81::rules<<"\n";
+#ifdef CFX_DISPLAY52
+    if(state==native81::Native){
+        auto c=display52::values();
+        out<<"display_filter_state="<<int(display52::status())<<" display_filter_enabled="<<int(c.enabled)
+           <<" ui_protection="<<int(c.autoUi)<<" ui_recent_capture="<<int(display52::uiCaptured())<<"\n";
+    }
+#endif
     out<<label<<" backend_state="<<int(state)<<" reason="<<int(native81::reason.load())<<" win32="<<native81::lastError.load()<<" selected="<<d.requestedMode
        <<" active="<<d.activeMode<<" input="<<d.inputSpace<<" output="<<d.outputSpace
        <<" profile="<<(native81::available?native81::candidateName():std::string("unknown"))<<" game_hdr="<<d.gameHdrActive

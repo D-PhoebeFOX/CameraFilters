@@ -358,6 +358,8 @@ bool LoadLutFromFile(const char* utf8Path, char* errOut, size_t errSize)
         const size_t slash = base.find_last_of("\\/");
         if (slash != std::string::npos)
             base.resize(slash + 1);
+        else
+            base.clear();
         base += utf8Path;
         wpath = toWide(base.c_str());
     }
