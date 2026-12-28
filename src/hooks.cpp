@@ -165,6 +165,7 @@ void HookSwapChainMethods(IDXGISwapChain* sc);
 void AttachSwapChainSentinel(IDXGISwapChain* sc);
 void HookFactoryMethods(IDXGIFactory* factory);
 void EnsureInlineHooks(bool allowLoad);
+bool IsInLoadedModule(const void* addr);
 bool TryManualDetour(void* target, void* detour, void** origOut);
 void HookD3D12QueueMethods(ID3D12CommandQueue* queue);
 void EnsureD3D12QueueHooks();
@@ -857,6 +858,10 @@ void HookD3D12QueueMethods(ID3D12CommandQueue* queue)
     void* execute = vt[10]; // ID3D12CommandQueue::ExecuteCommandLists
     if (!execute)
         return;
+    if (!IsInLoadedModule(execute)) {
+        logg::Write("inline hook skipped: ID3D12CommandQueue::ExecuteCommandLists (non-module stub %p)", execute);
+        return;
+    }
     if (TryManualDetour(execute, reinterpret_cast<void*>(&ExecuteCommandListsHook), &g_origD3D12ExecuteListsFn)) {
         logg::Write("detour: ID3D12CommandQueue::ExecuteCommandLists (manual, no freeze)");
     } else {
@@ -923,7 +928,9 @@ void EnsureD3D12QueueHooks()
     void** vt = *reinterpret_cast<void***>(dev);
     void* createQueue = vt[8]; // ID3D12Device::CreateCommandQueue (class-wide code)
     if (createQueue && !g_origD3D12CreateQueueFn) {
-        if (TryManualDetour(createQueue, reinterpret_cast<void*>(&CreateCommandQueueHook),
+        if (!IsInLoadedModule(createQueue)) {
+            logg::Write("inline hook skipped: ID3D12Device::CreateCommandQueue (non-module stub %p)", createQueue);
+        } else if (TryManualDetour(createQueue, reinterpret_cast<void*>(&CreateCommandQueueHook),
                             &g_origD3D12CreateQueueFn)) {
             logg::Write("detour: ID3D12Device::CreateCommandQueue (manual, no freeze)");
         } else {
@@ -1322,16 +1329,33 @@ VKAPI_ATTR VkResult VKAPI_CALL MyVkCreateSwapchainKHR(VkDevice device, const VkS
 // standard 5-byte MSVC prologue and NEVER suspends other threads - MinHook's
 // Freeze/Thaw can deadlock when called from inside a game's RHI init chain.
 // ---------------------------------------------------------------------------
+bool IsInLoadedModule(const void* addr)
+{
+    HMODULE mod = nullptr;
+    return addr &&
+           GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              reinterpret_cast<LPCWSTR>(addr), &mod) != 0 &&
+           mod != nullptr;
+}
+
 bool TryManualDetour(void* target, void* detour, void** origOut)
 {
     const BYTE* t = static_cast<const BYTE*>(target);
+    // Snapshot all 8 bytes once so pattern validation, trampoline copy, and
+    // the 8-byte CAS commit all agree on the exact same pre-patch prologue.
+    LONG64 orig8 = 0;
+    memcpy(&orig8, t, 8);
+    BYTE origBytes[8];
+    memcpy(origBytes, &orig8, 8);
+
     // Two safe 5-byte prologue patterns:
     //   A: mov [rsp+imm8], r64  (48 89 ?? 24 xx)  - e.g. Present
     //   B: push rbp; push rbx; push rsi; push rdi (40 55 53 56 57) - e.g. factory methods
-    const bool patternA = t[0] == 0x48 && t[1] == 0x89 && t[3] == 0x24 &&
-                          (t[2] == 0x5C || t[2] == 0x4C || t[2] == 0x54 || t[2] == 0x74 || t[2] == 0x7C ||
-                           t[2] == 0x6C);
-    const bool patternB = t[0] == 0x40 && t[1] == 0x55 && t[2] == 0x53 && t[3] == 0x56 && t[4] == 0x57;
+    const bool patternA = origBytes[0] == 0x48 && origBytes[1] == 0x89 && origBytes[3] == 0x24 &&
+                          (origBytes[2] == 0x5C || origBytes[2] == 0x4C || origBytes[2] == 0x54 ||
+                           origBytes[2] == 0x74 || origBytes[2] == 0x7C || origBytes[2] == 0x6C);
+    const bool patternB = origBytes[0] == 0x40 && origBytes[1] == 0x55 && origBytes[2] == 0x53 &&
+                          origBytes[3] == 0x56 && origBytes[4] == 0x57;
     if (!patternA && !patternB)
         return false;
     const intptr_t rel = reinterpret_cast<intptr_t>(detour) - (reinterpret_cast<intptr_t>(t) + 5);
@@ -1342,7 +1366,7 @@ bool TryManualDetour(void* target, void* detour, void** origOut)
         VirtualAlloc(nullptr, 32, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
     if (!tramp)
         return false;
-    memcpy(tramp, t, 5);
+    memcpy(tramp, origBytes, 5);
     // Jump back to target+5 with an ABSOLUTE indirect jump. A 32-bit relative
     // jump only works if VirtualAlloc happened to place the trampoline within
     // +-2 GB of the target, which is not guaranteed (and silently jumped into
@@ -1371,19 +1395,23 @@ bool TryManualDetour(void* target, void* detour, void** origOut)
 
     // Write all 5 bytes of the JMP atomically via a single 8-byte CAS so
     // concurrent callers never execute a half-written E9 instruction.
-    LONG64 orig8 = 0;
-    memcpy(&orig8, t, 8);
     BYTE patchBuf[8];
-    memcpy(patchBuf, &orig8, 8);
+    memcpy(patchBuf, origBytes, 8);
     patchBuf[0] = 0xE9;
     const int32_t rel32 = static_cast<int32_t>(rel);
     memcpy(patchBuf + 1, &rel32, 4);
     LONG64 patch8 = 0;
     memcpy(&patch8, patchBuf, 8);
-    InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(target), patch8, orig8);
+    const LONG64 prev8 = InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(target), patch8, orig8);
 
     DWORD unused = 0;
     VirtualProtect(target, 8, old, &unused);
+    if (prev8 != orig8) {
+        // Another plugin patched the prologue concurrently; clean up and fall back to MinHook.
+        *origOut = nullptr;
+        VirtualFree(tramp, 0, MEM_RELEASE);
+        return false;
+    }
     FlushInstructionCache(GetCurrentProcess(), target, 8);
     return true;
 }

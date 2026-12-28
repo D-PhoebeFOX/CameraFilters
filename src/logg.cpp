@@ -35,10 +35,10 @@ FILE* EnsureFile()
     if (g_file)
         return g_file;
     if (closed) return nullptr;
-    wchar_t path[kMaxPath]={};
-    auto n=GetModuleFileNameW(nullptr,path,kMaxPath);
-    if (!n || n>=kMaxPath) return nullptr;
-    std::wstring full(path,n);
+    std::wstring full(kMaxPath, L'\0');
+    auto n = GetModuleFileNameW(nullptr, full.data(), kMaxPath);
+    if (!n || n >= kMaxPath) return nullptr;
+    full.resize(n);
     auto off=full.find_last_of(L'\\')+1;
     auto leaf=full.substr(off);
     WideCharToMultiByte(CP_UTF8,0,leaf.c_str(),-1,process,sizeof(process),nullptr,nullptr);

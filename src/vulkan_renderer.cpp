@@ -37,6 +37,7 @@
 #include "logg.h"
 #include "settings.h"
 #include "opti_menu.h"
+#include "stack_guard.h"
 
 // Embedded SPIR-V (built by tools/build_vk_shaders.bat, linked with ld -b
 // binary). Keep these at global scope: GCC 15 mangles an extern "C" symbol
@@ -504,7 +505,9 @@ VkShaderModule VkRenderer::CreateModule(const unsigned char* start, const unsign
     ci.codeSize = static_cast<size_t>(end - start);
     ci.pCode = words.data();
     VkShaderModule mod = VK_NULL_HANDLE;
-    vk.CreateShaderModule(device_, &ci, nullptr, &mod);
+    stack_guard::Run([&]() {
+        vk.CreateShaderModule(device_, &ci, nullptr, &mod);
+    });
     return mod;
 }
 
@@ -694,7 +697,9 @@ VkPipeline VkRenderer::MakePipeline(VkRenderPass rp, VkShaderModule vs, VkShader
     gp.subpass = 0;
 
     VkPipeline out = VK_NULL_HANDLE;
-    vk.CreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &gp, nullptr, &out);
+    stack_guard::Run([&]() {
+        vk.CreateGraphicsPipelines(device_, VK_NULL_HANDLE, 1, &gp, nullptr, &out);
+    });
     return out;
 }
 
