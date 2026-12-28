@@ -15,13 +15,13 @@ ReShade 风格的相机滤镜插件，作为 **OptiScaler ASI 插件**加载时�
 
 > **源码使用须保留署名，仅限非商业用途。** [查看许可](LICENSE)
 
-> [5.1.0 兼容性分级和升级指南](docs/RELEASE_51.md) · [逐模块测试](docs/MODULES_51.zh.md)。22 个模块通过四项融合合成测试。升级前将旧 CameraFilters 文件夹和 ASI 备份到 plugins 外，保留游戏目录内的 INI。
+> [5.1.x 兼容性分级和升级指南](docs/RELEASE_51.md) · [逐模块测试](docs/MODULES_51.zh.md)。22 个模块通过四项融合合成测试。升级前将旧 CameraFilters 文件夹和 ASI 备份到 plugins 外，保留游戏目录内的 INI。
 
-## 5.1.0 游戏级 HDR
+## 5.1.1 游戏级 HDR
 
 ASI 使用临时自签名，Windows 可能显示发布者不受信任，无需安装证书。
 
-下载 **CameraFilters-v5.1.0-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。
+下载 **CameraFilters-v5.1.1-win64.zip**，完整解压到 OptiScaler/plugins/。从测试版升级请先备份设置并移走旧 Native82 文件夹。默认使用标准路径，白银之城、鸣潮、异环建议保持默认。
 
 - 内置 134 个可选原生 RenoDX 模块，125 个提供参数接口。通过 WARP 合成回读，不代表 134 款游戏已实机验证。支持模组的游戏中，匹配后可在 Camera Filters 选择“下次启动试用原生 RenoDX”并重启。多数原生模块会暂停普通滤镜。终末地主后处理和 Vulkan 未确认。
 - 出现偏色、黑屏或没命中时，点“反馈 / 采集绘制信息（60 秒）”，复现后点“定位脱敏反馈 ZIP”。只生成本地 ZIP，请检查后手动提交到 GitHub Issues，注明版本、图形接口和复现步骤。无原生挂接时仅能提供有限诊断。

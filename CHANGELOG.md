@@ -1,4 +1,13 @@
-# Camera Filters v5.1.0
+# Camera Filters v5.1.1
+
+Stability, coexistence, and launcher packaging maintenance release atop v5.1.0 (same 134 optional native modules and GameHDR database):
+
+- **Render-stack overflow protection**: moved large wide-path buffers off render/init stack frames (`shader_cache`, `logg`) and added a same-thread Win32 Fiber stack headroom guard (`src/stack_guard.h`, MIT, kernel32-only) around cold shader/PSO creation on D3D11, D3D12, Vulkan, and `D3DCompile`, preserving OS thread identity, `thread_local` TLS, and `D3D11_CREATE_DEVICE_SINGLETHREADED` invariants on tight game fibers (e.g. 192 KiB).
+- **Hook coexistence hardening**: checked the `InterlockedCompareExchangePointer` result in `TryManualDetour` to prevent double-patch races and skipped non-module vtable stubs before MinHook patching.
+- **D3D12 depth barrier gating**: gated `depth::GetD3D12()` on active `ResourceBarrier` detour installation so depth sampling is cleanly skipped instead of submitting stale `StateBefore` barriers when `ResourceBarrier` hooking is skipped or fails.
+- **Launcher packaging contract**: added root `compat.json` (`component: "cameraFilters"`, `layoutSchema: 2`, `minLauncherVersion: "2.4.1"`) for clean 5.x companion directory management.
+
+## Camera Filters v5.1.0
 
 [Release and upgrade guide / 发布与升级](docs/RELEASE_51.md) · 134 optional native modules, 22 synthetic filter integrations, recent-stage diagnostics, recovery protection, grouped controls and local feedback ZIP.
 

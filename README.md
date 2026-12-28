@@ -22,11 +22,11 @@ Use only where game rules allow third-party plugins. This is an independent comm
 
 > [Compatibility tiers and upgrades](docs/RELEASE_51.md) · [Module results](docs/MODULES_51.zh.md). Four integrated effects passed synthetic tests in 22 modules. Move the old CameraFilters directory and ASI outside plugins first. Keep the game INI.
 
-## 5.1.0 Game HDR
+## 5.1.1 Game HDR
 
 The ASI is self-signed. Windows may show an untrusted publisher. No certificate installation is needed.
 
-Extract **CameraFilters-v5.1.0-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
+Extract **CameraFilters-v5.1.1-win64.zip** into OptiScaler/plugins/. Back up settings and move any old Native82 folder outside plugins first. Standard mode remains recommended for Silver Palace, Wuthering Waves and NTE.
 
 - 134 optional native RenoDX modules passed synthetic WARP readback. 125 expose controls. In-game compatibility is unverified. Where mods are permitted, choose “Try native RenoDX on restart” if detected. Most native modules suspend regular filters. Endfield main post-processing and Vulkan are unconfirmed.
 - Collect 60 seconds of local HDR diagnostics in Camera Filters. Review feedback.txt inside the ZIP before attaching it to a GitHub issue. Missing hooks limit diagnostics. No automatic uploads.

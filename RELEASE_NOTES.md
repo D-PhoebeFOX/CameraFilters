@@ -1,4 +1,22 @@
-# Camera Filters v5.1.0
+# Camera Filters v5.1.1
+
+Stability, coexistence, and launcher packaging maintenance release atop v5.1.0 (same 134 optional native modules and `GameHDR.cfpak`).
+
+- **Render-stack overflow & tight-fiber protection**: moved large wide-path buffers off render/init stack frames and added a same-thread Win32 Fiber stack headroom guard around cold shader/PSO creation (D3D11, D3D12, Vulkan, `D3DCompile`), preserving OS thread identity, TLS, and `D3D11_CREATE_DEVICE_SINGLETHREADED` invariants.
+- **Hook coexistence hardening**: fixed a `TryManualDetour` CAS race and skipped non-module vtable stubs before MinHook patching.
+- **D3D12 depth barrier gating**: gated D3D12 depth capture on active `ResourceBarrier` hooking so depth sampling cleanly disables itself instead of issuing stale `StateBefore` barriers if `ResourceBarrier` hooking is skipped or fails.
+- **Launcher compatibility metadata**: added root `compat.json` (`layoutSchema: 2`, `minLauncherVersion: "2.4.1"`).
+
+### 中文更新说明
+
+基于 v5.1.0 的稳定性、共存与启动器元数据维护版本（内置 134 个可选原生模块与 `GameHDR.cfpak` 保持不变）：
+
+- **渲染栈溢出与小栈纤程保护**：将大宽字符路径缓冲区移出渲染/初始化栈帧，并为 D3D11 / D3D12 / Vulkan / `D3DCompile` 冷路径着色器与 PSO 编译增加同线程 Win32 Fiber 栈空间保护，保持 OS 线程 ID、TLS 与单线程 D3D11 约束。
+- **钩子共存加固**：修复 `TryManualDetour` 的 CAS 竞态并在 MinHook 挂钩前跳过非模块虚表桩。
+- **D3D12 深度屏障门控**：仅在 `ResourceBarrier` 挂钩成功启用后提供 D3D12 深度资源，避免在屏障挂钩跳过或失败时提交过期 `StateBefore` 状态转换。
+- **启动器兼容清单**：在压缩包根目录附带 `compat.json`（`layoutSchema: 2`、`minLauncherVersion: "2.4.1"`）。
+
+## Camera Filters v5.1.0
 
 [Release and upgrade guide / 发布与升级](docs/RELEASE_51.md) · 134 optional native modules, 22 synthetic filter integrations, recent-stage diagnostics, recovery protection, grouped controls and local feedback ZIP.
 
