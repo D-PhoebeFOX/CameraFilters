@@ -58,6 +58,7 @@
 #include "logg.h"
 #include "opti_menu.h"
 #include "shader_cache.h"
+#include "stack_guard.h"
 
 namespace cfx {
 namespace render {
@@ -881,7 +882,10 @@ bool D3D12Renderer::EnsurePipeline(ID3D12Device* dev, DXGI_FORMAT fmt, UINT w, U
         d.NumRenderTargets = 1;
         d.RTVFormats[0] = rtvFormat;
         d.SampleDesc.Count = 1;
-        HRESULT psoHr = dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(out));
+        HRESULT psoHr = stack_guard::Run([&]() {
+            ResourceBypassScope bypass;
+            return dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(out));
+        });
         psBlob->Release();
         if (FAILED(psoHr)) {
             logg::Write("D3D12 PSO %s failed hr=0x%08lX rtv=%d", name,

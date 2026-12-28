@@ -17,6 +17,7 @@
 #include "logg.h"
 #include "shader_cache.h"
 #include "shaders_dxbc.h"
+#include "stack_guard.h"
 
 namespace cfx {
 namespace shader_cache {
@@ -36,20 +37,21 @@ uint64_t Fnv1a(uint64_t h, const void* data, size_t size)
 
 std::wstring CacheDir()
 {
-    wchar_t local[32768] = {};
-    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", local, 32768);
+    constexpr DWORD kMaxPathChars = 32768;
+    std::wstring buf(kMaxPathChars, L'\0');
+    const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", buf.data(), kMaxPathChars);
     std::wstring dir;
-    if (n > 0 && n < 32768) {
-        dir = local;
+    if (n > 0 && n < kMaxPathChars) {
+        buf.resize(n);
+        dir = std::move(buf);
         dir += L"\\CameraFilters\\shadercache";
     } else {
-        wchar_t exe[32768] = {};
-        const DWORD len = GetModuleFileNameW(nullptr, exe, 32768);
-        if (len == 0 || len >= 32768)
+        const DWORD len = GetModuleFileNameW(nullptr, buf.data(), kMaxPathChars);
+        if (len == 0 || len >= kMaxPathChars)
             return {};
-        std::wstring path(exe, len);
-        const size_t slash = path.find_last_of(L"\\/");
-        dir = slash == std::wstring::npos ? L"." : path.substr(0, slash);
+        buf.resize(len);
+        const size_t slash = buf.find_last_of(L"\\/");
+        dir = slash == std::wstring::npos ? L"." : buf.substr(0, slash);
         dir += L"\\CameraFilters_shaders\\cache";
     }
     return dir;
@@ -140,12 +142,7 @@ bool Compile(const char* src, const char* entry, const char* profile, ID3DBlob**
     hash = Fnv1a(hash, profile, std::strlen(profile));
     hash = Fnv1a(hash, kCacheVersion, std::strlen(kCacheVersion));
 
-    const std::wstring dir = CacheDir();
-    wchar_t name[64] = {};
-    std::swprintf(name, 64, L"\\%016llX.dxbc", static_cast<unsigned long long>(hash));
-    const std::wstring path = dir + name;
-
-    // Shipped with the ASI: no runtime compile and no first-use hitch.
+    // Shipped with the ASI: no runtime compile, no disk lookup and no first-use hitch.
     D3DCreateBlobFn blobFactory = GetBlobFactory();
     for (const auto& blob : kEmbeddedBlobs) {
         if (blob.hash == hash && blob.data && blob.size > 0 && blobFactory) {
@@ -159,7 +156,13 @@ bool Compile(const char* src, const char* entry, const char* profile, ID3DBlob**
         }
     }
 
+    const std::wstring dir = CacheDir();
+    std::wstring path;
     if (!dir.empty()) {
+        wchar_t name[64] = {};
+        std::swprintf(name, 64, L"\\%016llX.dxbc", static_cast<unsigned long long>(hash));
+        path = dir + name;
+
         std::vector<char> cached;
         if (ReadFileBytes(path, cached) && blobFactory) {
             ID3DBlob* blob = nullptr;
@@ -176,8 +179,10 @@ bool Compile(const char* src, const char* entry, const char* profile, ID3DBlob**
     if (!compile)
         return false;
     ID3DBlob* err = nullptr;
-    const HRESULT hr = compile(src, std::strlen(src), "CameraFilters", nullptr, nullptr, entry, profile, 0, 0,
-                               out, &err);
+    const size_t srcLen = std::strlen(src);
+    const HRESULT hr = stack_guard::Run([&]() {
+        return compile(src, srcLen, "CameraFilters", nullptr, nullptr, entry, profile, 0, 0, out, &err);
+    });
     if (err)
         err->Release();
     if (FAILED(hr) || !*out)

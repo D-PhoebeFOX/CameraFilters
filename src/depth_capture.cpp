@@ -334,6 +334,7 @@ CreatePlacedResourceFn g_origCreatePlaced = nullptr;
 OMSetRenderTargets12Fn g_origOMS12 = nullptr;
 ResourceBarrier12Fn g_origBarrier12 = nullptr;
 std::atomic<bool> g_d3d12Installed{ false };
+std::atomic<bool> g_d3d12BarrierHookActive{ false };
 
 std::unordered_map<size_t, Entry> g_e12;                 // key: DSV descriptor pointer
 struct ResourceState {
@@ -777,6 +778,15 @@ void STDMETHODCALLTYPE ResourceBarrier12Hook(ID3D12GraphicsCommandList* list, UI
     }
 }
 
+bool IsInLoadedModule(const void* addr)
+{
+    HMODULE mod = nullptr;
+    return addr &&
+           GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                              reinterpret_cast<LPCWSTR>(addr), &mod) != 0 &&
+           mod != nullptr;
+}
+
 } // namespace
 
 void InstallD3D11(ID3D11DeviceContext* context)
@@ -808,6 +818,7 @@ void InstallD3D12(ID3D12Device* device)
 {
     if (!device || g_d3d12Installed.exchange(true))
         return;
+    g_d3d12BarrierHookActive.store(false, std::memory_order_release);
     void** vt = *reinterpret_cast<void***>(device);
     if (!vt) {
         g_d3d12Installed.store(false);
@@ -843,19 +854,34 @@ void InstallD3D12(ID3D12Device* device)
                                             IID_PPV_ARGS(&list))) &&
         list) {
         void** lvt = *reinterpret_cast<void***>(list);
-        tramp = nullptr;
-        MH_STATUS st = MH_CreateHook(lvt[46], reinterpret_cast<void*>(&OMSetRenderTargets12Hook), &tramp);
-        if (st == MH_OK) {
-            g_origOMS12 = reinterpret_cast<OMSetRenderTargets12Fn>(tramp);
-            MH_EnableHook(lvt[46]);
-            logg::Write("depth: D3D12 OMSetRenderTargets hook installed (%p)", lvt[46]);
+        if (!IsInLoadedModule(lvt[46])) {
+            logg::Write("depth: D3D12 OMSetRenderTargets skipped (non-module stub %p)", lvt[46]);
         } else {
-            logg::Write("depth: D3D12 OMSetRenderTargets hook failed status=%d (%p)", static_cast<int>(st), lvt[46]);
+            tramp = nullptr;
+            MH_STATUS st = MH_CreateHook(lvt[46], reinterpret_cast<void*>(&OMSetRenderTargets12Hook), &tramp);
+            if (st == MH_OK) {
+                g_origOMS12 = reinterpret_cast<OMSetRenderTargets12Fn>(tramp);
+                MH_EnableHook(lvt[46]);
+                logg::Write("depth: D3D12 OMSetRenderTargets hook installed (%p)", lvt[46]);
+            } else {
+                logg::Write("depth: D3D12 OMSetRenderTargets hook failed status=%d (%p)", static_cast<int>(st), lvt[46]);
+            }
         }
-        tramp = nullptr;
-        if (MH_CreateHook(lvt[26], reinterpret_cast<void*>(&ResourceBarrier12Hook), &tramp) == MH_OK) {
-            g_origBarrier12 = reinterpret_cast<ResourceBarrier12Fn>(tramp);
-            MH_EnableHook(lvt[26]);
+        if (!IsInLoadedModule(lvt[26])) {
+            logg::Write("depth: D3D12 ResourceBarrier skipped (non-module stub %p)", lvt[26]);
+        } else {
+            tramp = nullptr;
+            MH_STATUS st = MH_CreateHook(lvt[26], reinterpret_cast<void*>(&ResourceBarrier12Hook), &tramp);
+            if (st == MH_OK) {
+                g_origBarrier12 = reinterpret_cast<ResourceBarrier12Fn>(tramp);
+                if (MH_EnableHook(lvt[26]) == MH_OK) {
+                    g_d3d12BarrierHookActive.store(true, std::memory_order_release);
+                } else {
+                    logg::Write("depth: D3D12 ResourceBarrier enable failed (%p)", lvt[26]);
+                }
+            } else {
+                logg::Write("depth: D3D12 ResourceBarrier hook failed status=%d (%p)", static_cast<int>(st), lvt[26]);
+            }
         }
         list->Close();
         list->Release();
@@ -940,6 +966,8 @@ bool GetD3D12(ID3D12Device* expectedDevice, ID3D12Resource** resource, Info* inf
     if (!resource || !expectedDevice || !DepthEffectsEnabled())
         return false;
     *resource = nullptr;
+    if (!g_d3d12BarrierHookActive.load(std::memory_order_acquire))
+        return false;
     std::string toLog;
     bool ok = false;
     {

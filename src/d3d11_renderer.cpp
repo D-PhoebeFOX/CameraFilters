@@ -41,6 +41,7 @@
 #include "logg.h"
 #include "opti_menu.h"
 #include "shader_cache.h"
+#include "stack_guard.h"
 
 namespace cfx {
 namespace render {
@@ -388,7 +389,9 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
     const std::string vsSrc = shader_tools::Source("vs", shaders::kVsSrc);
     if (!CompileShader(vsSrc.c_str(), "VSMain", "vs_4_0", &blob))
         return false;
-    bool ok = SUCCEEDED(dev->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs_));
+    bool ok = SUCCEEDED(stack_guard::Run([&]() {
+        return dev->CreateVertexShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, &vs_);
+    }));
     blob->Release();
     if (!ok)
         return false;
@@ -415,7 +418,9 @@ bool D3D11Renderer::EnsureStatic(ID3D11Device* dev)
         const std::string src = shader_tools::Source(e.name, e.src);
         if (!CompileShader(src.c_str(), "PSMain", "ps_4_0", &blob))
             return false;
-        ok = SUCCEEDED(dev->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, e.out));
+        ok = SUCCEEDED(stack_guard::Run([&]() {
+            return dev->CreatePixelShader(blob->GetBufferPointer(), blob->GetBufferSize(), nullptr, e.out);
+        }));
         blob->Release();
         if (!ok)
             return false;
